@@ -298,9 +298,9 @@ describe("auth — validateStoredModel", () => {
   function createMockClient(providers: any[] = []) {
     return {
       config: {
-        providers: vi.fn().mockResolvedValue({
+        providers: vi.fn().mockResolvedValue({ data: {
           providers,
-        }),
+        } }),
       },
     };
   }
@@ -517,7 +517,7 @@ describe("auth — validateStoredModel", () => {
     it("should handle SDK response with missing providers field", async () => {
       const client = {
         config: {
-          providers: vi.fn().mockResolvedValue({}),
+          providers: vi.fn().mockResolvedValue({ data: {} }),
         },
       };
 
@@ -991,10 +991,10 @@ describe("auth — detectAuthState", () => {
   function createMockClient(providers: any[] = []) {
     return {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers,
           default: {},
-        }),
+        } }),
       },
     };
   }
@@ -1171,7 +1171,7 @@ describe("auth — detectAuthState", () => {
       expect(state.connectedProviders[0]!.authMethod).toBe("api-key");
     });
 
-    it("should map source 'custom' to authMethod 'env-var'", async () => {
+    it("should map source 'custom' to authMethod 'oauth'", async () => {
       const client = createMockClient([
         {
           id: "custom-provider",
@@ -1185,7 +1185,7 @@ describe("auth — detectAuthState", () => {
       ]);
       const state = await detectAuthState(client, tempDir);
 
-      expect(state.connectedProviders[0]!.authMethod).toBe("env-var");
+      expect(state.connectedProviders[0]!.authMethod).toBe("oauth");
     });
 
     it("should default to 'env-var' when source is missing", async () => {
@@ -1355,9 +1355,9 @@ describe("auth — detectAuthState", () => {
     it("should handle SDK response with missing providers field", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             default: {},
-          }),
+          } }),
         },
       };
       const state = await detectAuthState(client, tempDir);
@@ -2378,15 +2378,15 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [
             { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
           ],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockResolvedValue({}),
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) },
       },
     };
 
@@ -2401,15 +2401,15 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [
             { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
           ],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockResolvedValue({}),
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) },
       },
     };
 
@@ -2422,9 +2422,9 @@ describe("auth — handleOAuthFlow", () => {
   it("should throw when no OAuth providers are available", async () => {
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [],
-        }),
+        } }),
       },
     };
 
@@ -2436,7 +2436,7 @@ describe("auth — handleOAuthFlow", () => {
   it("should throw when providers array is missing from response", async () => {
     const client = {
       config: {
-        providers: async () => ({}),
+        providers: async () => ({ data: {} }),
       },
     };
 
@@ -2448,12 +2448,12 @@ describe("auth — handleOAuthFlow", () => {
   it("should call client.config.providers()", async () => {
     await setupOAuthRenderMock();
 
-    const providersFn = vi.fn().mockResolvedValue({
+    const providersFn = vi.fn().mockResolvedValue({ data: {
       providers: [{ id: "test", name: "Test", source: "env", key: "k" }],
-    });
+    } });
     const client = {
       config: { providers: providersFn },
-      provider: { auth: vi.fn().mockResolvedValue({}) },
+      provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
     };
 
     await handleOAuthFlow(client);
@@ -2464,16 +2464,16 @@ describe("auth — handleOAuthFlow", () => {
   it("should call client.provider.auth() with the selected provider's ID", async () => {
     await setupOAuthRenderMock(0);
 
-    const authFn = vi.fn().mockResolvedValue({});
+    const authFn = vi.fn().mockResolvedValue({ data: {} });
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [
             { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
           ],
-        }),
+        } }),
       },
-      provider: { auth: authFn },
+      provider: { oauth: { authorize: authFn } },
     };
 
     await handleOAuthFlow(client);
@@ -2487,17 +2487,17 @@ describe("auth — handleOAuthFlow", () => {
   it("should call client.provider.auth() with correct provider when second is selected", async () => {
     await setupOAuthRenderMock(1);
 
-    const authFn = vi.fn().mockResolvedValue({});
+    const authFn = vi.fn().mockResolvedValue({ data: {} });
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [
             { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
           ],
-        }),
+        } }),
       },
-      provider: { auth: authFn },
+      provider: { oauth: { authorize: authFn } },
     };
 
     await handleOAuthFlow(client);
@@ -2512,11 +2512,11 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "google", name: "Google", source: "api", key: "g-key" }],
-        }),
+        } }),
       },
-      provider: { auth: vi.fn().mockResolvedValue({}) },
+      provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
     };
 
     const result = await handleOAuthFlow(client);
@@ -2532,12 +2532,12 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockRejectedValue(new Error("Network timeout")),
+        oauth: { authorize: vi.fn().mockRejectedValue(new Error("Network timeout")) },
       },
     };
 
@@ -2551,14 +2551,14 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockResolvedValue({
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {
           url: "https://auth.anthropic.com/oauth/authorize?client_id=123",
-        }),
+        } }) },
       },
     };
 
@@ -2575,15 +2575,15 @@ describe("auth — handleOAuthFlow", () => {
     const waitFn = vi.fn().mockResolvedValue(undefined);
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockResolvedValue({
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {
           url: "https://auth.example.com/oauth",
           wait: waitFn,
-        }),
+        } }) },
       },
     };
 
@@ -2623,15 +2623,15 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockResolvedValue({
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {
           url: "https://auth.example.com/oauth",
           wait: vi.fn().mockResolvedValue(undefined),
-        }),
+        } }) },
       },
     };
 
@@ -2666,15 +2666,15 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
-        }),
+        } }),
       },
       provider: {
-        auth: vi.fn().mockResolvedValue({
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {
           url: "https://auth.example.com/oauth",
           wait: vi.fn().mockRejectedValue(new Error("Timed out")),
-        }),
+        } }) },
       },
     };
 
@@ -2686,14 +2686,14 @@ describe("auth — handleOAuthFlow", () => {
   it("should use provider id as name when name is missing", async () => {
     await setupOAuthRenderMock();
 
-    const authFn = vi.fn().mockResolvedValue({});
+    const authFn = vi.fn().mockResolvedValue({ data: {} });
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "custom-provider", source: "env", key: "k" }],
-        }),
+        } }),
       },
-      provider: { auth: authFn },
+      provider: { oauth: { authorize: authFn } },
     };
 
     const result = await handleOAuthFlow(client);
@@ -2728,13 +2728,13 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
-        }),
+        } }),
       },
       provider: {
         // Returns empty object — no URL, so no waiting UI rendered.
-        auth: vi.fn().mockResolvedValue({}),
+        oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) },
       },
     };
 
@@ -2765,15 +2765,15 @@ describe("auth — handleOAuthFlow", () => {
 
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [
             { id: "anthropic", name: "Anthropic", source: "env", key: "k" },
             { id: "openai", name: "OpenAI", source: "api", key: "k2" },
             { id: "google", name: "Google AI", source: "env", key: "k3" },
           ],
-        }),
+        } }),
       },
-      provider: { auth: vi.fn().mockResolvedValue({}) },
+      provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
     };
 
     await handleOAuthFlow(client);
@@ -2817,12 +2817,12 @@ describe("auth — handleApiKeyFlow", () => {
   });
 
   it("should call client.config.providers() to get provider list", async () => {
-    const providersFn = vi.fn().mockResolvedValue({
+    const providersFn = vi.fn().mockResolvedValue({ data: {
       providers: [
         { id: "anthropic", name: "Anthropic" },
         { id: "openai", name: "OpenAI" },
       ],
-    });
+    } });
     const client = {
       config: { providers: providersFn },
       auth: { set: vi.fn().mockResolvedValue(undefined) },
@@ -2837,9 +2837,9 @@ describe("auth — handleApiKeyFlow", () => {
     const authSetFn = vi.fn().mockResolvedValue(undefined);
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic" }],
-        }),
+        } }),
       },
       auth: { set: authSetFn },
     };
@@ -2856,9 +2856,9 @@ describe("auth — handleApiKeyFlow", () => {
   it("should return a ModelSelection with the submitted provider", async () => {
     const client = {
       config: {
-        providers: async () => ({
+        providers: async () => ({ data: {
           providers: [{ id: "anthropic", name: "Anthropic" }],
-        }),
+        } }),
       },
       auth: { set: vi.fn().mockResolvedValue(undefined) },
     };
@@ -2885,7 +2885,7 @@ describe("auth — handleApiKeyFlow", () => {
     });
 
     const client = {
-      config: { providers: async () => ({ providers: [] }) },
+      config: { providers: async () => ({ data: { providers: [] } }) },
       auth: { set: vi.fn().mockResolvedValue(undefined) },
     };
 
@@ -3126,7 +3126,7 @@ describe("auth — handleFirstRun", () => {
       await setupMocks("exit");
 
       const client = {
-        config: { providers: async () => ({ providers: [] }) },
+        config: { providers: async () => ({ data: { providers: [] } }) },
       };
 
       const result = await handleFirstRun(client, tempDir);
@@ -3137,7 +3137,7 @@ describe("auth — handleFirstRun", () => {
       await setupMocks("exit");
 
       const client = {
-        config: { providers: async () => ({ providers: [] }) },
+        config: { providers: async () => ({ data: { providers: [] } }) },
       };
 
       await handleFirstRun(client, tempDir);
@@ -3154,13 +3154,13 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       const result = await handleFirstRun(client, tempDir);
@@ -3175,13 +3175,13 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       await handleFirstRun(client, tempDir);
@@ -3196,13 +3196,13 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       await handleFirstRun(client, tempDir);
@@ -3224,9 +3224,9 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [{ id: "anthropic", name: "Anthropic" }],
-          }),
+          } }),
         },
         auth: { set: vi.fn().mockResolvedValue(undefined) },
       };
@@ -3243,9 +3243,9 @@ describe("auth — handleFirstRun", () => {
       const authSetFn = vi.fn().mockResolvedValue(undefined);
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [{ id: "anthropic", name: "Anthropic" }],
-          }),
+          } }),
         },
         auth: { set: authSetFn },
       };
@@ -3264,9 +3264,9 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [{ id: "anthropic", name: "Anthropic" }],
-          }),
+          } }),
         },
         auth: { set: vi.fn().mockResolvedValue(undefined) },
       };
@@ -3330,13 +3330,13 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       const before = new Date().toISOString();
@@ -3390,13 +3390,13 @@ describe("auth — handleFirstRun", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "test-provider", name: "Test", source: "env", key: "k" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       const result = await handleFirstRun(client, tempDir);
@@ -3499,7 +3499,7 @@ describe("auth — handleAuthLogin", () => {
       await setupLoginMocks("exit");
 
       const client = {
-        config: { providers: async () => ({ providers: [] }) },
+        config: { providers: async () => ({ data: { providers: [] } }) },
       };
 
       const result = await handleAuthLogin(client, tempDir);
@@ -3510,7 +3510,7 @@ describe("auth — handleAuthLogin", () => {
       await setupLoginMocks("exit");
 
       const client = {
-        config: { providers: async () => ({ providers: [] }) },
+        config: { providers: async () => ({ data: { providers: [] } }) },
       };
 
       await handleAuthLogin(client, tempDir);
@@ -3525,13 +3525,13 @@ describe("auth — handleAuthLogin", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       await handleAuthLogin(client, tempDir);
@@ -3550,13 +3550,13 @@ describe("auth — handleAuthLogin", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
-        provider: { auth: vi.fn().mockResolvedValue({}) },
+        provider: { oauth: { authorize: vi.fn().mockResolvedValue({ data: {} }) } },
       };
 
       const result = await handleAuthLogin(client, tempDir);
@@ -3570,9 +3570,9 @@ describe("auth — handleAuthLogin", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [{ id: "anthropic", name: "Anthropic" }],
-          }),
+          } }),
         },
         auth: { set: vi.fn().mockResolvedValue(undefined) },
       };
@@ -3607,7 +3607,7 @@ describe("auth — handleAuthLogin", () => {
       await setupLoginMocks("exit");
 
       const client = {
-        config: { providers: async () => ({ providers: [] }) },
+        config: { providers: async () => ({ data: { providers: [] } }) },
       };
 
       // Should resolve without error — no pipeline invocation.
@@ -3657,11 +3657,11 @@ describe("auth — handleAuthList", () => {
     it("should print connected providers with checkmarks", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3676,12 +3676,12 @@ describe("auth — handleAuthList", () => {
     it("should print multiple providers", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
               { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3697,13 +3697,13 @@ describe("auth — handleAuthList", () => {
     it("should filter out providers without keys", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
               { id: "openai", name: "OpenAI", source: "env" },
               { id: "google", name: "Google", source: "env", key: "" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3718,9 +3718,9 @@ describe("auth — handleAuthList", () => {
     it("should show 'No providers connected' when none have keys", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [],
-          }),
+          } }),
         },
       };
 
@@ -3738,11 +3738,11 @@ describe("auth — handleAuthList", () => {
       // we test the mapping indirectly. The auth list shows the method from mapSourceToAuthMethod.
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3756,11 +3756,11 @@ describe("auth — handleAuthList", () => {
     it("should show '(env var)' for env-var auth method", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3773,11 +3773,11 @@ describe("auth — handleAuthList", () => {
     it("should show 'API Key' for api-key auth method", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "openai", name: "OpenAI", source: "config", key: "sk-oai" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3799,9 +3799,9 @@ describe("auth — handleAuthList", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [],
-          }),
+          } }),
         },
       };
 
@@ -3814,9 +3814,9 @@ describe("auth — handleAuthList", () => {
     it("should show '(none)' when no default model is set", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [],
-          }),
+          } }),
         },
       };
 
@@ -3836,9 +3836,9 @@ describe("auth — handleAuthList", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [],
-          }),
+          } }),
         },
       };
 
@@ -3853,12 +3853,12 @@ describe("auth — handleAuthList", () => {
     it("should align provider names with padding", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-1" },
               { id: "opencode", name: "OpenCode Zen", source: "api", key: "sk-2" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -3881,9 +3881,9 @@ describe("auth — handleAuthList", () => {
 
   describe("calls to SDK", () => {
     it("should call client.config.providers()", async () => {
-      const providersFn = vi.fn().mockResolvedValue({
+      const providersFn = vi.fn().mockResolvedValue({ data: {
         providers: [],
-      });
+      } });
       const client = {
         config: { providers: providersFn },
       };
@@ -3897,7 +3897,7 @@ describe("auth — handleAuthList", () => {
     it("should handle missing providers field in response", async () => {
       const client = {
         config: {
-          providers: async () => ({}),
+          providers: async () => ({ data: {} }),
         },
       };
 
@@ -3919,12 +3919,12 @@ describe("auth — handleAuthList", () => {
 
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
               { id: "opencode", name: "OpenCode Zen", source: "api", key: "zen-key" },
             ],
-          }),
+          } }),
         },
       };
 
@@ -4028,12 +4028,12 @@ describe("auth — handleAuthLogout", () => {
       const removeFn = vi.fn().mockResolvedValue(undefined);
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
               { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
             ],
-          }),
+          } }),
         },
         auth: { remove: removeFn },
       };
@@ -4049,12 +4049,12 @@ describe("auth — handleAuthLogout", () => {
     it("should print confirmation with count for multiple providers", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
               { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
             ],
-          }),
+          } }),
         },
         auth: { remove: vi.fn().mockResolvedValue(undefined) },
       };
@@ -4068,11 +4068,11 @@ describe("auth — handleAuthLogout", () => {
     it("should print singular 'provider' for single provider removal", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
             ],
-          }),
+          } }),
         },
         auth: { remove: vi.fn().mockResolvedValue(undefined) },
       };
@@ -4088,14 +4088,14 @@ describe("auth — handleAuthLogout", () => {
       const removeFn = vi.fn().mockResolvedValue(undefined);
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
               { id: "openai", name: "OpenAI", source: "env" }, // no key
               { id: "google", name: "Google", source: "env", key: "" }, // empty key
               { id: "azure", name: "Azure", source: "env", key: null }, // null key
             ],
-          }),
+          } }),
         },
         auth: { remove: removeFn },
       };
@@ -4111,11 +4111,11 @@ describe("auth — handleAuthLogout", () => {
     it("should print 'No credentials to remove' when no providers have keys", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "env" },
             ],
-          }),
+          } }),
         },
         auth: { remove: vi.fn() },
       };
@@ -4130,9 +4130,9 @@ describe("auth — handleAuthLogout", () => {
     it("should print 'No credentials to remove' when providers array is empty", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [],
-          }),
+          } }),
         },
         auth: { remove: vi.fn() },
       };
@@ -4146,7 +4146,7 @@ describe("auth — handleAuthLogout", () => {
     it("should handle missing providers field in response", async () => {
       const client = {
         config: {
-          providers: async () => ({}),
+          providers: async () => ({ data: {} }),
         },
         auth: { remove: vi.fn() },
       };
@@ -4174,13 +4174,13 @@ describe("auth — handleAuthLogout", () => {
     it("should format 'remove all' with checkmark and count", async () => {
       const client = {
         config: {
-          providers: async () => ({
+          providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "k1" },
               { id: "openai", name: "OpenAI", source: "api", key: "k2" },
               { id: "google", name: "Google", source: "api", key: "k3" },
             ],
-          }),
+          } }),
         },
         auth: { remove: vi.fn().mockResolvedValue(undefined) },
       };

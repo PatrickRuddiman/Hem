@@ -295,7 +295,7 @@ export async function validateStoredModel(
   const { providerID, modelID } = prefs.model;
 
   const result = await client.config.providers();
-  const sdkProviders: any[] = result.providers ?? [];
+  const sdkProviders: any[] = result.data?.providers ?? [];
 
   // Check if the provider exists.
   const provider = sdkProviders.find((p: any) => p.id === providerID);
@@ -533,8 +533,9 @@ function mapSourceToAuthMethod(
       return "api-key";
     case "env":
       return "env-var";
+    case "custom":
+      return "oauth";
     default:
-      // "custom" or any unexpected value
       return "env-var";
   }
 }
@@ -560,7 +561,7 @@ export async function detectAuthState(
 ): Promise<AuthState> {
   // Query the SDK for connected providers.
   const result = await client.config.providers();
-  const sdkProviders: any[] = result.providers ?? [];
+  const sdkProviders: any[] = result.data?.providers ?? [];
 
   // Filter to providers that have credentials (a key or env vars set).
   // A provider with a `key` field populated has active credentials.
@@ -568,7 +569,8 @@ export async function detectAuthState(
   const connectedProviders: ConnectedProvider[] = sdkProviders
     .filter(
       (p: any) =>
-        p.key !== undefined && p.key !== null && p.key !== "",
+        (p.key !== undefined && p.key !== null && p.key !== "") ||
+        p.source === "custom" || p.source === "api" || p.source === "config",
     )
     .map((p: any) => ({
       id: p.id as string,
@@ -641,7 +643,7 @@ export async function handleApiKeyFlow(
 ): Promise<ModelSelection> {
   // Get the list of available providers for the selection menu.
   const result = await client.config.providers();
-  const sdkProviders: any[] = result.providers ?? [];
+  const sdkProviders: any[] = result.data?.providers ?? [];
   const providerIds: string[] = sdkProviders.map(
     (p: any) => p.id as string,
   );
@@ -697,7 +699,7 @@ export async function handleOAuthFlow(
 ): Promise<ModelSelection> {
   // Step 1: Get available providers from the SDK.
   const result = await client.config.providers();
-  const sdkProviders: any[] = result.providers ?? [];
+  const sdkProviders: any[] = result.data?.providers ?? [];
 
   if (sdkProviders.length === 0) {
     throw new Error("No OAuth providers available. Use an API key or free models instead.");
@@ -724,7 +726,7 @@ export async function handleOAuthFlow(
   // The SDK returns an authorization URL and handles the callback.
   let oauthResult: any;
   try {
-    oauthResult = await client.provider.auth({
+    oauthResult = await client.provider.oauth.authorize({
       path: { id: selectedProvider.id },
     });
   } catch (err: any) {
@@ -734,21 +736,22 @@ export async function handleOAuthFlow(
   }
 
   // Step 4: If the SDK returns a URL, show the waiting UI.
-  // The SDK's provider.auth() may return immediately (success) or with a URL.
-  if (oauthResult?.url) {
+  // The SDK wraps responses in { data, request, response }.
+  const oauthData = oauthResult?.data;
+  if (oauthData?.url) {
     // Render a waiting indicator while OAuth completes in the browser.
     // The SDK call itself waits for completion, so this is purely informational.
     const waitInstance = render(
       React.createElement(OAuthWaiting, {
         providerName: selectedProvider.name,
-        url: oauthResult.url,
+        url: oauthData.url,
       }),
     );
 
     // If the SDK provides a wait/callback mechanism, wait for it.
-    if (typeof oauthResult.wait === "function") {
+    if (typeof oauthData.wait === "function") {
       try {
-        await oauthResult.wait();
+        await oauthData.wait();
       } finally {
         waitInstance.unmount();
       }
@@ -963,13 +966,14 @@ export async function handleAuthList(
 ): Promise<void> {
   // Query the SDK for connected providers.
   const result = await client.config.providers();
-  const sdkProviders: any[] = result.providers ?? [];
+  const sdkProviders: any[] = result.data?.providers ?? [];
 
-  // Filter to providers with credentials.
+  // Filter to providers with credentials (API key or OAuth/custom source).
   const connectedProviders: ConnectedProvider[] = sdkProviders
     .filter(
       (p: any) =>
-        p.key !== undefined && p.key !== null && p.key !== "",
+        (p.key !== undefined && p.key !== null && p.key !== "") ||
+        p.source === "custom" || p.source === "api" || p.source === "config",
     )
     .map((p: any) => ({
       id: p.id as string,
@@ -1041,11 +1045,12 @@ export async function handleAuthLogout(
   } else {
     // Remove all credentials: query providers, then remove each one.
     const result = await client.config.providers();
-    const sdkProviders: any[] = result.providers ?? [];
+    const sdkProviders: any[] = result.data?.providers ?? [];
 
     const connectedProviders = sdkProviders.filter(
       (p: any) =>
-        p.key !== undefined && p.key !== null && p.key !== "",
+        (p.key !== undefined && p.key !== null && p.key !== "") ||
+        p.source === "custom" || p.source === "api" || p.source === "config",
     );
 
     if (connectedProviders.length === 0) {
