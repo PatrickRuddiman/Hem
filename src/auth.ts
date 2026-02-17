@@ -561,8 +561,9 @@ export async function handleFreeModelSelection(
 }
 
 /**
- * Orchestrate the first-run authentication flow.
+ * Run the interactive auth prompt and dispatch to the chosen sub-flow.
  *
+ * Shared logic used by both `handleFirstRun()` and `handleAuthLogin()`.
  * Renders the `AuthPrompt` component, waits for the user's choice, and
  * dispatches to the appropriate sub-flow:
  *   - "oauth"   → `handleOAuthFlow(client)`
@@ -577,9 +578,9 @@ export async function handleFreeModelSelection(
  * @param configDir — Override for the config directory (used in tests).
  * @returns The chosen `ModelSelection`, or `null` if the user chose to exit.
  *
- * Reference: FR-018, FR-020, plan.md lines 140-196.
+ * @internal
  */
-export async function handleFirstRun(
+async function runAuthPrompt(
   client: any,
   configDir?: string,
 ): Promise<ModelSelection | null> {
@@ -617,4 +618,205 @@ export async function handleFirstRun(
 
   // Step 4: Return the model selection.
   return modelSelection;
+}
+
+/**
+ * Orchestrate the first-run authentication flow.
+ *
+ * Renders the `AuthPrompt` component, waits for the user's choice, and
+ * dispatches to the appropriate sub-flow:
+ *   - "oauth"   → `handleOAuthFlow(client)`
+ *   - "api-key" → renders `ApiKeyInput` and calls `client.auth.set()`
+ *   - "free"    → `handleFreeModelSelection(client)`
+ *   - "exit"    → returns null
+ *
+ * After successful authentication, saves the chosen model to preferences
+ * via `savePreferences()`.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param configDir — Override for the config directory (used in tests).
+ * @returns The chosen `ModelSelection`, or `null` if the user chose to exit.
+ *
+ * Reference: FR-018, FR-020, plan.md lines 140-196.
+ */
+export async function handleFirstRun(
+  client: any,
+  configDir?: string,
+): Promise<ModelSelection | null> {
+  return runAuthPrompt(client, configDir);
+}
+
+// ── Auth Subcommands ───────────────────────────────────────────────────
+
+/**
+ * Handle `docgen-ai auth login` — interactive auth, standalone (no generation).
+ *
+ * Runs the same interactive flow as `handleFirstRun` but standalone:
+ * the user picks a method (OAuth, API key, free, or exit), authenticates,
+ * and preferences are saved. No documentation generation follows.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param configDir — Override for the config directory (used in tests).
+ *
+ * Reference: FR-021, contracts/cli-interface.md lines 14-19.
+ */
+export async function handleAuthLogin(
+  client: any,
+  configDir?: string,
+): Promise<void> {
+  const result = await runAuthPrompt(client, configDir);
+  if (result === null) {
+    // User chose "exit" — nothing to do.
+    return;
+  }
+  // Auth was successful. Preferences are already saved by runAuthPrompt.
+}
+
+/**
+ * Format an auth method for display.
+ *
+ * Maps the internal `ConnectedProvider.authMethod` value to a human-readable
+ * string matching the contract format:
+ *   - "oauth"   → "(OAuth)"
+ *   - "api-key" → "API Key"
+ *   - "env-var" → "(env var)"
+ *
+ * @internal
+ */
+function formatAuthMethod(authMethod: ConnectedProvider["authMethod"]): string {
+  switch (authMethod) {
+    case "oauth":
+      return "(OAuth)";
+    case "api-key":
+      return "API Key";
+    case "env-var":
+      return "(env var)";
+  }
+}
+
+/**
+ * Handle `docgen-ai auth list` — show connected providers with status.
+ *
+ * Calls `client.config.providers()`, formats and prints connected providers
+ * with status (checkmark + name + auth method) per `contracts/cli-interface.md`
+ * lines 132-143, also shows the default model from preferences.
+ *
+ * Output format:
+ * ```
+ *   Connected providers:
+ *     ✓ anthropic    Claude Pro/Max (OAuth)
+ *     ✓ opencode     Zen API Key
+ *
+ *   Default model: anthropic/claude-sonnet-4
+ * ```
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param configDir — Override for the config directory (used in tests).
+ * @param writeFn — Override for the output function (used in tests).
+ *
+ * Reference: FR-021, contracts/cli-interface.md lines 132-143.
+ */
+export async function handleAuthList(
+  client: any,
+  configDir?: string,
+  writeFn: (msg: string) => void = (msg) => process.stdout.write(msg),
+): Promise<void> {
+  // Query the SDK for connected providers.
+  const result = await client.config.providers();
+  const sdkProviders: any[] = result.providers ?? [];
+
+  // Filter to providers with credentials.
+  const connectedProviders: ConnectedProvider[] = sdkProviders
+    .filter(
+      (p: any) =>
+        p.key !== undefined && p.key !== null && p.key !== "",
+    )
+    .map((p: any) => ({
+      id: p.id as string,
+      name: p.name as string,
+      authMethod: mapSourceToAuthMethod(p.source ?? "env"),
+    }));
+
+  // Load user preferences for the default model.
+  const preferences = await loadPreferences(configDir);
+
+  // Output the list.
+  writeFn("\n");
+
+  if (connectedProviders.length === 0) {
+    writeFn("  No providers connected.\n");
+    writeFn("  Run `npx docgen-ai auth login` to set up authentication.\n");
+  } else {
+    writeFn("  Connected providers:\n");
+
+    // Find the longest provider ID for alignment.
+    const maxIdLen = connectedProviders.reduce(
+      (max, p) => Math.max(max, p.id.length),
+      0,
+    );
+
+    for (const provider of connectedProviders) {
+      const padding = " ".repeat(Math.max(1, maxIdLen - provider.id.length + 4));
+      const method = formatAuthMethod(provider.authMethod);
+      writeFn(`    \u2713 ${provider.id}${padding}${provider.name} ${method}\n`);
+    }
+  }
+
+  writeFn("\n");
+
+  // Show the default model if set in preferences.
+  if (preferences?.model) {
+    writeFn(
+      `  Default model: ${preferences.model.providerID}/${preferences.model.modelID}\n`,
+    );
+  } else {
+    writeFn("  Default model: (none)\n");
+  }
+
+  writeFn("\n");
+}
+
+/**
+ * Handle `docgen-ai auth logout` — remove credentials.
+ *
+ * If `target` is provided, removes credentials for that specific provider.
+ * If no `target`, removes all credentials by iterating over connected providers.
+ * Prints a confirmation message.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param target — Optional provider ID to remove. If omitted, removes all.
+ * @param writeFn — Override for the output function (used in tests).
+ *
+ * Reference: FR-021, contracts/cli-interface.md lines 14-19, 141-143.
+ */
+export async function handleAuthLogout(
+  client: any,
+  target?: string,
+  writeFn: (msg: string) => void = (msg) => process.stdout.write(msg),
+): Promise<void> {
+  if (target) {
+    // Remove credentials for a specific provider.
+    await client.auth.remove({ path: { id: target } });
+    writeFn(`\n  \u2713 Removed credentials for ${target}.\n\n`);
+  } else {
+    // Remove all credentials: query providers, then remove each one.
+    const result = await client.config.providers();
+    const sdkProviders: any[] = result.providers ?? [];
+
+    const connectedProviders = sdkProviders.filter(
+      (p: any) =>
+        p.key !== undefined && p.key !== null && p.key !== "",
+    );
+
+    if (connectedProviders.length === 0) {
+      writeFn("\n  No credentials to remove.\n\n");
+      return;
+    }
+
+    for (const provider of connectedProviders) {
+      await client.auth.remove({ path: { id: provider.id } });
+    }
+
+    writeFn(`\n  \u2713 Removed all credentials (${connectedProviders.length} provider${connectedProviders.length === 1 ? "" : "s"}).\n\n`);
+  }
 }
