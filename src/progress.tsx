@@ -899,11 +899,157 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
   );
 }
 
-// ── renderDashboard ──────────────────────────────────────────────────
+// ── LogDashboard ─────────────────────────────────────────────────────
 
 /**
- * Creates the Ink render instance for the progress dashboard and returns
- * a state updater function and a `waitUntilExit` promise.
+ * Non-interactive log-style dashboard for piped output and CI environments.
+ *
+ * Instead of rendering an Ink React app, emits simple `console.log()` lines
+ * for each phase transition and generation status change. Returns the same
+ * `{ updateState, waitUntilExit }` interface so the pipeline code doesn't
+ * need to change.
+ *
+ * Reference: plan.md line 331, FR-012.
+ */
+export class LogDashboard {
+  /** Current merged state. */
+  private state: ProgressState;
+
+  /** Logger function — defaults to `console.log`, injectable for testing. */
+  private log: (message: string) => void;
+
+  /** Track which generation groups we've already logged as started/completed/failed. */
+  private loggedGroupStarts = new Set<string>();
+  private loggedGroupCompletions = new Set<string>();
+
+  constructor(
+    initialState: ProgressState,
+    log: (message: string) => void = console.log,
+  ) {
+    this.state = { ...initialState };
+    this.log = log;
+  }
+
+  /**
+   * Apply a partial state update, emitting log lines for any phase
+   * transitions or generation status changes.
+   */
+  updateState(partial: Partial<ProgressState>): void {
+    const prevPhase = this.state.phase;
+    const prevGroupStatuses = this.state.groupStatuses;
+
+    // Merge the new state.
+    this.state = { ...this.state, ...partial };
+
+    // ── Phase transition logging ──────────────────────────────────
+    if (partial.phase !== undefined && partial.phase !== prevPhase) {
+      this.logPhaseTransition(prevPhase);
+    }
+
+    // ── Generation group status changes ───────────────────────────
+    if (partial.groupStatuses !== undefined) {
+      this.logGroupChanges(prevGroupStatuses);
+    }
+  }
+
+  /** Emit the log line for the phase that just completed. */
+  private logPhaseTransition(prevPhase: ProgressState["phase"]): void {
+    const s = this.state;
+
+    switch (prevPhase) {
+      case "discovery":
+        this.log(
+          `[discovery] Found ${s.totalFiles} files` +
+            (s.binaryFilesSkipped > 0
+              ? ` (${s.binaryFilesSkipped} binary skipped)`
+              : ""),
+        );
+        break;
+      case "grouping":
+        this.log(
+          `[grouping] ${s.totalGroups} groups (${s.featureGroups} feature, ${s.layerGroups} layer)`,
+        );
+        break;
+      case "planning":
+        this.log(`[planning] ${s.totalPages} documentation pages planned`);
+        break;
+      case "dedup":
+        if (s.dedupResult) {
+          this.log(
+            `[dedup] ${s.dedupResult.duplicatesFound} duplicate concepts consolidated`,
+          );
+        }
+        break;
+      case "indexing":
+        if (s.indexFiles.length > 0) {
+          this.log(`[indexing] Generated ${s.indexFiles.join(", ")}`);
+        }
+        break;
+      // generation → dedup transition is handled when we see the
+      // phase change; individual group logs happen via logGroupChanges.
+    }
+
+    // ── Terminal phase logging ─────────────────────────────────────
+    if (s.phase === "complete" || s.phase === "error") {
+      const elapsed = s.completedAt
+        ? formatElapsed(s.startedAt, s.completedAt)
+        : "...";
+      const successCount = s.totalPages - s.failedSessions;
+      this.log(`Done: ${successCount} pages generated in ${elapsed}`);
+    }
+  }
+
+  /** Emit log lines for groups that started, completed, or failed since last update. */
+  private logGroupChanges(prevStatuses: GroupStatus[]): void {
+    for (const group of this.state.groupStatuses) {
+      if (
+        group.status === "generating" &&
+        !this.loggedGroupStarts.has(group.topicId)
+      ) {
+        this.log(`[generation] Starting ${group.outputPath}...`);
+        this.loggedGroupStarts.add(group.topicId);
+      }
+
+      if (
+        group.status === "completed" &&
+        !this.loggedGroupCompletions.has(group.topicId)
+      ) {
+        this.log(`[generation] Completed ${group.outputPath}`);
+        this.loggedGroupCompletions.add(group.topicId);
+      }
+
+      if (
+        group.status === "failed" &&
+        !this.loggedGroupCompletions.has(group.topicId)
+      ) {
+        // Find corresponding label for the error context.
+        this.log(`[generation] Failed ${group.outputPath}: ${group.label}`);
+        this.loggedGroupCompletions.add(group.topicId);
+      }
+    }
+  }
+
+  /** Returns a resolved promise since there's nothing to clean up. */
+  waitUntilExit(): Promise<void> {
+    return Promise.resolve();
+  }
+}
+
+// ── renderDashboard ──────────────────────────────────────────────────
+
+/** Return type for both Ink and log-style dashboards. */
+export interface DashboardHandle {
+  updateState: (partial: Partial<ProgressState>) => void;
+  waitUntilExit: () => Promise<void>;
+}
+
+/**
+ * Creates the progress dashboard and returns a state updater function
+ * and a `waitUntilExit` promise.
+ *
+ * When `process.stdout.isTTY` is true, renders the full Ink React app.
+ * When output is piped or running in a CI environment (non-TTY), falls
+ * back to simple `console.log()` calls for each phase transition.
  *
  * Usage:
  * ```ts
@@ -916,10 +1062,16 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
  *
  * Reference: FR-012, plan.md lines 310-351.
  */
-export function renderDashboard(initialState: ProgressState): {
-  updateState: (partial: Partial<ProgressState>) => void;
-  waitUntilExit: () => Promise<void>;
-} {
+export function renderDashboard(initialState: ProgressState): DashboardHandle {
+  // TTY detection: fall back to log-style output when piped or in CI.
+  if (!process.stdout.isTTY) {
+    const logDashboard = new LogDashboard(initialState);
+    return {
+      updateState: (partial) => logDashboard.updateState(partial),
+      waitUntilExit: () => logDashboard.waitUntilExit(),
+    };
+  }
+
   let stateUpdater: ((partial: Partial<ProgressState>) => void) | undefined;
 
   const instance = inkRender(
