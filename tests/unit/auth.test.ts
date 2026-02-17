@@ -20,12 +20,14 @@ import {
   validateStoredModel,
   isAuthExpired,
   AuthExpiredError,
+  InvalidApiKeyError,
   ZenCatalogError,
   CONFIG_DIR,
   PREFERENCES_PATH,
   ZEN_CATALOG_URL,
   ZEN_FETCH_ERROR,
   INVALID_MODEL_WARNING,
+  INVALID_API_KEY_ERROR,
   AUTH_EXPIRED_ERROR,
 } from "../../src/auth.js";
 import type { UserPreferences, FreeModelInfo, ModelSelection } from "../../src/types.js";
@@ -853,6 +855,115 @@ describe("auth — AUTH_EXPIRED_ERROR constant", () => {
   it("should match the contract format (multiline with hint)", () => {
     expect(AUTH_EXPIRED_ERROR).toContain("Authentication expired for {providerName}.");
     expect(AUTH_EXPIRED_ERROR).toContain("Run `npx docgen-ai auth login` to re-authenticate.");
+  });
+});
+
+// ── INVALID_API_KEY_ERROR constant ──────────────────────────────────
+
+/*
+ * Tests for src/auth.ts — INVALID_API_KEY_ERROR constant (T048)
+ *
+ * Verifies that:
+ *   - Contains the {providerID} placeholder
+ *   - Contains the verify-key suggestion
+ *   - Matches the contract format (multiline)
+ */
+
+describe("auth — INVALID_API_KEY_ERROR constant", () => {
+  it("should contain the {providerID} placeholder", () => {
+    expect(INVALID_API_KEY_ERROR).toContain("{providerID}");
+  });
+
+  it("should contain the verify-key suggestion", () => {
+    expect(INVALID_API_KEY_ERROR).toContain("Please verify your API key is correct and has not expired.");
+  });
+
+  it("should match the contract format (multiline with hint)", () => {
+    expect(INVALID_API_KEY_ERROR).toContain('Authentication failed for provider "{providerID}".');
+    expect(INVALID_API_KEY_ERROR).toContain("Please verify your API key is correct and has not expired.");
+  });
+
+  it("should end with a newline for clean terminal output", () => {
+    expect(INVALID_API_KEY_ERROR).toMatch(/\n$/);
+  });
+});
+
+// ── InvalidApiKeyError ──────────────────────────────────────────────
+
+/*
+ * Tests for src/auth.ts — InvalidApiKeyError class (T048)
+ *
+ * Verifies that:
+ *   - InvalidApiKeyError is a proper Error subclass
+ *   - InvalidApiKeyError has name "InvalidApiKeyError"
+ *   - InvalidApiKeyError stores the providerID
+ *   - InvalidApiKeyError message uses the INVALID_API_KEY_ERROR template
+ *   - InvalidApiKeyError replaces the {providerID} placeholder
+ *   - InvalidApiKeyError preserves cause when provided
+ *   - InvalidApiKeyError has no cause when none provided
+ *   - InvalidApiKeyError is distinguishable from AuthExpiredError
+ */
+
+describe("auth — InvalidApiKeyError", () => {
+  it("should have the name 'InvalidApiKeyError'", () => {
+    const err = new InvalidApiKeyError("anthropic");
+    expect(err.name).toBe("InvalidApiKeyError");
+  });
+
+  it("should be an instance of Error", () => {
+    const err = new InvalidApiKeyError("anthropic");
+    expect(err).toBeInstanceOf(Error);
+  });
+
+  it("should store the provider ID", () => {
+    const err = new InvalidApiKeyError("anthropic");
+    expect(err.providerID).toBe("anthropic");
+  });
+
+  it("should format the message using INVALID_API_KEY_ERROR template", () => {
+    const err = new InvalidApiKeyError("anthropic");
+    expect(err.message).toContain('Authentication failed for provider "anthropic"');
+    expect(err.message).toContain("Please verify your API key is correct and has not expired.");
+  });
+
+  it("should replace the provider ID placeholder in the message", () => {
+    const err = new InvalidApiKeyError("openai");
+    expect(err.message).toContain('Authentication failed for provider "openai"');
+  });
+
+  it("should preserve the cause when provided", () => {
+    const originalError = new Error("HTTP 401");
+    const err = new InvalidApiKeyError("anthropic", originalError);
+    expect((err as any).cause).toBe(originalError);
+  });
+
+  it("should work without a cause", () => {
+    const err = new InvalidApiKeyError("anthropic");
+    expect((err as any).cause).toBeUndefined();
+  });
+
+  it("should be distinguishable from AuthExpiredError", () => {
+    const invalidKeyErr = new InvalidApiKeyError("anthropic");
+    const authExpiredErr = new AuthExpiredError("anthropic");
+
+    expect(invalidKeyErr).toBeInstanceOf(InvalidApiKeyError);
+    expect(invalidKeyErr).not.toBeInstanceOf(AuthExpiredError);
+    expect(authExpiredErr).toBeInstanceOf(AuthExpiredError);
+    expect(authExpiredErr).not.toBeInstanceOf(InvalidApiKeyError);
+  });
+
+  it("should be distinguishable from generic Error via instanceof", () => {
+    const invalidKeyErr = new InvalidApiKeyError("anthropic");
+    const genericErr = new Error("auth failed");
+
+    expect(invalidKeyErr).toBeInstanceOf(InvalidApiKeyError);
+    expect(genericErr).not.toBeInstanceOf(InvalidApiKeyError);
+  });
+
+  it("should handle hyphenated provider IDs", () => {
+    const err = new InvalidApiKeyError("github-copilot");
+    expect(err.providerID).toBe("github-copilot");
+    expect(err.message).toContain('Authentication failed for provider "github-copilot"');
   });
 });
 

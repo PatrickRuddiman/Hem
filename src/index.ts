@@ -43,6 +43,8 @@ import {
   validateStoredModel,
   INVALID_MODEL_WARNING,
   AuthExpiredError,
+  InvalidApiKeyError,
+  INVALID_API_KEY_ERROR,
   ZenCatalogError,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
@@ -521,6 +523,20 @@ export async function handleGenerate(
 
       return cliOptions;
     } catch (pipelineError: unknown) {
+      // T048: Invalid API key — when --api-key was provided and the pipeline
+      // fails with an auth error, produce the API-key-specific message.
+      if (pipelineError instanceof AuthExpiredError && cliOptions.apiKey) {
+        // Extract the provider ID from the model string (everything before "/").
+        const providerID = cliOptions.model
+          ? cliOptions.model.split("/")[0]!
+          : pipelineError.providerName;
+        const message = INVALID_API_KEY_ERROR.replace("{providerID}", providerID);
+        process.stderr.write(message);
+        process.exitCode = 2;
+        await waitUntilExit();
+        return null;
+      }
+
       // T046: Auth expiry — show a clear, actionable message to stderr.
       if (pipelineError instanceof AuthExpiredError) {
         process.stderr.write(pipelineError.message);

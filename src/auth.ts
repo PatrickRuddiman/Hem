@@ -435,6 +435,44 @@ export function isAuthExpired(error: unknown): boolean {
   return false;
 }
 
+// ── Invalid API Key ────────────────────────────────────────────────────
+
+/**
+ * Error message template when an API key is invalid or rejected.
+ *
+ * Placeholder: `{providerID}` is replaced at runtime with the provider
+ * identifier (e.g., "anthropic").
+ *
+ * Reference: spec.md line 127, contracts/cli-interface.md.
+ */
+export const INVALID_API_KEY_ERROR =
+  'Authentication failed for provider "{providerID}".\n' +
+  "  Please verify your API key is correct and has not expired.\n";
+
+/**
+ * Custom error class thrown when an API key is rejected by the provider.
+ *
+ * Used to distinguish API-key-specific auth failures from generic
+ * auth expiry (e.g., OAuth token expired). Carries the `providerID`
+ * so callers (e.g., `handleGenerate`) can format a clear, actionable
+ * error message.
+ *
+ * Reference: spec.md line 127.
+ */
+export class InvalidApiKeyError extends Error {
+  /** The provider that rejected the API key. */
+  public readonly providerID: string;
+
+  constructor(providerID: string, cause?: unknown) {
+    super(INVALID_API_KEY_ERROR.replace("{providerID}", providerID));
+    this.name = "InvalidApiKeyError";
+    this.providerID = providerID;
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
+  }
+}
+
 // ── API Key Injection ──────────────────────────────────────────────────
 
 /**

@@ -19,8 +19,8 @@ import type {
   ProgressState,
 } from "../../src/types.js";
 import type { DedupIndex, DuplicateCluster } from "../../src/dedup.js";
-import { INVALID_MODEL_WARNING } from "../../src/auth.js";
-import { AuthExpiredError, ZenCatalogError } from "../../src/auth.js";
+import { INVALID_MODEL_WARNING, INVALID_API_KEY_ERROR } from "../../src/auth.js";
+import { AuthExpiredError, InvalidApiKeyError, ZenCatalogError } from "../../src/auth.js";
 
 /*
  * Tests for src/index.ts — CLI entry point (T010, T017)
@@ -3632,6 +3632,233 @@ describe("CLI entry point — T046: auth expired during generation", () => {
       (call) => typeof call[0] === "string" && (call[0] as string).includes("Authentication expired"),
     );
     expect(authExpiredCall).toBeUndefined();
+  });
+});
+
+// ── T048: Invalid API key pipeline handling ────────────────────────────
+
+/*
+ * Tests for src/index.ts — T048 InvalidApiKeyError handling
+ *
+ * Verifies that:
+ *   - When --api-key is provided and AuthExpiredError occurs during generation,
+ *     the output uses the INVALID_API_KEY_ERROR format instead of AUTH_EXPIRED_ERROR
+ *   - exitCode=2 is set
+ *   - Provider ID is extracted from --model flag
+ *   - Pipeline does not continue after the error
+ *   - Dashboard and servers are properly cleaned up
+ *   - When AuthExpiredError occurs WITHOUT --api-key, the generic auth expired message is used
+ *   - Non-AuthExpiredError pipeline errors are handled normally even with --api-key
+ */
+
+describe("CLI entry point — T048: invalid --api-key during generation", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    process.exitCode = undefined;
+    stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    process.exitCode = undefined;
+  });
+
+  const baseOpts = {
+    source: "./src",
+    destination: "./docs",
+    files: "**/*",
+    concurrency: 5,
+  };
+
+  it("should set exitCode=2 when AuthExpiredError occurs with --api-key", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    const result = await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-invalid" },
+      deps,
+    );
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should write the invalid API key error message to stderr", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-invalid" },
+      deps,
+    );
+
+    const stderrCall = stderrSpy.mock.calls.find(
+      (call) =>
+        typeof call[0] === "string" &&
+        (call[0] as string).includes("Authentication failed for provider"),
+    );
+    expect(stderrCall).toBeDefined();
+    expect(stderrCall![0]).toContain('Authentication failed for provider "anthropic"');
+    expect(stderrCall![0]).toContain("Please verify your API key is correct and has not expired.");
+  });
+
+  it("should extract provider ID from --model flag for the error message", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "openai/gpt-5", apiKey: "sk-bad-key" },
+      deps,
+    );
+
+    const stderrCall = stderrSpy.mock.calls.find(
+      (call) =>
+        typeof call[0] === "string" &&
+        (call[0] as string).includes("Authentication failed for provider"),
+    );
+    expect(stderrCall).toBeDefined();
+    expect(stderrCall![0]).toContain('"openai"');
+  });
+
+  it("should NOT use generic auth expired message when --api-key is provided", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-invalid" },
+      deps,
+    );
+
+    // Should NOT contain the generic auth expired message
+    const authExpiredCall = stderrSpy.mock.calls.find(
+      (call) =>
+        typeof call[0] === "string" &&
+        (call[0] as string).includes("Authentication expired"),
+    );
+    expect(authExpiredCall).toBeUndefined();
+  });
+
+  it("should still use generic auth expired message when --api-key is NOT provided", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("anthropic"),
+      ),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Should use the generic auth expired message
+    const stderrCall = stderrSpy.mock.calls.find(
+      (call) =>
+        typeof call[0] === "string" &&
+        (call[0] as string).includes("Authentication expired"),
+    );
+    expect(stderrCall).toBeDefined();
+    expect(stderrCall![0]).toContain("Authentication expired for anthropic");
+  });
+
+  it("should not continue the pipeline after invalid API key error", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-bad" },
+      deps,
+    );
+
+    // Dedup should NOT be called
+    expect(deps.createDedupIndex).not.toHaveBeenCalled();
+    // Indexing should NOT be called
+    expect(deps.generateTableOfContents).not.toHaveBeenCalled();
+  });
+
+  it("should clean up Ink dashboard after invalid API key error", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-bad" },
+      deps,
+    );
+
+    expect(mockDashboard.waitUntilExit).toHaveBeenCalled();
+  });
+
+  it("should clean up the orchestrator server after invalid API key error", async () => {
+    const mockOrch = createMockOrchestrator();
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockResolvedValue(mockOrch),
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-bad" },
+      deps,
+    );
+
+    expect(mockOrch.shutdown).toHaveBeenCalled();
+  });
+
+  it("should clean up the auth server after invalid API key error", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("the configured provider"),
+      ),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-bad" },
+      deps,
+    );
+
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalled();
+  });
+
+  it("should handle non-AuthExpiredError pipeline errors normally even with --api-key", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new Error("Model overloaded"),
+      ),
+    });
+
+    const result = await handleGenerate(
+      { ...baseOpts, model: "anthropic/claude-sonnet-4", apiKey: "sk-valid" },
+      deps,
+    );
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+    // Should NOT contain the invalid API key message
+    const invalidKeyCall = stderrSpy.mock.calls.find(
+      (call) =>
+        typeof call[0] === "string" &&
+        (call[0] as string).includes("Authentication failed for provider"),
+    );
+    expect(invalidKeyCall).toBeUndefined();
   });
 });
 
