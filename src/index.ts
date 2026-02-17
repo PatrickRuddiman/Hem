@@ -6,7 +6,7 @@
  * Configures Commander.js with all options, the `auth` subcommand, and
  * dispatches to either auth handling or the main generation pipeline.
  *
- * Implements the full startup sequence (T017):
+ * Implements the full startup sequence (T017) and pipeline wiring (T025):
  *   1. Parse CLI args
  *   2. If auth subcommand → dispatch and exit
  *   3. If --api-key without --model → exit with error
@@ -16,15 +16,21 @@
  *   7. If --api-key → inject via injectApiKey()
  *   8. detectAuthState()
  *   9. If no credentials and no model override → handleFirstRun()
- *  10. Proceed to pipeline (placeholder for Phase 04)
+ *  10. Pipeline: discovery → grouping → planning → generation → complete
  *
- * Reference: FR-001, FR-022a, contracts/cli-interface.md lines 7-33, 193-215,
- *            plan.md lines 141-152 (Startup Sequence).
+ * Reference: FR-001, FR-022a, contracts/cli-interface.md lines 7-33, 36-41,
+ *            193-215, plan.md lines 93-134, 141-152.
  */
 
 import { Command } from "commander";
 import { createRequire } from "node:module";
-import type { CLIOptions, ModelSelection } from "./types.js";
+import { resolve, basename } from "node:path";
+import type {
+  CLIOptions,
+  ModelSelection,
+  DocumentationPage,
+  ProgressState,
+} from "./types.js";
 import {
   loadPreferences,
   detectAuthState,
@@ -35,6 +41,11 @@ import {
   handleAuthLogout,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
+import { discoverFiles } from "./discovery.js";
+import { groupFiles } from "./grouping.js";
+import { createPlan } from "./planner.js";
+import { createOrchestrator, generateDocumentation } from "./orchestrator.js";
+import { renderDashboard } from "./progress.js";
 
 // ── Version ────────────────────────────────────────────────────────────
 
@@ -56,6 +67,12 @@ export interface Dependencies {
   handleAuthLogin: typeof handleAuthLogin;
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
+  discoverFiles: typeof discoverFiles;
+  groupFiles: typeof groupFiles;
+  createPlan: typeof createPlan;
+  createOrchestrator: typeof createOrchestrator;
+  generateDocumentation: typeof generateDocumentation;
+  renderDashboard: typeof renderDashboard;
 }
 
 /** Default (production) dependency bag. */
@@ -68,14 +85,38 @@ export const defaultDeps: Dependencies = {
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
+  discoverFiles,
+  groupFiles,
+  createPlan,
+  createOrchestrator,
+  generateDocumentation,
+  renderDashboard,
 };
+
+// ── Helpers ────────────────────────────────────────────────────────────
+
+/**
+ * Determine the exit code from documentation generation results.
+ *
+ * @param pages - Generated documentation pages.
+ * @returns 0 if all succeeded, 1 if some failed, 2 if all failed.
+ *
+ * Reference: contracts/cli-interface.md lines 36-41.
+ */
+export function getExitCode(pages: DocumentationPage[]): number {
+  if (pages.length === 0) return 2;
+  const failed = pages.filter((p) => p.status === "failed").length;
+  if (failed === 0) return 0;
+  if (failed === pages.length) return 2;
+  return 1;
+}
 
 // ── Handlers ───────────────────────────────────────────────────────────
 
 /**
  * Handle the default generate command.
  *
- * Implements the full startup sequence:
+ * Implements the full startup sequence and pipeline:
  *   1. Parse CLI flags into `CLIOptions`, validate constraints.
  *   2. Load preferences via `loadPreferences()`.
  *   3. If `--model` flag provided, use it (override preferences).
@@ -84,7 +125,10 @@ export const defaultDeps: Dependencies = {
  *   6. Call `detectAuthState(client)`.
  *   7. If no credentials and no model override → call `handleFirstRun(client)`.
  *      If returns null → exit with code 0.
- *   8. Proceed to pipeline (placeholder for Phase 04).
+ *   8. Resolve source/destination paths to absolute.
+ *   9. Start Ink dashboard via `renderDashboard()`.
+ *  10. Discovery → Grouping → Planning → Generation → Complete.
+ *  11. Exit with appropriate exit code.
  *
  * @param opts — Parsed CLI flags from Commander.
  * @param deps — Injectable dependencies (defaults to production implementations).
@@ -167,9 +211,149 @@ export async function handleGenerate(
       resolvedModel = firstRunResult;
     }
 
-    // ── Step 8: Proceed to pipeline (placeholder for Phase 04) ────────
-    console.log("Pipeline would start here");
-    return cliOptions;
+    // ── Step 8: Resolve absolute paths ─────────────────────────────────
+    const absoluteSource = resolve(cliOptions.source);
+    const absoluteDestination = resolve(cliOptions.destination);
+    const projectName = basename(absoluteSource);
+
+    // Build model label for dashboard display
+    const modelLabel = resolvedModel
+      ? `${resolvedModel.providerID}/${resolvedModel.modelID}`
+      : "default";
+
+    // ── Step 9: Start Ink dashboard ────────────────────────────────────
+    const startedAt = Date.now();
+    const initialState: ProgressState = {
+      phase: "discovery",
+      modelLabel,
+      totalFiles: 0,
+      binaryFilesSkipped: 0,
+      totalGroups: 0,
+      featureGroups: 0,
+      layerGroups: 0,
+      totalPages: 0,
+      groupStatuses: [],
+      dedupResult: undefined,
+      indexFiles: [],
+      completedSessions: 0,
+      failedSessions: 0,
+      startedAt,
+      completedAt: undefined,
+      warnings: [],
+    };
+
+    const { updateState, waitUntilExit } = deps.renderDashboard(initialState);
+
+    try {
+      // ── Step 10a: Discovery phase ──────────────────────────────────────
+      const allFiles = await deps.discoverFiles(
+        absoluteSource,
+        cliOptions.files,
+        absoluteDestination,
+      );
+      const textFiles = allFiles.filter((f) => !f.isBinary);
+      const binaryCount = allFiles.length - textFiles.length;
+
+      updateState({
+        phase: "grouping",
+        totalFiles: allFiles.length,
+        binaryFilesSkipped: binaryCount,
+      });
+
+      // ── Step 10b: Grouping phase ───────────────────────────────────────
+      const groups = deps.groupFiles(textFiles);
+      const featureGroups = groups.filter((g) => g.type === "vertical").length;
+      const layerGroups = groups.filter((g) => g.type === "horizontal").length;
+
+      updateState({
+        phase: "planning",
+        totalGroups: groups.length,
+        featureGroups,
+        layerGroups,
+      });
+
+      // ── Step 10c: Planning phase ───────────────────────────────────────
+      const plan = deps.createPlan(groups, projectName);
+
+      updateState({
+        phase: "generation",
+        totalPages: plan.groups.length,
+        groupStatuses: plan.groups.map((topic) => ({
+          topicId: topic.id,
+          outputPath: topic.outputPath,
+          label: topic.title,
+          status: "queued" as const,
+        })),
+      });
+
+      // ── Step 10d: Generation phase ─────────────────────────────────────
+      // Use createOrchestrator to start a properly configured OpenCode instance
+      // for generation (separate from the auth client).
+      if (!resolvedModel) {
+        // Should not happen at this point, but guard defensively.
+        resolvedModel = { providerID: "opencode", modelID: "default" };
+      }
+
+      const orchestrator = await deps.createOrchestrator(
+        resolvedModel,
+        { destinationPath: absoluteDestination },
+      );
+
+      let pages: DocumentationPage[];
+      try {
+        pages = await deps.generateDocumentation(
+          orchestrator.client as any,
+          plan,
+          cliOptions,
+          (partial) => updateState(partial),
+        );
+      } finally {
+        await orchestrator.shutdown();
+      }
+
+      // ── Step 10e: Complete phase ───────────────────────────────────────
+      const completedAt = Date.now();
+      const failedPages = pages.filter((p) => p.status === "failed");
+      const warnings = failedPages.map(
+        (p) => `Failed to generate: ${p.outputPath}${p.error ? ` (${p.error})` : ""}`,
+      );
+
+      updateState({
+        phase: "complete",
+        completedAt,
+        completedSessions: pages.length - failedPages.length,
+        failedSessions: failedPages.length,
+        warnings,
+      });
+
+      // Wait for Ink to finish rendering
+      await waitUntilExit();
+
+      // ── Step 11: Set exit code ─────────────────────────────────────────
+      const exitCode = getExitCode(pages);
+      if (exitCode !== 0) {
+        process.exitCode = exitCode;
+      }
+
+      return cliOptions;
+    } catch (pipelineError: unknown) {
+      // Fatal pipeline error — update dashboard to error state and exit with code 2.
+      const completedAt = Date.now();
+      const errorMessage =
+        pipelineError instanceof Error
+          ? pipelineError.message
+          : String(pipelineError);
+
+      updateState({
+        phase: "error",
+        completedAt,
+        warnings: [errorMessage],
+      });
+
+      await waitUntilExit();
+      process.exitCode = 2;
+      return null;
+    }
   } finally {
     // Always close the server when done (or on error).
     server.close();
