@@ -1686,6 +1686,231 @@ describe("progress — App", () => {
   });
 });
 
+// ══════════════════════════════════════════════════════════════════════
+// Concurrent Display & Active Counter Tests (T031)
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — concurrent display (T031)", () => {
+  it("renders multiple simultaneous spinners for concurrent groups", () => {
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "features/a.md", label: "A", status: "completed" },
+      { topicId: "b", outputPath: "features/b.md", label: "B", status: "generating" },
+      { topicId: "c", outputPath: "features/c.md", label: "C", status: "generating" },
+      { topicId: "d", outputPath: "features/d.md", label: "D", status: "generating" },
+      { topicId: "e", outputPath: "features/e.md", label: "E", status: "queued" },
+    ];
+    const { lastFrame } = render(
+      <GenerationDashboard
+        groupStatuses={statuses}
+        completedSessions={1}
+        totalPages={5}
+      />,
+    );
+    const frame = lastFrame()!;
+
+    // All three generating groups should show "Generating..."
+    const generatingCount = (frame.match(/Generating\.\.\./g) || []).length;
+    expect(generatingCount).toBe(3);
+  });
+
+  it("renders mixed statuses (completed, generating, queued, failed) simultaneously", () => {
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "features/a.md", label: "A docs", status: "completed" },
+      { topicId: "b", outputPath: "features/b.md", label: "B docs", status: "generating" },
+      { topicId: "c", outputPath: "features/c.md", label: "C docs", status: "failed" },
+      { topicId: "d", outputPath: "features/d.md", label: "D docs", status: "queued" },
+      { topicId: "e", outputPath: "features/e.md", label: "E docs", status: "generating" },
+    ];
+    const { lastFrame } = render(
+      <GenerationDashboard
+        groupStatuses={statuses}
+        completedSessions={1}
+        totalPages={5}
+      />,
+    );
+    const frame = lastFrame()!;
+
+    // Checkmark for completed
+    expect(frame).toContain("\u2713");
+    expect(frame).toContain("A docs");
+    // Spinner text for generating
+    expect(frame).toContain("Generating...");
+    // Cross for failed
+    expect(frame).toContain("\u2717");
+    expect(frame).toContain("Failed");
+    // Dot for queued
+    expect(frame).toContain("Queued");
+  });
+
+  it("shows all groups as generating when all are active", () => {
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
+      { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
+      { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
+    ];
+    const { lastFrame } = render(
+      <GenerationDashboard
+        groupStatuses={statuses}
+        completedSessions={0}
+        totalPages={3}
+      />,
+    );
+    const frame = lastFrame()!;
+
+    const generatingCount = (frame.match(/Generating\.\.\./g) || []).length;
+    expect(generatingCount).toBe(3);
+  });
+});
+
+describe("progress — active session counter in App (T031)", () => {
+  it("shows active count in generation phase description when groups are generating", () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 14,
+      completedSessions: 7,
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+        { topicId: "d", outputPath: "d.md", label: "D", status: "completed" },
+        { topicId: "e", outputPath: "e.md", label: "E", status: "completed" },
+        { topicId: "f", outputPath: "f.md", label: "F", status: "completed" },
+        { topicId: "g", outputPath: "g.md", label: "G", status: "completed" },
+        { topicId: "h", outputPath: "h.md", label: "H", status: "generating" },
+        { topicId: "i", outputPath: "i.md", label: "I", status: "generating" },
+        { topicId: "j", outputPath: "j.md", label: "J", status: "generating" },
+        { topicId: "k", outputPath: "k.md", label: "K", status: "queued" },
+        { topicId: "l", outputPath: "l.md", label: "L", status: "queued" },
+        { topicId: "m", outputPath: "m.md", label: "M", status: "queued" },
+        { topicId: "n", outputPath: "n.md", label: "N", status: "queued" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("7/14 complete (3 active)");
+  });
+
+  it("does not show active count when no groups are generating", () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 3,
+      completedSessions: 3,
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("3/3 complete");
+    expect(frame).not.toContain("active");
+  });
+
+  it("shows active count of 1 when single group is generating", () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 5,
+      completedSessions: 2,
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
+        { topicId: "d", outputPath: "d.md", label: "D", status: "queued" },
+        { topicId: "e", outputPath: "e.md", label: "E", status: "queued" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("2/5 complete (1 active)");
+  });
+
+  it("updates active count dynamically when state changes", async () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 3,
+      completedSessions: 0,
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "queued" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "queued" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "queued" },
+      ],
+    });
+    let setter: ((partial: Partial<ProgressState>) => void) | undefined;
+    const onStateRef = vi.fn((s: (partial: Partial<ProgressState>) => void) => {
+      setter = s;
+    });
+
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+
+    // Initially no active groups
+    expect(lastFrame()!).toContain("0/3 complete");
+    expect(lastFrame()!).not.toContain("active");
+
+    // Simulate 2 groups starting concurrently
+    setter!({
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "queued" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(lastFrame()!).toContain("0/3 complete (2 active)");
+
+    // Simulate one completing, another starting
+    setter!({
+      completedSessions: 1,
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(lastFrame()!).toContain("1/3 complete (2 active)");
+  });
+
+  it("shows active count with failed groups coexisting", () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 5,
+      completedSessions: 1,
+      failedSessions: 1,
+      groupStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "failed" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
+        { topicId: "d", outputPath: "d.md", label: "D", status: "generating" },
+        { topicId: "e", outputPath: "e.md", label: "E", status: "queued" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("1/5 complete (2 active)");
+  });
+});
+
 // ── Dashboard type exports ───────────────────────────────────────────
 
 describe("progress — dashboard type exports", () => {

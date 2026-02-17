@@ -517,7 +517,13 @@ const PIPELINE_PHASES: PhaseInfo[] = [
   {
     key: "generation",
     label: "generation",
-    description: (s) => `${s.completedSessions}/${s.totalPages} complete`,
+    description: (s) => {
+      const activeCount = s.groupStatuses.filter(
+        (g) => g.status === "generating",
+      ).length;
+      const base = `${s.completedSessions}/${s.totalPages} complete`;
+      return activeCount > 0 ? `${base} (${activeCount} active)` : base;
+    },
   },
   {
     key: "dedup",
