@@ -4,15 +4,20 @@ import {
   cleanupIndex,
   contentToVector,
   hashContent,
+  slugify,
+  extractConcepts,
+  parseSections,
+  embedSections,
 } from "../../src/dedup.js";
 import type { DedupIndex } from "../../src/dedup.js";
+import type { DocumentationPage } from "../../src/types.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { access } from "node:fs/promises";
 
 /*
- * Tests for src/dedup.ts (T033)
+ * Tests for src/dedup.ts (T033 + T034)
  *
  * Verifies that:
  *   - createDedupIndex creates an ephemeral Vectra LocalIndex in a temp dir
@@ -23,6 +28,10 @@ import { access } from "node:fs/promises";
  *   - cleanupIndex removes the temp directory
  *   - contentToVector produces deterministic, fixed-length vectors
  *   - hashContent produces consistent SHA-256 hex digests
+ *   - slugify converts heading text to kebab-case slugs
+ *   - extractConcepts finds PascalCase, camelCase, backtick, and multi-word terms
+ *   - parseSections splits page content by H2 headings into PageSection[]
+ *   - embedSections adds all parsed sections to the Vectra index
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -336,6 +345,375 @@ describe("dedup", () => {
 
       await cleanupIndex(tempDir);
       await expect(cleanupIndex(tempDir)).resolves.toBeUndefined();
+    });
+  });
+
+  // ── slugify ──────────────────────────────────────────────────────────
+
+  describe("slugify", () => {
+    it("should convert heading to lowercase kebab-case", () => {
+      expect(slugify("User Model")).toBe("user-model");
+    });
+
+    it("should handle single-word headings", () => {
+      expect(slugify("Overview")).toBe("overview");
+    });
+
+    it("should replace non-alphanumeric characters with dashes", () => {
+      expect(slugify("API & Configuration!")).toBe("api-configuration");
+    });
+
+    it("should strip leading and trailing dashes", () => {
+      expect(slugify("  Overview  ")).toBe("overview");
+    });
+
+    it("should collapse multiple non-alphanumeric chars into a single dash", () => {
+      expect(slugify("Auth -- Setup")).toBe("auth-setup");
+    });
+
+    it("should handle headings with numbers", () => {
+      expect(slugify("Step 1 Configuration")).toBe("step-1-configuration");
+    });
+
+    it("should return empty string for empty input", () => {
+      expect(slugify("")).toBe("");
+    });
+  });
+
+  // ── extractConcepts ────────────────────────────────────────────────
+
+  describe("extractConcepts", () => {
+    it("should extract PascalCase identifiers", () => {
+      const concepts = extractConcepts("The UserService handles user creation.");
+
+      expect(concepts).toContain("UserService");
+    });
+
+    it("should extract camelCase identifiers", () => {
+      const concepts = extractConcepts("Call getUser to retrieve the user.");
+
+      expect(concepts).toContain("getUser");
+    });
+
+    it("should extract backtick-wrapped terms", () => {
+      const concepts = extractConcepts("Use `AuthState` for auth detection.");
+
+      expect(concepts).toContain("AuthState");
+    });
+
+    it("should extract capitalised multi-word terms", () => {
+      const concepts = extractConcepts("The Data Model defines all entities.");
+
+      expect(concepts).toContain("Data Model");
+    });
+
+    it("should deduplicate concepts", () => {
+      const concepts = extractConcepts(
+        "The UserService calls UserService again.",
+      );
+
+      const userServiceCount = concepts.filter((c) => c === "UserService").length;
+      expect(userServiceCount).toBe(1);
+    });
+
+    it("should extract multiple concept types from the same content", () => {
+      const concepts = extractConcepts(
+        "The `AuthState` in UserService handles the handleAuth function for Data Model.",
+      );
+
+      expect(concepts).toContain("AuthState");
+      expect(concepts).toContain("UserService");
+      expect(concepts).toContain("handleAuth");
+      expect(concepts).toContain("Data Model");
+    });
+
+    it("should return empty array when no concepts found", () => {
+      const concepts = extractConcepts("simple text with no identifiers");
+
+      expect(concepts).toEqual([]);
+    });
+
+    it("should ignore single-character backtick terms", () => {
+      const concepts = extractConcepts("Use `x` for the variable.");
+
+      expect(concepts).not.toContain("x");
+    });
+
+    it("should handle backtick terms with dots", () => {
+      const concepts = extractConcepts("Call `user.getName()` to get the name.");
+
+      expect(concepts).toContain("user.getName()");
+    });
+  });
+
+  // ── parseSections ──────────────────────────────────────────────────
+
+  describe("parseSections", () => {
+    /** Helper to create a minimal DocumentationPage with the given content. */
+    function makePage(content: string, topicId = "test-page"): DocumentationPage {
+      return {
+        topicId,
+        title: "Test Page",
+        content,
+        outputPath: "test/page.md",
+        sections: [],
+        relatedFiles: [],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+      };
+    }
+
+    it("should split content by H2 headings", () => {
+      const page = makePage(
+        "# Title\n\nIntro text.\n\n## Overview\n\nOverview body.\n\n## Setup\n\nSetup body.\n",
+      );
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(2);
+      expect(sections[0]!.heading).toBe("Overview");
+      expect(sections[1]!.heading).toBe("Setup");
+    });
+
+    it("should set id to the slugified heading", () => {
+      const page = makePage("## User Model\n\nSome content.\n");
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(1);
+      expect(sections[0]!.id).toBe("user-model");
+    });
+
+    it("should set content to the section body (trimmed)", () => {
+      const page = makePage("## Overview\n\n  Body text here.  \n\n## Next\n\nMore.\n");
+      const sections = parseSections(page);
+
+      expect(sections[0]!.content).toBe("Body text here.");
+    });
+
+    it("should extract concepts from section body", () => {
+      const page = makePage(
+        "## Auth\n\nThe `AuthState` uses UserService for handleAuth.\n",
+      );
+      const sections = parseSections(page);
+
+      expect(sections[0]!.concepts).toContain("AuthState");
+      expect(sections[0]!.concepts).toContain("UserService");
+      expect(sections[0]!.concepts).toContain("handleAuth");
+    });
+
+    it("should set vectorId to undefined", () => {
+      const page = makePage("## Section\n\nBody.\n");
+      const sections = parseSections(page);
+
+      expect(sections[0]!.vectorId).toBeUndefined();
+    });
+
+    it("should skip empty sections", () => {
+      const page = makePage("## Empty\n\n\n\n## Has Content\n\nReal content.\n");
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(1);
+      expect(sections[0]!.heading).toBe("Has Content");
+    });
+
+    it("should ignore content before the first H2", () => {
+      const page = makePage(
+        "# Title\n\nThis is the intro. It should be ignored.\n\n## First Section\n\nBody.\n",
+      );
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(1);
+      expect(sections[0]!.heading).toBe("First Section");
+    });
+
+    it("should not split on H3 or deeper headings", () => {
+      const page = makePage(
+        "## Top\n\nSome text.\n\n### Sub-heading\n\nSub text.\n",
+      );
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(1);
+      expect(sections[0]!.heading).toBe("Top");
+      expect(sections[0]!.content).toContain("### Sub-heading");
+      expect(sections[0]!.content).toContain("Sub text.");
+    });
+
+    it("should handle page with no H2 headings", () => {
+      const page = makePage("# Title\n\nJust some intro text.\n");
+      const sections = parseSections(page);
+
+      expect(sections).toEqual([]);
+    });
+
+    it("should handle multiple sections correctly", () => {
+      const page = makePage(
+        "## Alpha\n\nAlpha body.\n\n## Beta\n\nBeta body.\n\n## Gamma\n\nGamma body.\n",
+      );
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(3);
+      expect(sections[0]!.heading).toBe("Alpha");
+      expect(sections[0]!.content).toBe("Alpha body.");
+      expect(sections[1]!.heading).toBe("Beta");
+      expect(sections[1]!.content).toBe("Beta body.");
+      expect(sections[2]!.heading).toBe("Gamma");
+      expect(sections[2]!.content).toBe("Gamma body.");
+    });
+
+    it("should handle content with code blocks", () => {
+      const page = makePage(
+        "## Example\n\nHere is code:\n\n```ts\nconst x = 1;\n```\n\nAfter code.\n",
+      );
+      const sections = parseSections(page);
+
+      expect(sections).toHaveLength(1);
+      expect(sections[0]!.content).toContain("```ts");
+      expect(sections[0]!.content).toContain("const x = 1;");
+    });
+  });
+
+  // ── embedSections ──────────────────────────────────────────────────
+
+  describe("embedSections", () => {
+    let dedupIndex: DedupIndex;
+
+    afterEach(async () => {
+      if (dedupIndex) {
+        await cleanupIndex(dedupIndex.tempDir);
+      }
+    });
+
+    /** Helper to create a minimal DocumentationPage. */
+    function makePage(
+      topicId: string,
+      content: string,
+      outputPath = "test.md",
+    ): DocumentationPage {
+      return {
+        topicId,
+        title: `Page ${topicId}`,
+        content,
+        outputPath,
+        sections: [],
+        relatedFiles: [],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+      };
+    }
+
+    it("should embed all sections into the index", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const page = makePage(
+        "page-1",
+        "## Overview\n\nOverview text.\n\n## Setup\n\nSetup text.\n",
+      );
+
+      await embedSections(dedupIndex, [page]);
+
+      // Query for each section content
+      const overviewResults = await dedupIndex.query("Overview text.", 1);
+      expect(overviewResults).toHaveLength(1);
+      expect(overviewResults[0]!.id).toBe("page-1::overview");
+
+      const setupResults = await dedupIndex.query("Setup text.", 1);
+      expect(setupResults).toHaveLength(1);
+      expect(setupResults[0]!.id).toBe("page-1::setup");
+    });
+
+    it("should update page.sections in place", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const page = makePage(
+        "page-1",
+        "## Overview\n\nBody text.\n",
+      );
+
+      expect(page.sections).toHaveLength(0);
+
+      await embedSections(dedupIndex, [page]);
+
+      expect(page.sections).toHaveLength(1);
+      expect(page.sections[0]!.heading).toBe("Overview");
+      expect(page.sections[0]!.content).toBe("Body text.");
+    });
+
+    it("should set vectorId on each section", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const page = makePage(
+        "my-page",
+        "## Details\n\nSome details here.\n",
+      );
+
+      await embedSections(dedupIndex, [page]);
+
+      expect(page.sections[0]!.vectorId).toBe("my-page::details");
+    });
+
+    it("should store pageId, sectionId, and concepts in metadata", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const page = makePage(
+        "page-1",
+        "## Auth\n\nThe UserService handles authentication.\n",
+      );
+
+      await embedSections(dedupIndex, [page]);
+
+      const results = await dedupIndex.query(
+        "The UserService handles authentication.",
+        1,
+      );
+      expect(results).toHaveLength(1);
+      expect(results[0]!.metadata.pageId).toBe("page-1");
+      expect(results[0]!.metadata.sectionId).toBe("auth");
+    });
+
+    it("should handle multiple pages", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const pages = [
+        makePage("page-a", "## Intro\n\nIntro for page A.\n"),
+        makePage("page-b", "## Intro\n\nIntro for page B.\n"),
+      ];
+
+      await embedSections(dedupIndex, pages);
+
+      // Both pages' sections should be in the index
+      const resultsA = await dedupIndex.query("Intro for page A.", 2);
+      expect(resultsA.some((r) => r.id === "page-a::intro")).toBe(true);
+
+      const resultsB = await dedupIndex.query("Intro for page B.", 2);
+      expect(resultsB.some((r) => r.id === "page-b::intro")).toBe(true);
+    });
+
+    it("should handle pages with no H2 sections (no-op)", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const page = makePage("empty-page", "# Just a Title\n\nNo H2 sections.\n");
+
+      await embedSections(dedupIndex, [page]);
+
+      expect(page.sections).toHaveLength(0);
+
+      // Index should be empty
+      const results = await dedupIndex.query("No H2 sections.", 5);
+      expect(results).toEqual([]);
+    });
+
+    it("should handle empty pages array", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      await expect(embedSections(dedupIndex, [])).resolves.toBeUndefined();
     });
   });
 });

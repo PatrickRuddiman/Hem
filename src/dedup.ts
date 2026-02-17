@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { randomBytes, createHash } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { LocalIndex } from "vectra";
+import type { DocumentationPage, PageSection } from "./types.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -203,5 +204,180 @@ export async function cleanupIndex(tempDir: string): Promise<void> {
   } catch {
     // Best-effort cleanup — temp directories are cleaned up by the OS
     // eventually anyway.
+  }
+}
+
+// ── Section Parsing ─────────────────────────────────────────────────────
+
+/**
+ * Slugifies a heading text for use as a section identifier.
+ *
+ * Converts to lowercase, replaces whitespace/non-alphanumeric runs with
+ * dashes, and strips leading/trailing dashes.
+ *
+ * @param heading - The heading text to slugify.
+ * @returns A kebab-case slug (e.g., "User Model" → "user-model").
+ */
+export function slugify(heading: string): string {
+  return heading
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Extracts key concepts from a section's content.
+ *
+ * Identifies:
+ *   - Capitalized multi-word terms (e.g., "User Service", "Data Model")
+ *   - Code identifiers in PascalCase or camelCase (e.g., "UserService", "getUser")
+ *   - Terms wrapped in backticks (e.g., `AuthState`)
+ *
+ * @param content - The section body text to scan.
+ * @returns Deduplicated array of concept strings.
+ */
+export function extractConcepts(content: string): string[] {
+  const concepts = new Set<string>();
+
+  // 1. Backtick-wrapped terms: `SomeTerm`, `user.getName()`
+  const backtickRe = /`([A-Za-z][A-Za-z0-9_.#()\[\]-]*)`/g;
+  let match: RegExpExecArray | null;
+  while ((match = backtickRe.exec(content)) !== null) {
+    if (match[1] && match[1].length >= 2) {
+      concepts.add(match[1]);
+    }
+  }
+
+  // 2. PascalCase identifiers (e.g., UserService, DocumentationPage)
+  // Must start with uppercase, followed by lowercase, then another uppercase.
+  const pascalRe = /\b([A-Z][a-z]+(?:[A-Z][a-z0-9]*)+)\b/g;
+  while ((match = pascalRe.exec(content)) !== null) {
+    if (match[1]) {
+      concepts.add(match[1]);
+    }
+  }
+
+  // 3. camelCase identifiers (e.g., getUser, handleAuth)
+  // Must start with lowercase, then have an uppercase letter.
+  const camelRe = /\b([a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+)\b/g;
+  while ((match = camelRe.exec(content)) !== null) {
+    if (match[1]) {
+      concepts.add(match[1]);
+    }
+  }
+
+  // 4. Capitalised multi-word terms (e.g., "User Service", "Data Model")
+  // Two or more adjacent capitalised words. Leading common articles/
+  // prepositions (The, A, An, In, On, etc.) are stripped so that
+  // "The Data Model" produces "Data Model".
+  const multiWordRe = /\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+)+)\b/g;
+  const leadingArticleRe = /^(?:The|A|An|In|On|At|By|To|Of|For|And|Or|But|As)\s+/;
+  while ((match = multiWordRe.exec(content)) !== null) {
+    if (match[1]) {
+      const cleaned = match[1].replace(leadingArticleRe, "");
+      // After stripping, must still be multi-word (at least 2 capitalised words).
+      if (/[A-Z][a-z]+\s+[A-Z][a-z]+/.test(cleaned)) {
+        concepts.add(cleaned);
+      }
+    }
+  }
+
+  return [...concepts];
+}
+
+/**
+ * Parses a `DocumentationPage` into `PageSection[]` by splitting on H2
+ * headings (`## ...`).
+ *
+ * Each section gets:
+ *   - `id`       — The heading slugified (lowercase, spaces to dashes).
+ *   - `heading`  — The heading text.
+ *   - `content`  — The section body (everything until the next H2 or EOF).
+ *   - `concepts` — Extracted concepts (PascalCase, camelCase, backtick terms,
+ *                  capitalised multi-word terms).
+ *   - `vectorId` — `undefined` (set later during embedding).
+ *
+ * Empty sections (no body text after trimming) are skipped.
+ *
+ * @param page - The documentation page to parse.
+ * @returns An array of `PageSection` objects.
+ */
+export function parseSections(page: DocumentationPage): PageSection[] {
+  const sections: PageSection[] = [];
+  const lines = page.content.split("\n");
+
+  let currentHeading: string | null = null;
+  let currentBody: string[] = [];
+
+  const flush = () => {
+    if (currentHeading !== null) {
+      const body = currentBody.join("\n").trim();
+      if (body.length > 0) {
+        sections.push({
+          id: slugify(currentHeading),
+          heading: currentHeading,
+          content: body,
+          concepts: extractConcepts(body),
+          vectorId: undefined,
+        });
+      }
+    }
+  };
+
+  for (const line of lines) {
+    // Match H2: lines starting with "## " (but not "### " or deeper)
+    const h2Match = line.match(/^##\s+(.+)$/);
+    if (h2Match && !line.startsWith("###")) {
+      flush();
+      currentHeading = h2Match[1]!.trim();
+      currentBody = [];
+    } else if (currentHeading !== null) {
+      currentBody.push(line);
+    }
+    // Lines before the first H2 are ignored (typically the H1 title).
+  }
+
+  // Flush the last section
+  flush();
+
+  return sections;
+}
+
+// ── Section Embedding ───────────────────────────────────────────────────
+
+/**
+ * Embeds all sections of all pages into the Vectra dedup index.
+ *
+ * Iterates through each page, parses it into sections via `parseSections`,
+ * and adds each section to the index. The item ID follows the format
+ * `{pageTopicId}::{sectionId}`. Metadata contains `pageId`, `sectionId`,
+ * and `concepts` for later duplicate grouping.
+ *
+ * After embedding, each page's `sections` field is updated in place with
+ * the parsed sections (including `vectorId`).
+ *
+ * @param dedupIndex - The dedup index returned by `createDedupIndex()`.
+ * @param pages      - The documentation pages to embed.
+ */
+export async function embedSections(
+  dedupIndex: DedupIndex,
+  pages: DocumentationPage[],
+): Promise<void> {
+  for (const page of pages) {
+    const sections = parseSections(page);
+
+    for (const section of sections) {
+      const vectorId = `${page.topicId}::${section.id}`;
+      section.vectorId = vectorId;
+
+      await dedupIndex.addItem(vectorId, section.content, {
+        pageId: page.topicId,
+        sectionId: section.id,
+        concepts: section.concepts,
+      });
+    }
+
+    // Update the page's sections in place.
+    page.sections = sections;
   }
 }
