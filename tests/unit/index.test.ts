@@ -19,6 +19,7 @@ import type {
   ProgressState,
 } from "../../src/types.js";
 import type { DedupIndex, DuplicateCluster } from "../../src/dedup.js";
+import { INVALID_MODEL_WARNING } from "../../src/auth.js";
 
 /*
  * Tests for src/index.ts — CLI entry point (T010, T017)
@@ -225,6 +226,7 @@ function createMockDeps(overrides?: Partial<Dependencies>): Dependencies {
     handleAuthLogin: vi.fn().mockResolvedValue(undefined),
     handleAuthList: vi.fn().mockResolvedValue(undefined),
     handleAuthLogout: vi.fn().mockResolvedValue(undefined),
+    validateStoredModel: vi.fn().mockResolvedValue(true),
     checkSourceExists: vi.fn().mockResolvedValue(undefined),
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
@@ -3191,6 +3193,299 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   });
 });
 
+// ── T045: stored model no longer available ─────────────────────────────
+
+describe("CLI entry point — handleGenerate — T045 invalid stored model", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+  let consoleSpy: ReturnType<typeof vi.spyOn>;
+  let originalExitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    consoleSpy.mockRestore();
+    process.exitCode = originalExitCode;
+  });
+
+  /** Standard CLI options without --model flag. */
+  const baseOpts = {
+    source: "./src",
+    destination: "./docs",
+    files: "**/*",
+    concurrency: 5,
+  };
+
+  /** Preferences with a stored model. */
+  const prefsWithModel: UserPreferences = {
+    model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+    agreedToFreeModelTerms: false,
+    lastUsedAt: undefined,
+  };
+
+  it("should warn and trigger first-run prompt when stored model is invalid", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+      handleFirstRun: vi.fn().mockResolvedValue({
+        providerID: "opencode",
+        modelID: "gpt-5-nano",
+      } satisfies ModelSelection),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Should print the warning to stderr
+    expect(stderrSpy).toHaveBeenCalled();
+    const warningMsg = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("no longer available"),
+    );
+    expect(warningMsg).toBeDefined();
+    expect(warningMsg![0]).toContain("anthropic/claude-sonnet-4");
+
+    // Should trigger first-run prompt to re-select
+    expect(deps.handleFirstRun).toHaveBeenCalledTimes(1);
+  });
+
+  it("should proceed with pipeline after user re-selects model", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+      handleFirstRun: vi.fn().mockResolvedValue({
+        providerID: "opencode",
+        modelID: "gpt-5-nano",
+      } satisfies ModelSelection),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    // Pipeline should complete (not return null)
+    expect(result).not.toBeNull();
+    // Discovery should have been called (pipeline continued)
+    expect(deps.discoverFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("should return null when user exits first-run prompt after invalidation", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+      handleFirstRun: vi.fn().mockResolvedValue(null),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    // User chose "exit" — clean shutdown
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(0);
+    // Pipeline should NOT continue
+    expect(deps.discoverFiles).not.toHaveBeenCalled();
+  });
+
+  it("should not validate and not warn when model comes from --model flag", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+    });
+
+    await handleGenerate(
+      { ...baseOpts, model: "openai/gpt-5" },
+      deps,
+    );
+
+    // validateStoredModel should NOT be called for --model flag
+    expect(deps.validateStoredModel).not.toHaveBeenCalled();
+    // No warning should be printed about model availability
+    const warningMsg = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("no longer available"),
+    );
+    expect(warningMsg).toBeUndefined();
+    // handleFirstRun should not be called (--model provides the model)
+    expect(deps.handleFirstRun).not.toHaveBeenCalled();
+  });
+
+  it("should skip validation when preferences have no stored model", async () => {
+    const prefsNoModel: UserPreferences = {
+      model: undefined,
+      agreedToFreeModelTerms: false,
+      lastUsedAt: undefined,
+    };
+
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsNoModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // validateStoredModel should NOT be called when there's no stored model
+    // (modelFromPreferences is false when prefs.model is undefined)
+    expect(deps.validateStoredModel).not.toHaveBeenCalled();
+  });
+
+  it("should not warn when stored model is still valid", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(true),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // validateStoredModel should be called
+    expect(deps.validateStoredModel).toHaveBeenCalledTimes(1);
+    // No warning should be printed
+    const warningMsg = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("no longer available"),
+    );
+    expect(warningMsg).toBeUndefined();
+    // handleFirstRun should NOT be called (model is valid)
+    expect(deps.handleFirstRun).not.toHaveBeenCalled();
+  });
+
+  it("should call validateStoredModel with the SDK client and preferences", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(true),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    expect(deps.validateStoredModel).toHaveBeenCalledTimes(1);
+    // First argument should be the SDK client
+    const callArgs = (deps.validateStoredModel as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(callArgs[0]).toBeDefined(); // client object
+    // Second argument should be the preferences
+    expect(callArgs[1]).toEqual(prefsWithModel);
+  });
+
+  it("should format the warning message with provider and model IDs", async () => {
+    const customPrefs: UserPreferences = {
+      model: { providerID: "old-provider", modelID: "removed-model" },
+      agreedToFreeModelTerms: true,
+      lastUsedAt: undefined,
+    };
+
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(customPrefs),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+      handleFirstRun: vi.fn().mockResolvedValue({
+        providerID: "opencode",
+        modelID: "gpt-5-nano",
+      } satisfies ModelSelection),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    const warningMsg = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("no longer available"),
+    );
+    expect(warningMsg).toBeDefined();
+    expect(warningMsg![0]).toContain("old-provider/removed-model");
+    expect(warningMsg![0]).toContain("npx docgen-ai");
+  });
+
+  it("should trigger first-run even when user has credentials", async () => {
+    // T045 key scenario: user HAS credentials (hasCredentials=true) but
+    // stored model is invalid. The updated Step 7 condition should still
+    // trigger handleFirstRun because modelFromPreferences && !resolvedModel.
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [
+          { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+        ],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+      handleFirstRun: vi.fn().mockResolvedValue({
+        providerID: "anthropic",
+        modelID: "claude-haiku-4",
+      } satisfies ModelSelection),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Even though hasCredentials is true, first-run should be called
+    // because the stored model was invalidated
+    expect(deps.handleFirstRun).toHaveBeenCalledTimes(1);
+    // Pipeline should still complete
+    expect(deps.discoverFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("should clean up server on exit after invalidated model user-exit", async () => {
+    const deps = createMockDeps({
+      loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      validateStoredModel: vi.fn().mockResolvedValue(false),
+      handleFirstRun: vi.fn().mockResolvedValue(null),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Server should be shut down even when user exits
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalled();
+  });
+});
+
 // ── defaultDeps export tests ───────────────────────────────────────────
 
 describe("CLI entry point — defaultDeps", () => {
@@ -3204,6 +3499,7 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.handleAuthLogin).toBe("function");
     expect(typeof defaultDeps.handleAuthList).toBe("function");
     expect(typeof defaultDeps.handleAuthLogout).toBe("function");
+    expect(typeof defaultDeps.validateStoredModel).toBe("function");
     expect(typeof defaultDeps.checkSourceExists).toBe("function");
     expect(typeof defaultDeps.discoverFiles).toBe("function");
     expect(typeof defaultDeps.groupFiles).toBe("function");

@@ -40,6 +40,8 @@ import {
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
+  validateStoredModel,
+  INVALID_MODEL_WARNING,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { discoverFiles } from "./discovery.js";
@@ -87,6 +89,8 @@ export interface Dependencies {
   handleAuthLogin: typeof handleAuthLogin;
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
+  /** Validate that a stored model is still available. */
+  validateStoredModel: typeof validateStoredModel;
   /** Check whether a source directory exists. Throws if it doesn't. */
   checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
@@ -118,6 +122,7 @@ export const defaultDeps: Dependencies = {
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
+  validateStoredModel,
   checkSourceExists: (path: string) => access(path),
   discoverFiles,
   groupFiles,
@@ -199,6 +204,7 @@ export async function handleGenerate(
 
   // ── Step 3: Resolve model (--model flag overrides preferences) ─────
   let resolvedModel: ModelSelection | undefined;
+  let modelFromPreferences = false;
   if (cliOptions.model) {
     // --model flag provided: parse "provider/model" into a ModelSelection.
     const slashIndex = cliOptions.model.indexOf("/");
@@ -213,6 +219,7 @@ export async function handleGenerate(
     }
   } else if (preferences?.model) {
     resolvedModel = preferences.model;
+    modelFromPreferences = true;
   }
 
   // ── Step 4: Start OpenCode server ──────────────────────────────────
@@ -227,8 +234,27 @@ export async function handleGenerate(
     // ── Step 6: Detect auth state ──────────────────────────────────────
     const authState = await deps.detectAuthState(client as any);
 
+    // ── T045: Edge case — stored model no longer available ─────────────
+    // If the resolved model came from preferences (not --model flag),
+    // validate it against available providers. If invalid, warn the user
+    // and clear the resolved model so the first-run prompt is triggered.
+    if (modelFromPreferences && resolvedModel && preferences) {
+      const isValid = await deps.validateStoredModel(client as any, preferences);
+      if (!isValid) {
+        const warning = INVALID_MODEL_WARNING
+          .replace("{providerID}", resolvedModel.providerID)
+          .replace("{modelID}", resolvedModel.modelID);
+        process.stderr.write(warning);
+        resolvedModel = undefined;
+      }
+    }
+
     // ── Step 7: First-run flow if needed ───────────────────────────────
-    if (!authState.hasCredentials && !resolvedModel) {
+    // Trigger the first-run prompt if:
+    //   (a) No credentials and no resolved model (standard first-run), OR
+    //   (b) The stored model was invalidated (T045 — fall back to re-select)
+    if ((!authState.hasCredentials && !resolvedModel) ||
+        (modelFromPreferences && !resolvedModel)) {
       const firstRunResult = await deps.handleFirstRun(client as any);
       if (firstRunResult === null) {
         // User chose "exit" — clean shutdown.

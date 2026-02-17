@@ -233,6 +233,75 @@ export async function fetchFreeModels(
   return result;
 }
 
+// ── Stored Model Validation ────────────────────────────────────────────
+
+/**
+ * Warning message template when a stored model is no longer available.
+ *
+ * Placeholders: `{providerID}` and `{modelID}` are replaced at runtime.
+ *
+ * Reference: spec.md line 123, contracts/cli-interface.md lines 208-209.
+ */
+export const INVALID_MODEL_WARNING =
+  'Model "{providerID}/{modelID}" is no longer available.\n' +
+  "  Run `npx docgen-ai` without --model to select a new model.\n";
+
+/**
+ * Validate that a stored model selection still corresponds to an available
+ * provider/model combination.
+ *
+ * Calls `client.config.providers()` and checks whether:
+ *   1. A provider with the stored `providerID` exists.
+ *   2. If that provider exposes a `models` map, the stored `modelID` is
+ *      present in it — unless the modelID is `"default"`, which is always
+ *      valid (it defers to the provider's default model).
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param prefs  — User preferences containing the stored model selection.
+ * @returns `true` if the stored model is valid, `false` otherwise.
+ *
+ * Reference: spec.md line 123, contracts/cli-interface.md lines 208-209.
+ */
+export async function validateStoredModel(
+  client: any,
+  prefs: UserPreferences,
+): Promise<boolean> {
+  // No model stored → nothing to validate.
+  if (!prefs.model) {
+    return true;
+  }
+
+  const { providerID, modelID } = prefs.model;
+
+  const result = await client.config.providers();
+  const sdkProviders: any[] = result.providers ?? [];
+
+  // Check if the provider exists.
+  const provider = sdkProviders.find((p: any) => p.id === providerID);
+  if (!provider) {
+    return false;
+  }
+
+  // If the modelID is "default", it's always valid (defers to provider default).
+  if (modelID === "default") {
+    return true;
+  }
+
+  // If the provider has a models map, check if the model is in it.
+  // If there's no models map (or it's empty), we assume the provider
+  // supports any model and validation passes.
+  if (
+    provider.models &&
+    typeof provider.models === "object" &&
+    Object.keys(provider.models).length > 0
+  ) {
+    return modelID in provider.models;
+  }
+
+  // No models map → assume valid (can't verify further).
+  return true;
+}
+
 // ── API Key Injection ──────────────────────────────────────────────────
 
 /**
