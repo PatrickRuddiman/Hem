@@ -6,7 +6,11 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { UserPreferences } from "./types.js";
+import type {
+  AuthState,
+  ConnectedProvider,
+  UserPreferences,
+} from "./types.js";
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -80,4 +84,89 @@ export async function savePreferences(
   await mkdir(dir, { recursive: true });
 
   await writeFile(filePath, JSON.stringify(prefs, null, 2) + "\n", "utf-8");
+}
+
+// ── Auth Detection ─────────────────────────────────────────────────────
+
+/**
+ * Map an OpenCode SDK provider `source` field to a `ConnectedProvider.authMethod`.
+ *
+ * SDK sources: "env" | "config" | "custom" | "api"
+ *   - "env"    → user exported an env var (e.g., ANTHROPIC_API_KEY)
+ *   - "api"    → credentials injected via `client.auth.set()` (API key or OAuth)
+ *   - "config" → set in opencode.json config file
+ *   - "custom" → custom provider configuration
+ *
+ * We conservatively map "api" → "api-key" and everything else → "env-var",
+ * except "config" which also maps to "api-key" (explicit user configuration).
+ */
+function mapSourceToAuthMethod(
+  source: string,
+): ConnectedProvider["authMethod"] {
+  switch (source) {
+    case "api":
+    case "config":
+      return "api-key";
+    case "env":
+      return "env-var";
+    default:
+      // "custom" or any unexpected value
+      return "env-var";
+  }
+}
+
+/**
+ * Detect the current authentication state by querying the OpenCode SDK client.
+ *
+ * - Calls `client.config.providers()` to get the list of connected providers.
+ * - Maps them to `ConnectedProvider[]`.
+ * - Determines `hasCredentials` (true if any provider is connected).
+ * - Loads preferences via `loadPreferences()`.
+ * - Sets `isFirstRun` to true if no preferences exist AND no credentials detected.
+ * - Returns a complete `AuthState` object.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param configDir — Override for the config directory (used in tests).
+ *
+ * Reference: FR-020, plan.md lines 148-151.
+ */
+export async function detectAuthState(
+  client: any,
+  configDir?: string,
+): Promise<AuthState> {
+  // Query the SDK for connected providers.
+  const result = await client.config.providers();
+  const sdkProviders: any[] = result.providers ?? [];
+
+  // Filter to providers that have credentials (a key or env vars set).
+  // A provider with a `key` field populated has active credentials.
+  // We also consider providers whose `source` indicates explicit auth.
+  const connectedProviders: ConnectedProvider[] = sdkProviders
+    .filter(
+      (p: any) =>
+        p.key !== undefined && p.key !== null && p.key !== "",
+    )
+    .map((p: any) => ({
+      id: p.id as string,
+      name: p.name as string,
+      authMethod: mapSourceToAuthMethod(p.source ?? "env"),
+    }));
+
+  const hasCredentials = connectedProviders.length > 0;
+
+  // Load user preferences.
+  const preferences = await loadPreferences(configDir);
+
+  // Determine if this is a first run: no preferences AND no credentials.
+  const isFirstRun = preferences === null && !hasCredentials;
+
+  // Resolve the active model from preferences (if available).
+  const activeModel = preferences?.model ?? undefined;
+
+  return {
+    hasCredentials,
+    connectedProviders,
+    activeModel,
+    isFirstRun,
+  };
 }
