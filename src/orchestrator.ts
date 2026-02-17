@@ -29,10 +29,10 @@ import type {
   GroupStatus,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
-import { generateDocForGroup } from "./session.js";
-import type { SessionClient } from "./session.js";
+import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { getPageTemplate } from "./templates.js";
 import { AuthExpiredError } from "./auth.js";
+import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -76,6 +76,7 @@ export async function createOrchestrator(
   model: ModelSelection,
   options: OrchestratorOptions,
   factory: CreateOpencodeFn = createOpencode,
+  findPort: () => Promise<number> = findFreePort,
 ): Promise<OrchestratorResult> {
   // Resolve destination to an absolute path to prevent path traversal issues.
   // All output files are written relative to this resolved path.
@@ -88,12 +89,20 @@ export async function createOrchestrator(
     );
   }
 
-  const modelString = `${model.providerID}/${model.modelID}`;
+  // When modelID is "default", omit config.model entirely so the opencode
+  // server uses its own default model. Passing "provider/default" is rejected
+  // by the server as an invalid model name.
+  const modelString =
+    model.modelID === "default"
+      ? undefined
+      : `${model.providerID}/${model.modelID}`;
 
   try {
+    const port = await findPort();
     const { client, server } = await factory({
+      port,
       config: {
-        model: modelString,
+        ...(modelString != null && { model: modelString }),
         /*
          * Safety: All writes are denied except to the destination directory.
          * This ensures source files are never modified. See spec.md US2.
@@ -121,17 +130,24 @@ export async function createOrchestrator(
       },
     });
 
+    trackServer(() => server.close());
+
     const shutdown = async (): Promise<void> => {
       server.close();
+      untrackServer();
     };
 
     return { client, shutdown };
   } catch (error: unknown) {
     const message =
       error instanceof Error ? error.message : String(error);
+    const isPortConflict = /EADDRINUSE|port.*in use|already.*listening/i.test(message);
+    const hint = isPortConflict
+      ? `  A process is already using this port. Kill stale OpenCode processes or restart your terminal.\n`
+      : `  This may be a Node.js version issue (requires 20+) or a network problem.\n`;
     throw new Error(
       `Failed to start OpenCode server: ${message}\n` +
-        `  This may be a Node.js version issue (requires 20+) or a network problem.\n` +
+        hint +
         `  Run with --verbose for detailed logs.`,
     );
   }
@@ -146,24 +162,22 @@ export async function createOrchestrator(
  * It handles a single group: generates docs via the session function,
  * writes the output file, and returns the resulting page.
  *
- * @param client          - The OpenCode SDK client (or compatible mock).
+ * @param agent           - The documentation agent instance.
  * @param topic           - The planned topic to generate docs for.
  * @param context         - Shared generation context.
  * @param destinationPath - Absolute path to the output directory.
- * @param sessionFn       - Function to call for generating docs.
  * @returns The generated `DocumentationPage`.
  * @throws If generation or file writing fails.
  */
 export async function generateAndWriteDoc(
-  client: SessionClient,
+  agent: DocumentationAgent,
   topic: DocumentationPlan["groups"][number],
   context: GenerationContext,
   destinationPath: string,
-  sessionFn: typeof generateDocForGroup,
   verbose?: (msg: string) => void,
 ): Promise<DocumentationPage> {
   // Generate documentation for this group
-  const page = await sessionFn(client, topic, context, verbose);
+  const page = await agent.run(topic, context, verbose);
 
   // Write output file to destination
   const outputFilePath = join(destinationPath, topic.outputPath);
@@ -195,28 +209,29 @@ export async function generateAndWriteDoc(
  *
  * After all promises settle, emits warnings for each failed group.
  *
- * @param client      - The OpenCode SDK client (or compatible mock).
+ * @param agent       - The documentation agent instance.
  * @param plan        - The documentation plan with all topics.
  * @param options     - CLI options including source/destination paths.
  * @param onProgress  - Callback to update progress state.
- * @param sessionFn   - Optional override for `generateDocForGroup` (for testing).
  * @returns All `DocumentationPage[]` results (including any that failed).
  *
  * Reference: FR-005, FR-006, FR-013, plan.md lines 96-119, 289-308.
  */
 export async function generateDocumentation(
-  client: SessionClient,
+  agent: DocumentationAgent,
   plan: DocumentationPlan,
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
-  sessionFn: typeof generateDocForGroup = generateDocForGroup,
 ): Promise<DocumentationPage[]> {
   const destinationPath = resolve(options.destination);
   const projectName = basename(resolve(options.source));
 
   // Build verbose logger from CLI options — writes to stderr.
   const verbose = options.verbose
-    ? (msg: string) => process.stderr.write(msg + "\n")
+    ? (msg: string) => {
+        const ts = new Date().toISOString().slice(11, 23); // HH:mm:ss.SSS
+        process.stderr.write(`[${ts}] ${msg}\n`);
+      }
     : undefined;
 
   if (verbose) {
@@ -287,11 +302,10 @@ export async function generateDocumentation(
         try {
           // Generate and write documentation for this group
           const page = await generateAndWriteDoc(
-            client,
+            agent,
             topic,
             context,
             destinationPath,
-            sessionFn,
             verbose,
           );
 
@@ -341,11 +355,10 @@ export async function generateDocumentation(
           try {
             // Retry the session
             const page = await generateAndWriteDoc(
-              client,
+              agent,
               topic,
               context,
               destinationPath,
-              sessionFn,
               verbose,
             );
 

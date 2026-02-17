@@ -105,7 +105,7 @@ A collection of related source files to be documented together.
 **Validation**:
 - `files` must contain at least 1 file
 - `id` is derived from `label` (kebab-cased)
-- A file may appear in at most one group
+- A file may appear in multiple groups (for cohesive cross-referenced docs; dedup handles overlap)
 
 ---
 

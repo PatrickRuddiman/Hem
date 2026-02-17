@@ -67,8 +67,14 @@
 - Each file group targets 2-5 related files to keep session prompts focused
 - Files that don't fit any group get assigned to a "misc" catch-all group
 
+**LLM-assisted grouping** (implemented):
+- Primary grouping now uses an OpenCode LLM session (`GroupingAgent` in `src/agents/grouping-agent.ts`)
+- Programmatic pre-analysis extracts import dependencies via regex (no AST needed) and file summaries (first 40 lines)
+- LLM receives file summaries + dependency graph, returns strongly-typed JSON array of groups
+- Files may appear in multiple groups for cohesive documentation; dedup phase handles overlap
+- Heuristic grouping remains as automatic fallback if LLM fails
+
 **Alternatives considered**:
-- **Import/dependency graph analysis**: Better grouping quality but requires parsing TypeScript ASTs. Deferred to a future enhancement—directory/naming heuristics provide 80% of the value with 20% of the complexity.
 - **`glob` (npm package)**: `fast-glob` is faster and has a cleaner API. The npm `glob` package works but is slower on large trees.
 
 ## Research 5: Commander.js CLI Design

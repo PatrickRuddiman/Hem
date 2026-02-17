@@ -1,26 +1,15 @@
 /**
- * Session prompt construction module for hemline.
+ * OpenCode session utilities for hemline.
  *
- * Builds and sends prompts to an OpenCode session, then extracts the
- * generated Markdown documentation from the response.
+ * Provides the `SessionClient` interface, the shared `promptAndWait()`
+ * helper for sending prompts, and Markdown extraction / parsing helpers
+ * used by agent classes.
  *
- * Each call to `generateDocForGroup()`:
- *   1. Reads file contents for every file in the topic's group.
- *   2. Constructs a structured prompt containing the template, file
- *      contents, cross-reference context, and generation instructions.
- *   3. Creates a new OpenCode session.
- *   4. Sends the prompt via `client.session.prompt()`.
- *   5. Extracts Markdown from the response text parts.
- *   6. Returns a `DocumentationPage` with parsed metadata.
- *
- * Reference: FR-008, plan.md lines 299-308.
+ * LLM-specific prompt building and session orchestration have been
+ * extracted into dedicated agent classes under `src/agents/`.
  */
 
-import { readFile } from "node:fs/promises";
 import type {
-  PlannedTopic,
-  GenerationContext,
-  DocumentationPage,
   PageSection,
   CrossReference,
 } from "./types.js";
@@ -29,10 +18,11 @@ import { isAuthExpired, AuthExpiredError } from "./auth.js";
 // ── Types ───────────────────────────────────────────────────────────────
 
 /**
- * Minimal client interface required by `generateDocForGroup`.
+ * Minimal client interface required by `generateDocForGroup` and agents.
  *
- * Mirrors the subset of `OpencodeClient` used for session creation and
- * prompting, making it easy to mock in tests without importing the SDK.
+ * Mirrors the subset of `OpencodeClient` used for session creation,
+ * prompting, and message retrieval. Easy to mock in tests without importing
+ * the SDK.
  */
 export interface SessionClient {
   session: {
@@ -43,126 +33,85 @@ export interface SessionClient {
       path: { id: string };
       body: {
         parts: Array<{ type: "text"; text: string }>;
-        model?: { providerID: string; modelID: string };
       };
     }): Promise<{
       data?: {
+        info: { role: string };
         parts: Array<{ type: string; text?: string }>;
       };
+      error?: unknown;
+    }>;
+    messages(options: {
+      path: { id: string };
+    }): Promise<{
+      data?: Array<{
+        info: { role: string };
+        parts: Array<{ type: string; text?: string }>;
+      }>;
       error?: unknown;
     }>;
   };
 }
 
+// ── Prompt helper ────────────────────────────────────────────────────────
+
+/**
+ * Sends a prompt to an OpenCode session and returns the complete response.
+ *
+ * `session.prompt()` is a blocking call — it waits for the LLM to finish
+ * and returns the full assistant message directly in the HTTP response.
+ *
+ * @param client    - The OpenCode SDK client.
+ * @param sessionId - The session to prompt.
+ * @param parts     - The message parts to send.
+ * @param options   - Optional verbose callback.
+ * @returns The response parts from the assistant message.
+ * @throws {AuthExpiredError} If auth expires during the API call.
+ * @throws {Error} If the prompt fails.
+ */
+export async function promptAndWait(
+  client: SessionClient,
+  sessionId: string,
+  parts: Array<{ type: "text"; text: string }>,
+  options?: { verbose?: (msg: string) => void },
+): Promise<Array<{ type: string; text?: string }>> {
+  const verbose = options?.verbose;
+
+  if (verbose) verbose(`[opencode] Sending prompt to session ${sessionId}...`);
+
+  let result: Awaited<ReturnType<typeof client.session.prompt>>;
+  try {
+    result = await client.session.prompt({
+      path: { id: sessionId },
+      body: { parts },
+    });
+  } catch (err: unknown) {
+    if (isAuthExpired(err)) {
+      throw new AuthExpiredError("the configured provider", err);
+    }
+    throw err;
+  }
+
+  if (result.error) {
+    if (isAuthExpired(result.error)) {
+      throw new AuthExpiredError("the configured provider", result.error);
+    }
+    throw new Error(`Prompt failed: ${String(result.error)}`);
+  }
+
+  const responseParts = result.data?.parts ?? [];
+
+  if (verbose) {
+    const textLen = responseParts
+      .filter((p) => p.type === "text")
+      .reduce((sum, p) => sum + (p.text?.length ?? 0), 0);
+    verbose(`[opencode] Response received (${textLen} chars)`);
+  }
+
+  return responseParts;
+}
+
 // ── Helpers ─────────────────────────────────────────────────────────────
-
-/**
- * Reads the contents of all files in a planned topic's group.
- *
- * Files that cannot be read (e.g., permission errors, missing files) are
- * included with an error placeholder so the LLM is still aware of them.
- *
- * @param topic - The planned topic whose files to read.
- * @returns An array of `{ path, content }` for each file.
- */
-export async function readGroupFiles(
-  topic: PlannedTopic,
-): Promise<Array<{ path: string; content: string }>> {
-  const results: Array<{ path: string; content: string }> = [];
-
-  for (const file of topic.group.files) {
-    try {
-      const content = await readFile(file.absolutePath, "utf-8");
-      results.push({ path: file.path, content });
-    } catch {
-      results.push({
-        path: file.path,
-        content: `[Error: unable to read file]`,
-      });
-    }
-  }
-
-  return results;
-}
-
-/**
- * Builds the documentation generation prompt.
- *
- * The prompt contains:
- *   - The documentation template to follow
- *   - All file contents with their paths
- *   - A list of other groups being documented (cross-reference context)
- *   - Already-completed pages for context
- *   - Clear instructions to generate structured Markdown
- *
- * @param topic   - The planned topic to document.
- * @param context - Shared generation context.
- * @param fileContents - Pre-read file contents.
- * @returns The complete prompt string.
- */
-export function buildPrompt(
-  topic: PlannedTopic,
-  context: GenerationContext,
-  fileContents: Array<{ path: string; content: string }>,
-): string {
-  const parts: string[] = [];
-
-  // 1. System-level instructions
-  parts.push(
-    `You are a technical documentation writer for the "${context.projectName}" project.`,
-    `Generate documentation for the "${topic.title}" topic following the template below EXACTLY.`,
-    `Output ONLY the Markdown content — no preamble, no explanation, no code fences around the entire document.`,
-    "",
-  );
-
-  // 2. Template
-  parts.push("## Documentation Template", "");
-  parts.push("Follow this structure exactly:", "");
-  parts.push("```", context.template, "```", "");
-
-  // 3. File contents
-  parts.push("## Source Files", "");
-  for (const file of fileContents) {
-    parts.push(`### File: \`${file.path}\``, "");
-    parts.push("```", file.content, "```", "");
-  }
-
-  // 4. Cross-reference context: other groups being documented
-  if (context.allGroups.length > 1) {
-    parts.push("## Other Documentation Groups (for cross-references)", "");
-    for (const group of context.allGroups) {
-      if (group.id !== topic.id) {
-        parts.push(
-          `- **${group.label}**: ${group.files.join(", ")}`,
-        );
-      }
-    }
-    parts.push("");
-  }
-
-  // 5. Already-completed pages
-  if (context.completedPages.length > 0) {
-    parts.push("## Already Completed Pages (for context)", "");
-    for (const page of context.completedPages) {
-      parts.push(`- **${page.title}** → \`${page.path}\``);
-    }
-    parts.push("");
-  }
-
-  // 6. Final instructions
-  parts.push("## Instructions", "");
-  parts.push(
-    `- Replace all placeholders in the template with actual content based on the source files above.`,
-    `- The title should be "${topic.title}".`,
-    `- In "Related Files", list each source file with a brief description of its purpose.`,
-    `- In "Detailed Explanation", provide an in-depth explanation of the code, design patterns, and key behaviors.`,
-    `- In "Usage Examples", provide practical TypeScript code examples showing how these modules are used.`,
-    `- In "Cross-References", link to related documentation pages from the other groups listed above.`,
-    `- Output path for this page: \`${topic.outputPath}\``,
-  );
-
-  return parts.join("\n");
-}
 
 /**
  * Extracts the Markdown content from the OpenCode prompt response.
@@ -170,7 +119,7 @@ export function buildPrompt(
  * Concatenates all text parts from the response, stripping any wrapping
  * code fences if the LLM returned the content inside a fenced block.
  *
- * @param parts - The response parts from `client.session.prompt()`.
+ * @param parts - The response parts from `promptAndWait()`.
  * @returns The extracted Markdown string.
  */
 export function extractMarkdown(
@@ -229,136 +178,7 @@ export function parseRelatedFiles(content: string): string[] {
   return files;
 }
 
-// ── Main ────────────────────────────────────────────────────────────────
-
-/**
- * Generates documentation for a single file group via an OpenCode session.
- *
- * Steps:
- *   1. Read all file contents for the topic's files.
- *   2. Build a prompt with template, files, and cross-reference context.
- *   3. Create a new OpenCode session.
- *   4. Send the prompt and wait for the response.
- *   5. Extract the Markdown content and parse metadata.
- *   6. Return a `DocumentationPage` with status "generated".
- *
- * @param client  - The OpenCode SDK client (or compatible mock).
- * @param topic   - The planned documentation topic.
- * @param context - Shared generation context.
- * @returns A `DocumentationPage` with the generated content.
- * @throws If session creation or prompting fails.
- */
-export async function generateDocForGroup(
-  client: SessionClient,
-  topic: PlannedTopic,
-  context: GenerationContext,
-  verbose?: (msg: string) => void,
-): Promise<DocumentationPage> {
-  const tag = `session:${topic.outputPath}`;
-
-  // 1. Read file contents
-  const fileContents = await readGroupFiles(topic);
-  if (verbose) {
-    const totalBytes = fileContents.reduce((sum, f) => sum + f.content.length, 0);
-    verbose(`[${tag}] Read ${fileContents.length} files (${totalBytes.toLocaleString()} bytes) for "${topic.title}"`);
-  }
-
-  // 2. Build prompt
-  const prompt = buildPrompt(topic, context, fileContents);
-  if (verbose) {
-    verbose(`[${tag}] Prompt: ${prompt.length.toLocaleString()} chars`);
-  }
-
-  // 3. Create a new session
-  let createResult: Awaited<ReturnType<typeof client.session.create>>;
-  try {
-    createResult = await client.session.create({
-      body: { title: `docgen: ${topic.title}` },
-    });
-  } catch (err: unknown) {
-    // T046: Detect auth expiry during session creation.
-    if (isAuthExpired(err)) {
-      throw new AuthExpiredError("the configured provider", err);
-    }
-    throw err;
-  }
-
-  if (createResult.error || !createResult.data) {
-    // T046: Also check auth expiry in the error response object.
-    if (isAuthExpired(createResult.error)) {
-      throw new AuthExpiredError("the configured provider", createResult.error);
-    }
-    throw new Error(
-      `Failed to create session for topic "${topic.id}": ${String(createResult.error ?? "unknown error")}`,
-    );
-  }
-
-  const sessionId = createResult.data.id;
-  if (verbose) {
-    verbose(`[${tag}] Session created: ${sessionId}`);
-  }
-
-  // 4. Send prompt
-  let promptResult: Awaited<ReturnType<typeof client.session.prompt>>;
-  try {
-    promptResult = await client.session.prompt({
-      path: { id: sessionId },
-      body: {
-        parts: [{ type: "text" as const, text: prompt }],
-      },
-    });
-  } catch (err: unknown) {
-    // T046: Detect auth expiry during prompt sending.
-    if (isAuthExpired(err)) {
-      throw new AuthExpiredError("the configured provider", err);
-    }
-    throw err;
-  }
-
-  if (promptResult.error || !promptResult.data) {
-    // T046: Also check auth expiry in the prompt error response.
-    if (isAuthExpired(promptResult.error)) {
-      throw new AuthExpiredError("the configured provider", promptResult.error);
-    }
-    throw new Error(
-      `Failed to generate documentation for topic "${topic.id}": ${String(promptResult.error ?? "unknown error")}`,
-    );
-  }
-
-  // 5. Extract Markdown from response
-  const content = extractMarkdown(promptResult.data.parts);
-
-  if (verbose) {
-    verbose(`[${tag}] Response: ${content.length.toLocaleString()} chars`);
-    verbose(`[${tag}] --- LLM output ---`);
-    verbose(content);
-    verbose(`[${tag}] --- end ---`);
-  }
-
-  if (content.length === 0) {
-    throw new Error(
-      `Empty response received for topic "${topic.id}". The model did not generate any content.`,
-    );
-  }
-
-  // 6. Parse related files from the generated content
-  const relatedFiles = parseRelatedFiles(content);
-
-  // Build the DocumentationPage
-  const page: DocumentationPage = {
-    topicId: topic.id,
-    title: topic.title,
-    content,
-    outputPath: topic.outputPath,
-    sections: parseSections(content),
-    relatedFiles,
-    crossReferences: parseCrossReferences(content, topic.id),
-    status: "generated",
-    error: undefined,
-  };
-
-  return page;
-}
+// ── Section Parsing ─────────────────────────────────────────────────────
 
 /**
  * Parses sections from generated Markdown for dedup analysis.

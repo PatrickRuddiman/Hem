@@ -20,7 +20,7 @@ import type {
   CLIOptions,
   ProgressState,
 } from "../../src/types.js";
-import type { SessionClient } from "../../src/session.js";
+import type { DocumentationAgent } from "../../src/agents/documentation-agent.js";
 
 // Mock fs/promises for generateDocumentation tests
 vi.mock("node:fs/promises", () => ({
@@ -76,6 +76,7 @@ function makeMockFactory(overrides?: {
     session: {
       create: vi.fn(),
       prompt: vi.fn(),
+      messages: vi.fn(),
     },
   };
 
@@ -90,6 +91,9 @@ function makeMockFactory(overrides?: {
   }) as unknown as CreateOpencodeFn;
 }
 
+/** Mock findPort that returns a fixed port (avoids real port discovery in tests). */
+const mockFindPort = vi.fn().mockResolvedValue(54321);
+
 // ── Tests ────────────────────────────────────────────────────────────────
 
 describe("orchestrator", () => {
@@ -99,7 +103,7 @@ describe("orchestrator", () => {
       const model = makeModel({ providerID: "opencode", modelID: "gpt-5-nano" });
       const options = makeOptions();
 
-      await createOrchestrator(model, options, factory);
+      await createOrchestrator(model, options, factory, mockFindPort);
 
       expect(factory).toHaveBeenCalledOnce();
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
@@ -111,7 +115,7 @@ describe("orchestrator", () => {
       const model = makeModel();
       const options = makeOptions();
 
-      await createOrchestrator(model, options, factory);
+      await createOrchestrator(model, options, factory, mockFindPort);
 
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(callArgs.config.permission.edit).toBe("deny");
@@ -122,7 +126,7 @@ describe("orchestrator", () => {
       const model = makeModel();
       const options = makeOptions();
 
-      await createOrchestrator(model, options, factory);
+      await createOrchestrator(model, options, factory, mockFindPort);
 
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(callArgs.config.permission.bash).toBe("deny");
@@ -133,7 +137,7 @@ describe("orchestrator", () => {
       const model = makeModel();
       const options = makeOptions();
 
-      await createOrchestrator(model, options, factory);
+      await createOrchestrator(model, options, factory, mockFindPort);
 
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(callArgs.config.permission.webfetch).toBe("deny");
@@ -145,19 +149,19 @@ describe("orchestrator", () => {
       // Use a relative path to verify it gets resolved
       const options = makeOptions({ destinationPath: "./relative/docs" });
 
-      await createOrchestrator(model, options, factory);
+      await createOrchestrator(model, options, factory, mockFindPort);
 
       // The function should succeed — resolution happens internally
       expect(factory).toHaveBeenCalledOnce();
     });
 
     it("returns the SDK client from the factory result", async () => {
-      const mockClient = { session: { create: vi.fn(), prompt: vi.fn() } };
+      const mockClient = { session: { create: vi.fn(), prompt: vi.fn(), messages: vi.fn() } };
       const factory = makeMockFactory({ client: mockClient });
       const model = makeModel();
       const options = makeOptions();
 
-      const result = await createOrchestrator(model, options, factory);
+      const result = await createOrchestrator(model, options, factory, mockFindPort);
 
       expect(result.client).toBe(mockClient);
     });
@@ -170,7 +174,7 @@ describe("orchestrator", () => {
       const model = makeModel();
       const options = makeOptions();
 
-      const result = await createOrchestrator(model, options, factory);
+      const result = await createOrchestrator(model, options, factory, mockFindPort);
 
       expect(closeFn).not.toHaveBeenCalled();
       await result.shutdown();
@@ -185,7 +189,7 @@ describe("orchestrator", () => {
       const model = makeModel();
       const options = makeOptions();
 
-      const result = await createOrchestrator(model, options, factory);
+      const result = await createOrchestrator(model, options, factory, mockFindPort);
 
       await result.shutdown();
       await result.shutdown();
@@ -197,10 +201,21 @@ describe("orchestrator", () => {
       const model = makeModel({ providerID: "github-copilot", modelID: "claude-opus-4" });
       const options = makeOptions();
 
-      await createOrchestrator(model, options, factory);
+      await createOrchestrator(model, options, factory, mockFindPort);
 
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(callArgs.config.model).toBe("github-copilot/claude-opus-4");
+    });
+
+    it('omits config.model when modelID is "default"', async () => {
+      const factory = makeMockFactory();
+      const model = makeModel({ providerID: "opencode", modelID: "default" });
+      const options = makeOptions();
+
+      await createOrchestrator(model, options, factory, mockFindPort);
+
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+      expect(callArgs.config.model).toBeUndefined();
     });
 
     it("works with different destination paths", async () => {
@@ -208,7 +223,7 @@ describe("orchestrator", () => {
       const model = makeModel();
       const options = makeOptions({ destinationPath: "/another/output/path" });
 
-      const result = await createOrchestrator(model, options, factory);
+      const result = await createOrchestrator(model, options, factory, mockFindPort);
 
       // Should succeed regardless of destination path
       expect(result.client).toBeDefined();
@@ -224,7 +239,7 @@ describe("orchestrator", () => {
         const options = makeOptions();
 
         await expect(
-          createOrchestrator(model, options, factory),
+          createOrchestrator(model, options, factory, mockFindPort),
         ).rejects.toThrow("Failed to start OpenCode server: EADDRINUSE: port already in use");
       });
 
@@ -236,7 +251,7 @@ describe("orchestrator", () => {
         const options = makeOptions();
 
         await expect(
-          createOrchestrator(model, options, factory),
+          createOrchestrator(model, options, factory, mockFindPort),
         ).rejects.toThrow("Node.js version issue (requires 20+)");
       });
 
@@ -248,7 +263,7 @@ describe("orchestrator", () => {
         const options = makeOptions();
 
         await expect(
-          createOrchestrator(model, options, factory),
+          createOrchestrator(model, options, factory, mockFindPort),
         ).rejects.toThrow("network problem");
       });
 
@@ -260,7 +275,7 @@ describe("orchestrator", () => {
         const options = makeOptions();
 
         await expect(
-          createOrchestrator(model, options, factory),
+          createOrchestrator(model, options, factory, mockFindPort),
         ).rejects.toThrow("Run with --verbose for detailed logs.");
       });
 
@@ -273,7 +288,7 @@ describe("orchestrator", () => {
 
         let caughtError: Error | undefined;
         try {
-          await createOrchestrator(model, options, factory);
+          await createOrchestrator(model, options, factory, mockFindPort);
         } catch (err) {
           caughtError = err as Error;
         }
@@ -282,8 +297,8 @@ describe("orchestrator", () => {
         const msg = caughtError!.message;
         // First line: "Failed to start OpenCode server: EADDRINUSE"
         expect(msg).toContain("Failed to start OpenCode server: EADDRINUSE");
-        // Second line (indented): troubleshooting hint
-        expect(msg).toContain("\n  This may be a Node.js version issue (requires 20+) or a network problem.");
+        // Second line (indented): port-conflict-specific hint
+        expect(msg).toContain("\n  A process is already using this port.");
         // Third line (indented): debug hint
         expect(msg).toContain("\n  Run with --verbose for detailed logs.");
       });
@@ -294,7 +309,7 @@ describe("orchestrator", () => {
         const options = makeOptions();
 
         await expect(
-          createOrchestrator(model, options, factory),
+          createOrchestrator(model, options, factory, mockFindPort),
         ).rejects.toThrow("Failed to start OpenCode server: string error");
       });
 
@@ -307,13 +322,54 @@ describe("orchestrator", () => {
 
         let caughtError: Error | undefined;
         try {
-          await createOrchestrator(model, options, factory);
+          await createOrchestrator(model, options, factory, mockFindPort);
         } catch (err) {
           caughtError = err as Error;
         }
 
         expect(caughtError).toBeDefined();
         expect(caughtError!.message).toContain("Failed to start OpenCode server");
+      });
+    });
+
+    describe("port discovery", () => {
+      it("calls findPort before the factory", async () => {
+        const callOrder: string[] = [];
+        const factory = vi.fn().mockImplementation(async () => {
+          callOrder.push("factory");
+          return {
+            client: { session: { create: vi.fn(), prompt: vi.fn(), messages: vi.fn() } },
+            server: { url: "http://localhost:54321", close: vi.fn() },
+          };
+        }) as unknown as CreateOpencodeFn;
+        const findPort = vi.fn().mockImplementation(async () => {
+          callOrder.push("findPort");
+          return 54321;
+        });
+
+        await createOrchestrator(makeModel(), makeOptions(), factory, findPort);
+
+        expect(callOrder).toEqual(["findPort", "factory"]);
+      });
+
+      it("passes the discovered port to the factory", async () => {
+        const factory = makeMockFactory();
+        const findPort = vi.fn().mockResolvedValue(9999);
+
+        await createOrchestrator(makeModel(), makeOptions(), factory, findPort);
+
+        const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+        expect(callArgs.port).toBe(9999);
+      });
+
+      it("detects EADDRINUSE errors with a port-conflict hint", async () => {
+        const factory = makeMockFactory({
+          shouldThrow: new Error("EADDRINUSE: port already in use"),
+        });
+
+        await expect(
+          createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort),
+        ).rejects.toThrow(/A process is already using this port/);
       });
     });
   });
@@ -419,15 +475,14 @@ describe("orchestrator", () => {
     }
 
     /**
-     * Create a mock sessionFn that returns a predefined page for each topic.
-     * Optionally makes specific topic IDs fail.
+     * Create a mock DocumentationAgent whose `run` method returns a predefined
+     * page for each topic. Optionally makes specific topic IDs fail.
      */
-    function makeMockSessionFn(options?: {
+    function makeMockAgent(options?: {
       failTopicIds?: string[];
     }) {
-      return vi.fn(
+      const runFn = vi.fn(
         async (
-          _client: SessionClient,
           topic: PlannedTopic,
           _context: any,
         ): Promise<DocumentationPage> => {
@@ -437,14 +492,8 @@ describe("orchestrator", () => {
           return makeSuccessfulPage(topic);
         },
       );
+      return { run: runFn } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
     }
-
-    const mockClient: SessionClient = {
-      session: {
-        create: vi.fn(),
-        prompt: vi.fn(),
-      },
-    };
 
     let progressUpdates: Array<Partial<ProgressState>>;
     let onProgress: (state: Partial<ProgressState>) => void;
@@ -460,18 +509,17 @@ describe("orchestrator", () => {
     it("returns an empty array when plan has no groups", async () => {
       const plan = makePlan([]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toEqual([]);
-      expect(sessionFn).not.toHaveBeenCalled();
+      expect(mockAgent.run).not.toHaveBeenCalled();
     });
 
     it("processes a single topic successfully", async () => {
@@ -479,20 +527,19 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User Feature", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(1);
       expect(result[0]!.topicId).toBe("user-feature");
       expect(result[0]!.status).toBe("generated");
-      expect(sessionFn).toHaveBeenCalledOnce();
+      expect(mockAgent.run).toHaveBeenCalledOnce();
     });
 
     it("processes multiple topics in parallel", async () => {
@@ -504,35 +551,34 @@ describe("orchestrator", () => {
       const topic3 = makeTopic("controllers-layer", "Controllers", group3);
       const plan = makePlan([topic1, topic2, topic3]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(3);
-      expect(sessionFn).toHaveBeenCalledTimes(3);
+      expect(mockAgent.run).toHaveBeenCalledTimes(3);
       // Verify all topics were processed (order may vary with parallelism)
-      const processedIds = sessionFn.mock.calls.map((c: any[]) => c[1].id);
+      const processedIds = mockAgent.run.mock.calls.map((c: any[]) => c[0].id);
       expect(processedIds).toContain("user-feature");
       expect(processedIds).toContain("order-feature");
       expect(processedIds).toContain("controllers-layer");
     });
 
-    it("passes the client to each session call", async () => {
+    it("passes the topic to each agent.run call", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
-      expect(sessionFn.mock.calls[0]![0]).toBe(mockClient);
+      expect(mockAgent.run.mock.calls[0]![0]).toBe(topic);
     });
 
     // ── GenerationContext construction ──────────────────────────────────
@@ -542,11 +588,11 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions({ source: "/home/dev/my-project/src" });
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
-      const context = sessionFn.mock.calls[0]![2];
+      const context = mockAgent.run.mock.calls[0]![1];
       expect(context.projectName).toBe("src");
     });
 
@@ -557,11 +603,11 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
-      const context = sessionFn.mock.calls[0]![2];
+      const context = mockAgent.run.mock.calls[0]![1];
       expect(context.allGroups).toHaveLength(2);
       expect(context.allGroups[0].id).toBe("user-feature");
       expect(context.allGroups[1].id).toBe("order-feature");
@@ -572,11 +618,11 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
-      const context = sessionFn.mock.calls[0]![2];
+      const context = mockAgent.run.mock.calls[0]![1];
       expect(context.template).toContain("{title}");
       expect(context.template).toContain("## Overview");
     });
@@ -594,19 +640,20 @@ describe("orchestrator", () => {
 
       // Capture completedPages snapshots at each call
       const snapshots: Array<Array<{ id: string; title: string; path: string }>> = [];
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          context: any,
-        ): Promise<DocumentationPage> => {
-          // Snapshot completedPages at call time
-          snapshots.push([...context.completedPages]);
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            context: any,
+          ): Promise<DocumentationPage> => {
+            // Snapshot completedPages at call time
+            snapshots.push([...context.completedPages]);
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // With concurrency 1, execution is serial so completedPages accumulate
       // First call: no completedPages
@@ -627,9 +674,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions({ destination: "/project/docs" });
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       expect(mockMkdir).toHaveBeenCalled();
       expect(mockWriteFile).toHaveBeenCalledWith(
@@ -645,9 +692,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       expect(mockMkdir).toHaveBeenCalledWith(
         expect.any(String),
@@ -662,9 +709,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       expect(progressUpdates[0]).toMatchObject({
         phase: "generation",
@@ -673,14 +720,14 @@ describe("orchestrator", () => {
       });
     });
 
-    it("emits 'generating' status before calling sessionFn", async () => {
+    it("emits 'generating' status before calling agent.run", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Second update (after initial) should have "generating" status
       const generatingUpdate = progressUpdates.find((u) =>
@@ -694,9 +741,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const lastUpdate = progressUpdates[progressUpdates.length - 1]!;
       expect(lastUpdate.groupStatuses).toBeDefined();
@@ -712,9 +759,9 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const lastUpdate = progressUpdates[progressUpdates.length - 1]!;
       expect(lastUpdate.completedSessions).toBe(2);
@@ -731,14 +778,13 @@ describe("orchestrator", () => {
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
       // Always fails for user-feature (both initial and retry)
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(2);
@@ -748,8 +794,8 @@ describe("orchestrator", () => {
       expect(result[0]!.content).toBe("");
       // Second topic succeeded
       expect(result[1]!.status).toBe("generated");
-      // sessionFn called twice for user-feature (initial + retry), once for order-feature
-      expect(sessionFn).toHaveBeenCalledTimes(3);
+      // agent.run called twice for user-feature (initial + retry), once for order-feature
+      expect(mockAgent.run).toHaveBeenCalledTimes(3);
     });
 
     it("retries once before marking as failed", async () => {
@@ -757,12 +803,12 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
-      // Session function should be called exactly twice (initial + 1 retry)
-      expect(sessionFn).toHaveBeenCalledTimes(2);
+      // Agent run should be called exactly twice (initial + 1 retry)
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
     });
 
     it("succeeds on retry when first attempt fails", async () => {
@@ -773,31 +819,31 @@ describe("orchestrator", () => {
 
       // Fails first call, succeeds on retry
       let callCount = 0;
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          callCount++;
-          if (callCount === 1) {
-            throw new Error("transient failure");
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            callCount++;
+            if (callCount === 1) {
+              throw new Error("transient failure");
+            }
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(1);
       expect(result[0]!.status).toBe("generated");
-      expect(sessionFn).toHaveBeenCalledTimes(2);
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
     });
 
     it("emits 'generating' progress before retry attempt", async () => {
@@ -805,9 +851,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Should have: initial, generating, retry-generating, after-group-update, warnings
       // Find the retry progress update (after the first "generating")
@@ -827,21 +873,22 @@ describe("orchestrator", () => {
 
       // Fails first call, succeeds on retry
       let callCount = 0;
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          callCount++;
-          if (callCount === 1) {
-            throw new Error("transient failure");
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            callCount++;
+            if (callCount === 1) {
+              throw new Error("transient failure");
+            }
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       expect(mockWriteFile).toHaveBeenCalledWith(
         expect.stringContaining("features/user-feature.md"),
@@ -862,26 +909,27 @@ describe("orchestrator", () => {
       // user-feature fails first call, succeeds on retry
       let userCallCount = 0;
       const snapshots: Array<Array<{ id: string; title: string; path: string }>> = [];
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          context: any,
-        ): Promise<DocumentationPage> => {
-          if (topic.id === "user-feature") {
-            userCallCount++;
-            snapshots.push([...context.completedPages]);
-            if (userCallCount === 1) {
-              throw new Error("transient failure");
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            context: any,
+          ): Promise<DocumentationPage> => {
+            if (topic.id === "user-feature") {
+              userCallCount++;
+              snapshots.push([...context.completedPages]);
+              if (userCallCount === 1) {
+                throw new Error("transient failure");
+              }
+            } else {
+              snapshots.push([...context.completedPages]);
             }
-          } else {
-            snapshots.push([...context.completedPages]);
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // After successful retry, user-feature should be in completedPages for order-feature
       const lastSnapshot = snapshots[snapshots.length - 1]!;
@@ -896,9 +944,9 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Find the last update with session counts
       const sessionCountUpdates = progressUpdates.filter(
@@ -914,9 +962,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Find the last update with group statuses
       const groupUpdates = progressUpdates.filter((u) => u.groupStatuses);
@@ -934,21 +982,22 @@ describe("orchestrator", () => {
 
       // Capture completedPages at each call
       const snapshots: Array<Array<{ id: string; title: string; path: string }>> = [];
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          context: any,
-        ): Promise<DocumentationPage> => {
-          snapshots.push([...context.completedPages]);
-          if (topic.id === "user-feature") {
-            throw new Error(`Session failed for "${topic.id}"`);
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            context: any,
+          ): Promise<DocumentationPage> => {
+            snapshots.push([...context.completedPages]);
+            if (topic.id === "user-feature") {
+              throw new Error(`Session failed for "${topic.id}"`);
+            }
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // user-feature called twice (initial + retry), order-feature called once
       // The order-feature call (last) should have 0 completedPages
@@ -963,22 +1012,21 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({
+      const mockAgent = makeMockAgent({
         failTopicIds: ["user-feature", "order-feature"],
       });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(2);
       expect(result.every((p) => p.status === "failed")).toBe(true);
-      // Each topic retried once: 2 topics × 2 calls = 4
-      expect(sessionFn).toHaveBeenCalledTimes(4);
+      // Each topic retried once: 2 topics x 2 calls = 4
+      expect(mockAgent.run).toHaveBeenCalledTimes(4);
 
       // Find the last update with session counts
       const sessionCountUpdates = progressUpdates.filter(
@@ -994,20 +1042,21 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = vi.fn().mockRejectedValue("string error");
+      const mockAgent = {
+        run: vi.fn().mockRejectedValue("string error"),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result[0]!.status).toBe("failed");
       expect(result[0]!.error).toBe("string error");
       // Called twice: initial + retry
-      expect(sessionFn).toHaveBeenCalledTimes(2);
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
     });
 
     // ── Warnings emission (T026) ──────────────────────────────────────────
@@ -1019,9 +1068,9 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const warningUpdates = progressUpdates.filter((u) => u.warnings);
       expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
@@ -1038,11 +1087,11 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn({
+      const mockAgent = makeMockAgent({
         failTopicIds: ["user-feature", "order-feature"],
       });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const warningUpdates = progressUpdates.filter((u) => u.warnings);
       expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
@@ -1057,9 +1106,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const warningUpdates = progressUpdates.filter((u) => u.warnings);
       expect(warningUpdates).toHaveLength(0);
@@ -1074,9 +1123,9 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Initial progress should have all groups queued
       const initial = progressUpdates[0]!;
@@ -1089,9 +1138,9 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User Feature", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const initial = progressUpdates[0]!;
       expect(initial.groupStatuses![0]!.topicId).toBe("user-feature");
@@ -1106,14 +1155,13 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result[0]!.topicId).toBe("user-feature");
@@ -1129,14 +1177,13 @@ describe("orchestrator", () => {
       const topic3 = makeTopic("gamma", "Gamma", group3);
       const plan = makePlan([topic1, topic2, topic3]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result.map((p) => p.topicId)).toEqual(["alpha", "beta", "gamma"]);
@@ -1164,27 +1211,27 @@ describe("orchestrator", () => {
       // Track max concurrent sessions
       let active = 0;
       let maxActive = 0;
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          active++;
-          if (active > maxActive) maxActive = active;
-          // Simulate async work
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          active--;
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            active++;
+            if (active > maxActive) maxActive = active;
+            // Simulate async work
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            active--;
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(6);
@@ -1202,14 +1249,13 @@ describe("orchestrator", () => {
       const plan = makePlan([topic1, topic2, topic3]);
       const opts = makeCLIOptions();
       // topic b always fails
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["b"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["b"] });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // All 3 topics should have results, with b as failed
@@ -1233,26 +1279,26 @@ describe("orchestrator", () => {
 
       let active = 0;
       let maxActive = 0;
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          active++;
-          if (active > maxActive) maxActive = active;
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          active--;
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            active++;
+            if (active > maxActive) maxActive = active;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            active--;
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // With 3 topics and concurrency 5, all should run at once
@@ -1271,26 +1317,26 @@ describe("orchestrator", () => {
 
       let active = 0;
       let maxActive = 0;
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          active++;
-          if (active > maxActive) maxActive = active;
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          active--;
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            active++;
+            if (active > maxActive) maxActive = active;
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            active--;
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // With concurrency 1, only one should run at a time
@@ -1304,14 +1350,13 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("b", "B", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // Should have multiple progress updates (at least initial + 1 per group)
@@ -1343,14 +1388,13 @@ describe("orchestrator", () => {
       const plan = makePlan(groups);
       const opts = makeCLIOptions({ concurrency: 3 });
       // Only "c" fails
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["c"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["c"] });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(5);
@@ -1372,26 +1416,26 @@ describe("orchestrator", () => {
 
       // "a" fails first attempt, succeeds on retry; "b" always succeeds
       const callCounts: Record<string, number> = {};
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          callCounts[topic.id] = (callCounts[topic.id] ?? 0) + 1;
-          if (topic.id === "a" && callCounts[topic.id] === 1) {
-            throw new Error("transient error");
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            callCounts[topic.id] = (callCounts[topic.id] ?? 0) + 1;
+            if (topic.id === "a" && callCounts[topic.id] === 1) {
+              throw new Error("transient error");
+            }
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(2);
@@ -1409,9 +1453,9 @@ describe("orchestrator", () => {
       const plan = makePlan(groups);
       const opts = makeCLIOptions({ concurrency: 4 });
       // "a" and "c" always fail (both attempts)
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["a", "c"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["a", "c"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Find the final progress update with session counts
       const sessionCountUpdates = progressUpdates.filter(
@@ -1430,9 +1474,9 @@ describe("orchestrator", () => {
       const plan = makePlan(groups);
       const opts = makeCLIOptions();
       // "a" and "c" fail
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["a", "c"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["a", "c"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const warningUpdates = progressUpdates.filter((u) => u.warnings);
       expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
@@ -1451,14 +1495,13 @@ describe("orchestrator", () => {
       });
       const plan = makePlan(groups);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // All should be fulfilled with generated pages
@@ -1478,14 +1521,13 @@ describe("orchestrator", () => {
       const plan = makePlan(groups);
       const opts = makeCLIOptions();
       // "b" always fails
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["b"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["b"] });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       const failedPage = result.find((p) => p.topicId === "b")!;
@@ -1504,9 +1546,9 @@ describe("orchestrator", () => {
       // Use concurrency 1 to have deterministic progress order
       const opts = makeCLIOptions({ concurrency: 1 });
       // "b" fails
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["b"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["b"] });
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       // Verify each group went through its own status transitions
       // Find the final groupStatuses
@@ -1527,9 +1569,9 @@ describe("orchestrator", () => {
       });
       const plan = makePlan(groups);
       const opts = makeCLIOptions();
-      const sessionFn = makeMockSessionFn();
+      const mockAgent = makeMockAgent();
 
-      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+      await generateDocumentation(mockAgent, plan, opts, onProgress);
 
       const warningUpdates = progressUpdates.filter((u) => u.warnings);
       expect(warningUpdates).toHaveLength(0);
@@ -1543,14 +1585,13 @@ describe("orchestrator", () => {
       const plan = makePlan(groups);
       const opts = makeCLIOptions({ concurrency: 3 });
       // "b", "d", "f" always fail (both attempts)
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["b", "d", "f"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["b", "d", "f"] });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       expect(result).toHaveLength(6);
@@ -1559,7 +1600,7 @@ describe("orchestrator", () => {
       expect(succeeded).toHaveLength(3);
       expect(failed).toHaveLength(3);
       // Each failed group was retried once: 3 succeeded (1 call each) + 3 failed (2 calls each) = 9
-      expect(sessionFn).toHaveBeenCalledTimes(9);
+      expect(mockAgent.run).toHaveBeenCalledTimes(9);
 
       // Warnings emitted for all 3 failed groups
       const warningUpdates = progressUpdates.filter((u) => u.warnings);
@@ -1579,25 +1620,25 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
 
       let finalCompletedPages: any[] = [];
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          context: any,
-        ): Promise<DocumentationPage> => {
-          const page = makeSuccessfulPage(topic);
-          // Store reference to observe after all are done
-          finalCompletedPages = context.completedPages;
-          return page;
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            context: any,
+          ): Promise<DocumentationPage> => {
+            const page = makeSuccessfulPage(topic);
+            // Store reference to observe after all are done
+            finalCompletedPages = context.completedPages;
+            return page;
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // After all tasks complete, completedPages should have all 3 entries
@@ -1610,23 +1651,25 @@ describe("orchestrator", () => {
 
     // ── AuthExpiredError propagation (T046) ──────────────────────────────
 
-    it("does not retry when sessionFn throws AuthExpiredError (T046)", async () => {
+    it("does not retry when agent.run throws AuthExpiredError (T046)", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = vi.fn(
-        async (): Promise<DocumentationPage> => {
-          throw new AuthExpiredError("anthropic");
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (): Promise<DocumentationPage> => {
+            throw new AuthExpiredError("anthropic");
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       await expect(
-        generateDocumentation(mockClient, plan, opts, onProgress, sessionFn),
+        generateDocumentation(mockAgent, plan, opts, onProgress),
       ).rejects.toThrow(AuthExpiredError);
 
       // Should only be called once — no retry for auth errors
-      expect(sessionFn).toHaveBeenCalledTimes(1);
+      expect(mockAgent.run).toHaveBeenCalledTimes(1);
     });
 
     it("re-throws AuthExpiredError from Promise.allSettled results (T046)", async () => {
@@ -1637,21 +1680,22 @@ describe("orchestrator", () => {
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
 
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          if (topic.id === "b") {
-            throw new AuthExpiredError("openai");
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            if (topic.id === "b") {
+              throw new AuthExpiredError("openai");
+            }
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       await expect(
-        generateDocumentation(mockClient, plan, opts, onProgress, sessionFn),
+        generateDocumentation(mockAgent, plan, opts, onProgress),
       ).rejects.toThrow(AuthExpiredError);
     });
 
@@ -1660,15 +1704,17 @@ describe("orchestrator", () => {
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
-      const sessionFn = vi.fn(
-        async (): Promise<DocumentationPage> => {
-          throw new AuthExpiredError("github-copilot");
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (): Promise<DocumentationPage> => {
+            throw new AuthExpiredError("github-copilot");
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       let caughtError: AuthExpiredError | undefined;
       try {
-        await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+        await generateDocumentation(mockAgent, plan, opts, onProgress);
       } catch (err) {
         caughtError = err as AuthExpiredError;
       }
@@ -1683,21 +1729,20 @@ describe("orchestrator", () => {
       const plan = makePlan([topic]);
       const opts = makeCLIOptions();
       // Regular error (not AuthExpiredError) — should retry normally
-      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+      const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // Should retry and produce a failed page, NOT throw
       expect(result).toHaveLength(1);
       expect(result[0]!.status).toBe("failed");
       // Called twice: initial + retry
-      expect(sessionFn).toHaveBeenCalledTimes(2);
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
     });
 
     it("re-throws AuthExpiredError even when other groups succeed (T046)", async () => {
@@ -1708,21 +1753,22 @@ describe("orchestrator", () => {
       const plan = makePlan(groups);
       const opts = makeCLIOptions({ concurrency: 1 });
 
-      const sessionFn = vi.fn(
-        async (
-          _client: SessionClient,
-          topic: PlannedTopic,
-          _context: any,
-        ): Promise<DocumentationPage> => {
-          if (topic.id === "b") {
-            throw new AuthExpiredError("anthropic");
-          }
-          return makeSuccessfulPage(topic);
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            topic: PlannedTopic,
+            _context: any,
+          ): Promise<DocumentationPage> => {
+            if (topic.id === "b") {
+              throw new AuthExpiredError("anthropic");
+            }
+            return makeSuccessfulPage(topic);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       await expect(
-        generateDocumentation(mockClient, plan, opts, onProgress, sessionFn),
+        generateDocumentation(mockAgent, plan, opts, onProgress),
       ).rejects.toThrow(AuthExpiredError);
     });
 
@@ -1735,17 +1781,19 @@ describe("orchestrator", () => {
       // First attempt throws generic error (triggers retry),
       // retry throws AuthExpiredError — should NOT be caught by outer retry handler
       let callCount = 0;
-      const sessionFn = vi.fn(
-        async (): Promise<DocumentationPage> => {
-          callCount++;
-          if (callCount === 1) {
-            // First attempt fails with a generic error — triggers retry
-            throw new Error("transient network error");
-          }
-          // Retry fails with auth error — should propagate
-          throw new AuthExpiredError("openai");
-        },
-      );
+      const mockAgent = {
+        run: vi.fn(
+          async (): Promise<DocumentationPage> => {
+            callCount++;
+            if (callCount === 1) {
+              // First attempt fails with a generic error — triggers retry
+              throw new Error("transient network error");
+            }
+            // Retry fails with auth error — should propagate
+            throw new AuthExpiredError("openai");
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
       // The AuthExpiredError thrown during retry is NOT caught by the retry handler
       // because the retry catch block doesn't check for AuthExpiredError.
@@ -1754,17 +1802,92 @@ describe("orchestrator", () => {
       // In practice, if auth expires during the pipeline, the FIRST attempt
       // will throw AuthExpiredError, which gets the special handling.
       const result = await generateDocumentation(
-        mockClient,
+        mockAgent,
         plan,
         opts,
         onProgress,
-        sessionFn,
       );
 
       // Two calls: initial (generic error) + retry (AuthExpiredError treated as failure)
-      expect(sessionFn).toHaveBeenCalledTimes(2);
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
       expect(result).toHaveLength(1);
       expect(result[0]!.status).toBe("failed");
+    });
+
+    // ── Verbose logging ─────────────────────────────────────────────────────
+
+    describe("verbose logging", () => {
+      it("should write verbose logs to stderr when verbose=true", async () => {
+        const group = makeGroup("a", "A", "vertical", ["a.ts"]);
+        const topic = makeTopic("a", "A", group);
+        const plan = makePlan([topic]);
+        const opts = makeCLIOptions({ verbose: true });
+        const mockAgent = makeMockAgent();
+
+        const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+        await generateDocumentation(mockAgent, plan, opts, onProgress);
+
+        const stderrCalls = stderrSpy.mock.calls.map((c) => String(c[0]));
+        expect(stderrCalls.some((c) => c.includes("[orchestrator]"))).toBe(true);
+
+        stderrSpy.mockRestore();
+      });
+
+      it("should log after writing output file when verbose=true", async () => {
+        const group = makeGroup("a", "A", "vertical", ["a.ts"]);
+        const topic = makeTopic("a", "A", group);
+        const context: GenerationContext = {
+          projectName: "test",
+          allGroups: [],
+          completedPages: [],
+          template: "",
+        };
+
+        const verbose = vi.fn();
+
+        const mockAgent = {
+          run: vi.fn(async (): Promise<DocumentationPage> => {
+            return makeSuccessfulPage(topic);
+          }),
+        } as unknown as DocumentationAgent;
+
+        await generateAndWriteDoc(
+          mockAgent,
+          topic,
+          context,
+          "/tmp/test-output",
+          verbose,
+        );
+
+        const calls = verbose.mock.calls.map((c) => c[0] as string);
+        expect(calls.some((c) => c.includes("Wrote"))).toBe(true);
+      });
+
+      it("should log retry attempt when verbose=true", async () => {
+        const group = makeGroup("a", "A", "vertical", ["a.ts"]);
+        const topic = makeTopic("a", "A", group);
+        const plan = makePlan([topic]);
+        const opts = makeCLIOptions({ verbose: true });
+
+        let callCount = 0;
+        const mockAgent = {
+          run: vi.fn(async (): Promise<DocumentationPage> => {
+            callCount++;
+            if (callCount === 1) throw new Error("First attempt fails");
+            return makeSuccessfulPage(topic);
+          }),
+        } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
+
+        const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+
+        await generateDocumentation(mockAgent, plan, opts, onProgress);
+
+        const stderrCalls = stderrSpy.mock.calls.map((c) => String(c[0]));
+        expect(stderrCalls.some((c) => c.includes("Retrying"))).toBe(true);
+
+        stderrSpy.mockRestore();
+      });
     });
   });
 

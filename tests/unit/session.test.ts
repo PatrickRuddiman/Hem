@@ -1,16 +1,15 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
-  generateDocForGroup,
-  buildPrompt,
   extractMarkdown,
   parseRelatedFiles,
   parseSections,
   parseCrossReferences,
   toSlug,
   extractConcepts,
-  readGroupFiles,
+  promptAndWait,
 } from "../../src/session.js";
 import type { SessionClient } from "../../src/session.js";
+import { DocumentationAgent } from "../../src/agents/documentation-agent.js";
 import type {
   PlannedTopic,
   GenerationContext,
@@ -95,35 +94,40 @@ function makeContext(overrides?: Partial<GenerationContext>): GenerationContext 
   };
 }
 
+/** Default markdown response for mock clients. */
+const DEFAULT_RESPONSE_TEXT = `# User\n\n## Overview\nManages users.\n\n## Related Files\n- \`user/controller.ts\` — HTTP handlers\n- \`user/service.ts\` — Business logic\n\n## Detailed Explanation\nThe User module handles user management.\n\n## Usage Examples\n\`\`\`typescript\nimport { UserService } from './user/service';\n\`\`\`\n\n## Cross-References\n- [Controllers](layers/controllers-layer.md) — Controller patterns\n`;
+
 /** Creates a mock SessionClient that returns configurable responses. */
 function makeMockClient(overrides?: {
   createResponse?: { data?: { id: string }; error?: unknown };
-  promptResponse?: {
-    data?: { parts: Array<{ type: string; text?: string }> };
-    error?: unknown;
-  };
+  responseParts?: Array<{ type: string; text?: string }>;
+  promptError?: unknown;
 }): SessionClient {
+  const sessionId = overrides?.createResponse?.data?.id ?? "session-123";
   return {
     session: {
       create: vi.fn().mockResolvedValue(
         overrides?.createResponse ?? {
-          data: { id: "session-123" },
+          data: { id: sessionId },
           error: undefined,
         },
       ),
-      prompt: vi.fn().mockResolvedValue(
-        overrides?.promptResponse ?? {
-          data: {
-            parts: [
-              {
-                type: "text",
-                text: `# User\n\n## Overview\nManages users.\n\n## Related Files\n- \`user/controller.ts\` — HTTP handlers\n- \`user/service.ts\` — Business logic\n\n## Detailed Explanation\nThe User module handles user management.\n\n## Usage Examples\n\`\`\`typescript\nimport { UserService } from './user/service';\n\`\`\`\n\n## Cross-References\n- [Controllers](layers/controllers-layer.md) — Controller patterns\n`,
-              },
-            ],
-          },
-          error: undefined,
-        },
-      ),
+      prompt: overrides?.promptError
+        ? vi.fn().mockRejectedValue(
+            overrides.promptError instanceof Error
+              ? overrides.promptError
+              : new Error(String(overrides.promptError)),
+          )
+        : vi.fn().mockResolvedValue({
+            data: {
+              info: { role: "assistant" },
+              parts: overrides?.responseParts ?? [
+                { type: "text", text: DEFAULT_RESPONSE_TEXT },
+              ],
+            },
+            error: undefined,
+          }),
+      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
     },
   };
 }
@@ -164,7 +168,7 @@ describe("session", () => {
       const context = makeContext();
       const fileContents = [{ path: "user/controller.ts", content: "export class UserController {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain('"TestProject"');
     });
@@ -177,7 +181,7 @@ describe("session", () => {
       const context = makeContext();
       const fileContents = [{ path: "user/controller.ts", content: "export class UserController {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain('"User"');
     });
@@ -190,7 +194,7 @@ describe("session", () => {
       const context = makeContext();
       const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain("## Overview");
       expect(prompt).toContain("{title}");
@@ -209,7 +213,7 @@ describe("session", () => {
         { path: "user/service.ts", content: "export class UserService {}" },
       ];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain("`user/controller.ts`");
       expect(prompt).toContain("export class UserController {}");
@@ -225,7 +229,7 @@ describe("session", () => {
       const context = makeContext();
       const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain("Other Documentation Groups");
       expect(prompt).toContain("**Controllers**");
@@ -246,7 +250,7 @@ describe("session", () => {
       });
       const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       // Should include Order but not User in cross-references
       expect(prompt).toContain("**Order**");
@@ -264,7 +268,7 @@ describe("session", () => {
       });
       const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).not.toContain("Other Documentation Groups");
     });
@@ -281,7 +285,7 @@ describe("session", () => {
       });
       const fileContents = [{ path: "order/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain("Already Completed Pages");
       expect(prompt).toContain("**User**");
@@ -296,7 +300,7 @@ describe("session", () => {
       const context = makeContext({ completedPages: [] });
       const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).not.toContain("Already Completed Pages");
     });
@@ -309,7 +313,7 @@ describe("session", () => {
       const context = makeContext();
       const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
 
       expect(prompt).toContain("features/user-feature.md");
     });
@@ -641,13 +645,13 @@ describe("session", () => {
       // the client calls instead. The readGroupFiles will fail on missing
       // files, but generateDocForGroup should still attempt the session.
       try {
-        await generateDocForGroup(client, topic, context);
+        await new DocumentationAgent(client).run(topic, context);
       } catch {
         // Expected: file read may fail in test env
       }
 
       expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "docgen: User" },
+        body: { title: "hemline: doc — User" },
       });
 
       vi.restoreAllMocks();
@@ -664,16 +668,13 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(/Failed to create session/);
     });
 
     it("should throw on prompt failure", async () => {
       const client = makeMockClient({
-        promptResponse: {
-          data: undefined,
-          error: "Model overloaded",
-        },
+        promptError: new Error("Model overloaded"),
       });
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
@@ -682,16 +683,13 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
-      ).rejects.toThrow(/Failed to generate documentation/);
+        new DocumentationAgent(client).run(topic, context),
+      ).rejects.toThrow(/Model overloaded/);
     });
 
     it("should throw on empty response", async () => {
       const client = makeMockClient({
-        promptResponse: {
-          data: { parts: [{ type: "text", text: "" }] },
-          error: undefined,
-        },
+        responseParts: [{ type: "text", text: "" }],
       });
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
@@ -700,7 +698,7 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(/Empty response/);
     });
 
@@ -712,7 +710,7 @@ describe("session", () => {
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
 
-      const page = await generateDocForGroup(client, topic, context);
+      const page = await new DocumentationAgent(client).run(topic, context);
 
       expect(page.status).toBe("generated");
       expect(page.topicId).toBe("user-feature");
@@ -729,7 +727,7 @@ describe("session", () => {
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
 
-      const page = await generateDocForGroup(client, topic, context);
+      const page = await new DocumentationAgent(client).run(topic, context);
 
       expect(page.relatedFiles).toContain("user/controller.ts");
       expect(page.relatedFiles).toContain("user/service.ts");
@@ -743,7 +741,7 @@ describe("session", () => {
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
 
-      const page = await generateDocForGroup(client, topic, context);
+      const page = await new DocumentationAgent(client).run(topic, context);
 
       expect(page.sections.length).toBeGreaterThan(0);
       expect(page.sections[0]!.heading).toBe("Overview");
@@ -757,7 +755,7 @@ describe("session", () => {
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
 
-      const page = await generateDocForGroup(client, topic, context);
+      const page = await new DocumentationAgent(client).run(topic, context);
 
       expect(page.crossReferences.length).toBeGreaterThan(0);
       expect(page.crossReferences[0]!.fromPageId).toBe("user-feature");
@@ -771,7 +769,7 @@ describe("session", () => {
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
 
-      await generateDocForGroup(client, topic, context);
+      await new DocumentationAgent(client).run(topic, context);
 
       expect(client.session.prompt).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -794,7 +792,7 @@ describe("session", () => {
       const context = makeContext();
 
       // Should not throw — unreadable files get error placeholder
-      const page = await generateDocForGroup(client, topic, context);
+      const page = await new DocumentationAgent(client).run(topic, context);
 
       expect(page.status).toBe("generated");
     });
@@ -809,7 +807,7 @@ describe("session", () => {
       ]);
       const topic = makeTopic("test", "Test", group);
 
-      const results = await readGroupFiles(topic);
+      const results = await DocumentationAgent.readGroupFiles(topic);
 
       expect(results).toHaveLength(1);
       expect(results[0]!.path).toBe("definitely/not/a/real/file.ts");
@@ -825,6 +823,7 @@ describe("session", () => {
         session: {
           create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
           prompt: vi.fn(),
+          messages: vi.fn(),
         },
       };
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
@@ -832,7 +831,7 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(AuthExpiredError);
     });
 
@@ -841,6 +840,7 @@ describe("session", () => {
         session: {
           create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
           prompt: vi.fn(),
+          messages: vi.fn(),
         },
       };
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
@@ -848,7 +848,7 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(AuthExpiredError);
     });
 
@@ -861,11 +861,11 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(AuthExpiredError);
     });
 
-    it("should throw AuthExpiredError when session.prompt throws a 401 error", async () => {
+    it("should throw AuthExpiredError when prompt throws a 401 error", async () => {
       const client: SessionClient = {
         session: {
           create: vi.fn().mockResolvedValue({
@@ -873,6 +873,7 @@ describe("session", () => {
             error: undefined,
           }),
           prompt: vi.fn().mockRejectedValue({ status: 401, message: "Token expired" }),
+          messages: vi.fn(),
         },
       };
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
@@ -880,23 +881,20 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(AuthExpiredError);
     });
 
-    it("should throw AuthExpiredError when session.prompt returns error with 'unauthorized'", async () => {
+    it("should throw AuthExpiredError when prompt throws with 'unauthorized'", async () => {
       const client = makeMockClient({
-        promptResponse: {
-          data: undefined,
-          error: { message: "Request unauthorized" },
-        },
+        promptError: new Error("Request unauthorized"),
       });
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
       const topic = makeTopic("test", "Test", group);
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(AuthExpiredError);
     });
 
@@ -905,6 +903,7 @@ describe("session", () => {
         session: {
           create: vi.fn().mockRejectedValue(new Error("Connection timed out")),
           prompt: vi.fn(),
+          messages: vi.fn(),
         },
       };
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
@@ -912,27 +911,24 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow("Connection timed out");
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.not.toThrow(AuthExpiredError);
     });
 
-    it("should NOT throw AuthExpiredError for non-auth errors from session.prompt", async () => {
+    it("should NOT throw AuthExpiredError for non-auth errors from prompt", async () => {
       const client = makeMockClient({
-        promptResponse: {
-          data: undefined,
-          error: "Model overloaded",
-        },
+        promptError: new Error("Model overloaded"),
       });
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
       const topic = makeTopic("test", "Test", group);
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
-      ).rejects.toThrow(/Failed to generate documentation/);
+        new DocumentationAgent(client).run(topic, context),
+      ).rejects.toThrow(/Model overloaded/);
     });
 
     it("should include 'npx hemline auth login' in AuthExpiredError message", async () => {
@@ -940,6 +936,7 @@ describe("session", () => {
         session: {
           create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
           prompt: vi.fn(),
+          messages: vi.fn(),
         },
       };
       const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
@@ -947,8 +944,144 @@ describe("session", () => {
       const context = makeContext();
 
       await expect(
-        generateDocForGroup(client, topic, context),
+        new DocumentationAgent(client).run(topic, context),
       ).rejects.toThrow(/npx hemline auth login/);
+    });
+  });
+
+  // ── promptAndWait ─────────────────────────────────────────────────────
+
+  describe("promptAndWait", () => {
+    it("should return response parts on success", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockResolvedValue({
+            data: {
+              info: { role: "assistant" },
+              parts: [{ type: "text", text: "Hello world" }],
+            },
+            error: undefined,
+          }),
+          messages: vi.fn(),
+        },
+      };
+
+      const parts = await promptAndWait(client, "session-1", [
+        { type: "text", text: "Hi" },
+      ]);
+
+      expect(parts).toEqual([{ type: "text", text: "Hello world" }]);
+    });
+
+    it("should throw when result.error is set (non-auth)", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockResolvedValue({
+            data: undefined,
+            error: "Something went wrong",
+          }),
+          messages: vi.fn(),
+        },
+      };
+
+      await expect(
+        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
+      ).rejects.toThrow("Prompt failed: Something went wrong");
+    });
+
+    it("should throw AuthExpiredError when result.error indicates auth failure", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockResolvedValue({
+            data: undefined,
+            error: { status: 401, message: "Unauthorized" },
+          }),
+          messages: vi.fn(),
+        },
+      };
+
+      await expect(
+        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should throw AuthExpiredError when prompt throws an auth error", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
+          messages: vi.fn(),
+        },
+      };
+
+      await expect(
+        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should re-throw non-auth errors from prompt", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockRejectedValue(new Error("Network timeout")),
+          messages: vi.fn(),
+        },
+      };
+
+      await expect(
+        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
+      ).rejects.toThrow("Network timeout");
+    });
+
+    it("should return empty array when data.parts is missing", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockResolvedValue({
+            data: undefined,
+            error: undefined,
+          }),
+          messages: vi.fn(),
+        },
+      };
+
+      const parts = await promptAndWait(client, "session-1", [
+        { type: "text", text: "Hi" },
+      ]);
+
+      expect(parts).toEqual([]);
+    });
+
+    it("should call verbose callback when provided", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: vi.fn().mockResolvedValue({
+            data: {
+              info: { role: "assistant" },
+              parts: [{ type: "text", text: "Response" }],
+            },
+            error: undefined,
+          }),
+          messages: vi.fn(),
+        },
+      };
+      const verbose = vi.fn();
+
+      await promptAndWait(
+        client,
+        "session-1",
+        [{ type: "text", text: "Hi" }],
+        { verbose },
+      );
+
+      expect(verbose).toHaveBeenCalled();
+      const calls = verbose.mock.calls.map((c) => c[0] as string);
+      expect(calls.some((c) => c.includes("Sending prompt"))).toBe(true);
+      expect(calls.some((c) => c.includes("Response received"))).toBe(true);
     });
   });
 });

@@ -129,7 +129,7 @@ export function toKebabCase(input: string): string {
  * @param files - Array of FileInfo objects.
  * @returns The common parent directory (relative path), or `"."` for root.
  */
-function commonDirectory(files: FileInfo[]): string {
+export function commonDirectory(files: FileInfo[]): string {
   if (files.length === 0) return ".";
   if (files.length === 1) return dirname(files[0].path);
 

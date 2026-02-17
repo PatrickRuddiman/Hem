@@ -54,7 +54,9 @@ src/
 ├── index.ts             # CLI entry point (Commander.js setup, argument parsing, auth subcommands)
 ├── auth.ts              # Auth detection, first-run prompt, OAuth/API-key flows, free model selection, preferences I/O
 ├── discovery.ts         # File scanning via fast-glob, binary detection, exclusion logic
-├── grouping.ts          # File grouping by feature vertical and architectural layer
+├── grouping.ts          # Heuristic file grouping by feature vertical and architectural layer (fallback)
+├── agents/
+│   └── grouping-agent.ts # LLM-assisted file grouping via OpenCode session
 ├── planner.ts           # Documentation plan generation (hierarchy, topic mapping)
 ├── orchestrator.ts      # OpenCode server lifecycle, parallel session management
 ├── session.ts           # Single session prompt construction and execution
@@ -100,20 +102,23 @@ Phase 1: Discovery
   → filters binary files, excludes --destination
   → produces: FileInfo[]
 
-Phase 2: Grouping
-  Analyzes file paths, names, directory structure
-  Groups by feature vertical (User, Order, Product)
-  Groups by architectural layer (controller, service, model)
+Phase 2: Start Generation Server
+  Starts OpenCode server via createOrchestrator()
+  Configures model and safety permissions
+
+Phase 3: Grouping (LLM-assisted with heuristic fallback)
+  Primary: GroupingAgent sends file summaries + import graph to LLM session
+  LLM returns strongly-typed JSON grouping (files may overlap between groups)
+  Fallback: heuristic grouping by directory structure + naming conventions
   → produces: FileGroup[]
 
-Phase 3: Planning
+Phase 4: Planning
   Maps file groups to documentation topics
   Builds hierarchical doc structure
   Determines generation order and dependencies
   → produces: DocumentationPlan
 
-Phase 4: Generation (parallel)
-  Starts OpenCode server via createOpencode()
+Phase 5: Generation (parallel)
   Creates N concurrent sessions (default: 5)
   Each session receives: file group + template + existing doc context
   Permission config restricts writes to destination only

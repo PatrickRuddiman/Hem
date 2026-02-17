@@ -22,6 +22,41 @@ import type { DedupIndex, DuplicateCluster } from "../../src/dedup.js";
 import { INVALID_MODEL_WARNING, INVALID_API_KEY_ERROR } from "../../src/auth.js";
 import { AuthExpiredError, InvalidApiKeyError, ZenCatalogError } from "../../src/auth.js";
 
+// ── Agent module mocks ──────────────────────────────────────────────────
+// These agents are instantiated directly in the pipeline (not injected via deps),
+// so we mock the modules to intercept their behavior in tests.
+// Use vi.hoisted() so the mock fns are available when vi.mock factory runs
+// (vi.mock calls are hoisted above imports by vitest).
+const { mockDedupRun, mockArchRun } = vi.hoisted(() => ({
+  mockDedupRun: vi.fn().mockImplementation(async (pages: any) => pages),
+  mockArchRun: vi.fn().mockResolvedValue("# Architecture\n"),
+}));
+
+vi.mock("../../src/agents/deduplication-agent.js", () => ({
+  DeduplicationAgent: vi.fn().mockImplementation(function () {
+    return { run: mockDedupRun };
+  }),
+}));
+
+vi.mock("../../src/agents/architecture-agent.js", () => ({
+  ArchitectureAgent: vi.fn().mockImplementation(function () {
+    return { run: mockArchRun };
+  }),
+}));
+
+vi.mock("../../src/agents/documentation-agent.js", () => ({
+  DocumentationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+// Reset agent mocks between tests so call counts, args, and overridden
+// implementations don't leak across tests.
+beforeEach(() => {
+  mockDedupRun.mockReset().mockImplementation(async (pages: any) => pages);
+  mockArchRun.mockReset().mockResolvedValue("# Architecture\n");
+});
+
 /*
  * Tests for src/index.ts — CLI entry point (T010, T017)
  *
@@ -212,6 +247,7 @@ function createMockDeps(overrides?: Partial<Dependencies>): Dependencies {
       client: mockClient,
       server: mockServer,
     }),
+    findFreePort: vi.fn().mockResolvedValue(54321),
     loadPreferences: vi.fn().mockResolvedValue(null),
     detectAuthState: vi.fn().mockResolvedValue({
       hasCredentials: true,
@@ -238,13 +274,9 @@ function createMockDeps(overrides?: Partial<Dependencies>): Dependencies {
     createDedupIndex: vi.fn().mockResolvedValue(createMockDedupIndex()),
     embedSections: vi.fn().mockResolvedValue(undefined),
     findDuplicates: vi.fn().mockResolvedValue([]),
-    consolidateDuplicates: vi.fn().mockImplementation(
-      async (_client: any, pages: DocumentationPage[]) => pages,
-    ),
     cleanupIndex: vi.fn().mockResolvedValue(undefined),
     generateTableOfContents: vi.fn().mockReturnValue("# TOC\n"),
     writeTableOfContents: vi.fn().mockResolvedValue(undefined),
-    generateArchitectureOverview: vi.fn().mockResolvedValue("# Architecture\n"),
     writeArchitectureOverview: vi.fn().mockResolvedValue(undefined),
     generateTopicIndex: vi.fn().mockReturnValue("# Topic Index\n"),
     writeTopicIndex: vi.fn().mockResolvedValue(undefined),
@@ -1443,10 +1475,6 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         writeTableOfContents: vi.fn().mockImplementation(async () => {
           callOrder.push("writeTableOfContents");
         }),
-        generateArchitectureOverview: vi.fn().mockImplementation(async () => {
-          callOrder.push("generateArchitectureOverview");
-          return "# Architecture\n";
-        }),
         writeArchitectureOverview: vi.fn().mockImplementation(async () => {
           callOrder.push("writeArchitectureOverview");
         }),
@@ -1459,6 +1487,12 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         }),
       });
 
+      // Track ArchitectureAgent.run via the module-level mock
+      mockArchRun.mockImplementation(async () => {
+        callOrder.push("architectureAgent.run");
+        return "# Architecture\n";
+      });
+
       await handleGenerate(
         { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
         deps,
@@ -1466,9 +1500,9 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
 
       expect(callOrder).toEqual([
         "discoverFiles",
+        "createOrchestrator",
         "groupFiles",
         "createPlan",
-        "createOrchestrator",
         "generateDocumentation",
         "createDedupIndex",
         "embedSections",
@@ -1476,7 +1510,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "cleanupIndex",
         "generateTableOfContents",
         "writeTableOfContents",
-        "generateArchitectureOverview",
+        "architectureAgent.run",
         "writeArchitectureOverview",
         "generateTopicIndex",
         "writeTopicIndex",
@@ -1712,11 +1746,11 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
       expect(mockOrchestrator.shutdown).toHaveBeenCalledTimes(1);
     });
 
-    it("should pass the orchestrator client to generateDocumentation", async () => {
-      const mockOrchestrator = createMockOrchestrator();
-      const deps = createMockDeps({
-        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
-      });
+    it("should pass a DocumentationAgent instance to generateDocumentation", async () => {
+      const { DocumentationAgent } = await import("../../src/agents/documentation-agent.js");
+      const MockedAgent = DocumentationAgent as unknown as ReturnType<typeof vi.fn>;
+      const callCountBefore = MockedAgent.mock.calls.length;
+      const deps = createMockDeps();
 
       await handleGenerate(
         { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
@@ -1724,7 +1758,10 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
       );
 
       const genArgs = (deps.generateDocumentation as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(genArgs[0]).toBe(mockOrchestrator.client);
+      // DocumentationAgent should have been called once during this test
+      expect(MockedAgent.mock.calls.length).toBe(callCountBefore + 1);
+      // First arg to generateDocumentation should be the mocked DocumentationAgent instance
+      expect(genArgs[0]).toEqual({});
     });
   });
 
@@ -2188,7 +2225,7 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
 
     expect(deps.createDedupIndex).not.toHaveBeenCalled();
     expect(deps.generateTableOfContents).not.toHaveBeenCalled();
-    expect(deps.generateArchitectureOverview).not.toHaveBeenCalled();
+    expect(mockArchRun).not.toHaveBeenCalled();
     expect(deps.generateTopicIndex).not.toHaveBeenCalled();
   });
 
@@ -2380,7 +2417,7 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
   // ── Consolidation ─────────────────────────────────────────────────
 
   describe("consolidation", () => {
-    it("should call consolidateDuplicates when duplicates are found", async () => {
+    it("should call DeduplicationAgent.run when duplicates are found", async () => {
       const mockOrchestrator = createMockOrchestrator();
       const mockDuplicates: DuplicateCluster[] = [
         {
@@ -2401,13 +2438,12 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
         deps,
       );
 
-      expect(deps.consolidateDuplicates).toHaveBeenCalledTimes(1);
-      const consolidateArgs = (deps.consolidateDuplicates as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(consolidateArgs[0]).toBe(mockOrchestrator.client);
-      expect(consolidateArgs[2]).toBe(mockDuplicates);
+      expect(mockDedupRun).toHaveBeenCalledTimes(1);
+      const dedupArgs = mockDedupRun.mock.calls[0]!;
+      expect(dedupArgs[1]).toBe(mockDuplicates);
     });
 
-    it("should not call consolidateDuplicates when no duplicates found", async () => {
+    it("should not call DeduplicationAgent.run when no duplicates found", async () => {
       const deps = createMockDeps({
         findDuplicates: vi.fn().mockResolvedValue([]),
       });
@@ -2417,10 +2453,10 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
         deps,
       );
 
-      expect(deps.consolidateDuplicates).not.toHaveBeenCalled();
+      expect(mockDedupRun).not.toHaveBeenCalled();
     });
 
-    it("should pass the absolute destination path to consolidateDuplicates", async () => {
+    it("should pass the absolute destination path to DeduplicationAgent.run", async () => {
       const { resolve } = await import("node:path");
       const mockDuplicates: DuplicateCluster[] = [
         {
@@ -2440,11 +2476,11 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
         deps,
       );
 
-      const consolidateArgs = (deps.consolidateDuplicates as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(consolidateArgs[3]).toBe(resolve("./docs"));
+      const dedupArgs = mockDedupRun.mock.calls[0]!;
+      expect(dedupArgs[2]).toBe(resolve("./docs"));
     });
 
-    it("should use updated pages from consolidateDuplicates for exit code calculation", async () => {
+    it("should use updated pages from DeduplicationAgent.run for exit code calculation", async () => {
       const updatedPages: DocumentationPage[] = [
         {
           topicId: "other",
@@ -2467,9 +2503,9 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
           ],
         },
       ];
+      mockDedupRun.mockResolvedValueOnce(updatedPages);
       const deps = createMockDeps({
         findDuplicates: vi.fn().mockResolvedValue(mockDuplicates),
-        consolidateDuplicates: vi.fn().mockResolvedValue(updatedPages),
       });
 
       await handleGenerate(
@@ -2612,7 +2648,7 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
       expect(dedupResultCall![0].dedupResult).toEqual({ duplicatesFound: 0 });
     });
 
-    it("should not fail the pipeline when consolidateDuplicates throws", async () => {
+    it("should not fail the pipeline when DeduplicationAgent.run throws", async () => {
       const mockDashboard = createMockDashboard();
       const mockDuplicates: DuplicateCluster[] = [
         {
@@ -2623,9 +2659,9 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
           ],
         },
       ];
+      mockDedupRun.mockRejectedValueOnce(new Error("consolidation failed"));
       const deps = createMockDeps({
         findDuplicates: vi.fn().mockResolvedValue(mockDuplicates),
-        consolidateDuplicates: vi.fn().mockRejectedValue(new Error("consolidation failed")),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 
@@ -2836,7 +2872,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   // ── Architecture overview ─────────────────────────────────────────
 
   describe("architecture overview generation", () => {
-    it("should call generateArchitectureOverview with orchestrator client, plan, and pages", async () => {
+    it("should call ArchitectureAgent.run with plan and pages", async () => {
       const mockOrchestrator = createMockOrchestrator();
       const mockPages = createMockPages();
       const deps = createMockDeps({
@@ -2849,21 +2885,18 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      expect(deps.generateArchitectureOverview).toHaveBeenCalledTimes(1);
-      const args = (deps.generateArchitectureOverview as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      // First arg should be the orchestrator client
-      expect(args[0]).toBe(mockOrchestrator.client);
-      // Second arg should be the plan
-      expect(args[1]).toHaveProperty("title");
-      // Third arg should be the pages
-      expect(args[2]).toBe(mockPages);
+      expect(mockArchRun).toHaveBeenCalledTimes(1);
+      const args = mockArchRun.mock.calls[0]!;
+      // First arg should be the plan
+      expect(args[0]).toHaveProperty("title");
+      // Second arg should be the pages
+      expect(args[1]).toBe(mockPages);
     });
 
     it("should call writeArchitectureOverview with the absolute destination and generated content", async () => {
       const { resolve } = await import("node:path");
-      const deps = createMockDeps({
-        generateArchitectureOverview: vi.fn().mockResolvedValue("# Arch Content\n"),
-      });
+      mockArchRun.mockResolvedValueOnce("# Arch Content\n");
+      const deps = createMockDeps();
 
       await handleGenerate(
         { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
@@ -2968,12 +3001,10 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       expect(process.exitCode).toBeUndefined();
     });
 
-    it("should not fail the pipeline when generateArchitectureOverview throws", async () => {
+    it("should not fail the pipeline when ArchitectureAgent.run throws", async () => {
       const mockDashboard = createMockDashboard();
+      mockArchRun.mockRejectedValueOnce(new Error("Architecture generation failed"));
       const deps = createMockDeps({
-        generateArchitectureOverview: vi.fn().mockRejectedValue(
-          new Error("Architecture generation failed"),
-        ),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 
@@ -3034,10 +3065,8 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
 
     it("should include indexing failure warning in progress state", async () => {
       const mockDashboard = createMockDashboard();
+      mockArchRun.mockRejectedValueOnce(new Error("LLM session crashed"));
       const deps = createMockDeps({
-        generateArchitectureOverview: vi.fn().mockRejectedValue(
-          new Error("LLM session crashed"),
-        ),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 
@@ -3085,6 +3114,12 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
           callOrder.push("shutdown");
         }),
       };
+      // Track ArchitectureAgent.run via the module-level mock
+      mockArchRun.mockImplementation(async () => {
+        callOrder.push("architectureAgent.run");
+        return "# Architecture\n";
+      });
+
       const deps = createMockDeps({
         createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
         generateTableOfContents: vi.fn().mockImplementation(() => {
@@ -3093,10 +3128,6 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         }),
         writeTableOfContents: vi.fn().mockImplementation(async () => {
           callOrder.push("writeTableOfContents");
-        }),
-        generateArchitectureOverview: vi.fn().mockImplementation(async () => {
-          callOrder.push("generateArchitectureOverview");
-          return "# Architecture\n";
         }),
         writeArchitectureOverview: vi.fn().mockImplementation(async () => {
           callOrder.push("writeArchitectureOverview");
@@ -3118,7 +3149,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const shutdownIdx = callOrder.indexOf("shutdown");
       expect(callOrder.indexOf("generateTableOfContents")).toBeLessThan(shutdownIdx);
       expect(callOrder.indexOf("writeTableOfContents")).toBeLessThan(shutdownIdx);
-      expect(callOrder.indexOf("generateArchitectureOverview")).toBeLessThan(shutdownIdx);
+      expect(callOrder.indexOf("architectureAgent.run")).toBeLessThan(shutdownIdx);
       expect(callOrder.indexOf("writeArchitectureOverview")).toBeLessThan(shutdownIdx);
       expect(callOrder.indexOf("generateTopicIndex")).toBeLessThan(shutdownIdx);
       expect(callOrder.indexOf("writeTopicIndex")).toBeLessThan(shutdownIdx);
@@ -3170,9 +3201,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
           ],
         },
       ];
+      mockDedupRun.mockResolvedValueOnce(dedupedPages);
       const deps = createMockDeps({
         findDuplicates: vi.fn().mockResolvedValue(mockDuplicates),
-        consolidateDuplicates: vi.fn().mockResolvedValue(dedupedPages),
       });
 
       await handleGenerate(
@@ -3188,9 +3219,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const topicArgs = (deps.generateTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
       expect(topicArgs[0]).toBe(dedupedPages);
 
-      // generateArchitectureOverview should receive deduped pages
-      const archArgs = (deps.generateArchitectureOverview as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(archArgs[2]).toBe(dedupedPages);
+      // ArchitectureAgent.run should receive deduped pages
+      const archArgs = mockArchRun.mock.calls[0]!;
+      expect(archArgs[1]).toBe(dedupedPages);
     });
   });
 });
@@ -3869,6 +3900,7 @@ describe("CLI entry point — defaultDeps", () => {
   it("should export a defaultDeps object with all required functions", () => {
     expect(defaultDeps).toBeDefined();
     expect(typeof defaultDeps.createOpencode).toBe("function");
+    expect(typeof defaultDeps.findFreePort).toBe("function");
     expect(typeof defaultDeps.loadPreferences).toBe("function");
     expect(typeof defaultDeps.detectAuthState).toBe("function");
     expect(typeof defaultDeps.injectApiKey).toBe("function");
@@ -3887,11 +3919,9 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.createDedupIndex).toBe("function");
     expect(typeof defaultDeps.embedSections).toBe("function");
     expect(typeof defaultDeps.findDuplicates).toBe("function");
-    expect(typeof defaultDeps.consolidateDuplicates).toBe("function");
     expect(typeof defaultDeps.cleanupIndex).toBe("function");
     expect(typeof defaultDeps.generateTableOfContents).toBe("function");
     expect(typeof defaultDeps.writeTableOfContents).toBe("function");
-    expect(typeof defaultDeps.generateArchitectureOverview).toBe("function");
     expect(typeof defaultDeps.writeArchitectureOverview).toBe("function");
     expect(typeof defaultDeps.generateTopicIndex).toBe("function");
     expect(typeof defaultDeps.writeTopicIndex).toBe("function");

@@ -223,6 +223,8 @@ describe("progress — AuthPrompt", () => {
     stdin.write(ARROW_DOWN);
     stdin.write(ARROW_DOWN);
     stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
     // Try to go past the last option
     stdin.write(ARROW_DOWN);
     stdin.write(ARROW_DOWN);

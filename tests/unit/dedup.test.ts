@@ -9,13 +9,11 @@ import {
   parseSections,
   embedSections,
   findDuplicates,
-  buildConsolidationPrompt,
-  parseConsolidationResponse,
-  consolidateDuplicates,
 } from "../../src/dedup.js";
 import type { DedupIndex, DuplicateCluster } from "../../src/dedup.js";
 import type { DocumentationPage } from "../../src/types.js";
 import type { SessionClient } from "../../src/session.js";
+import { DeduplicationAgent } from "../../src/agents/deduplication-agent.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -984,15 +982,15 @@ describe("dedup", () => {
     });
   });
 
-  // ── buildConsolidationPrompt ──────────────────────────────────────────
+  // ── DeduplicationAgent.buildPrompt ──────────────────────────────────────────
 
-  describe("buildConsolidationPrompt", () => {
+  describe("DeduplicationAgent.buildPrompt", () => {
     it("should include concept name in the prompt", () => {
       const pagesContent = new Map([
         ["page-b", { content: "## Overview\n\nSome content.", outputPath: "features/page-b.md" }],
       ]);
 
-      const prompt = buildConsolidationPrompt(
+      const prompt = DeduplicationAgent.buildPrompt(
         "UserService",
         "page-a",
         "features/page-a.md",
@@ -1008,7 +1006,7 @@ describe("dedup", () => {
         ["page-b", { content: "content", outputPath: "features/page-b.md" }],
       ]);
 
-      const prompt = buildConsolidationPrompt(
+      const prompt = DeduplicationAgent.buildPrompt(
         "UserService",
         "page-a",
         "features/page-a.md",
@@ -1026,7 +1024,7 @@ describe("dedup", () => {
         ["page-b", { content: "content", outputPath: "features/page-b.md" }],
       ]);
 
-      const prompt = buildConsolidationPrompt(
+      const prompt = DeduplicationAgent.buildPrompt(
         "UserService",
         "page-a",
         "features/page-a.md",
@@ -1043,7 +1041,7 @@ describe("dedup", () => {
         ["page-c", { content: "Page C content here.", outputPath: "features/page-c.md" }],
       ]);
 
-      const prompt = buildConsolidationPrompt(
+      const prompt = DeduplicationAgent.buildPrompt(
         "AuthState",
         "page-a",
         "features/page-a.md",
@@ -1062,7 +1060,7 @@ describe("dedup", () => {
         ["page-b", { content: "content", outputPath: "test.md" }],
       ]);
 
-      const prompt = buildConsolidationPrompt(
+      const prompt = DeduplicationAgent.buildPrompt(
         "concept",
         "page-a",
         "path.md",
@@ -1074,16 +1072,16 @@ describe("dedup", () => {
     });
   });
 
-  // ── parseConsolidationResponse ────────────────────────────────────────
+  // ── DeduplicationAgent.parseResponse ────────────────────────────────────────
 
-  describe("parseConsolidationResponse", () => {
+  describe("DeduplicationAgent.parseResponse", () => {
     it("should parse a single page response", () => {
       const response = `---PAGE: page-b---
 ## Overview
 
 Rewritten content for page-b with [See: UserService](features/page-a.md#auth).
 `;
-      const result = parseConsolidationResponse(response);
+      const result = DeduplicationAgent.parseResponse(response);
 
       expect(result.size).toBe(1);
       expect(result.has("page-b")).toBe(true);
@@ -1096,7 +1094,7 @@ Content for page B.
 ---PAGE: page-c---
 Content for page C.
 `;
-      const result = parseConsolidationResponse(response);
+      const result = DeduplicationAgent.parseResponse(response);
 
       expect(result.size).toBe(2);
       expect(result.get("page-b")).toContain("Content for page B.");
@@ -1104,13 +1102,13 @@ Content for page C.
     });
 
     it("should return empty map for empty response", () => {
-      const result = parseConsolidationResponse("");
+      const result = DeduplicationAgent.parseResponse("");
 
       expect(result.size).toBe(0);
     });
 
     it("should return empty map when no delimiters found", () => {
-      const result = parseConsolidationResponse("Just some random text without delimiters.");
+      const result = DeduplicationAgent.parseResponse("Just some random text without delimiters.");
 
       expect(result.size).toBe(0);
     });
@@ -1123,7 +1121,7 @@ Content for page C.
 Clean content.
 \`\`\`
 `;
-      const result = parseConsolidationResponse(response);
+      const result = DeduplicationAgent.parseResponse(response);
 
       expect(result.has("page-b")).toBe(true);
       const content = result.get("page-b")!;
@@ -1137,15 +1135,15 @@ Clean content.
   Content with surrounding whitespace.
 
 `;
-      const result = parseConsolidationResponse(response);
+      const result = DeduplicationAgent.parseResponse(response);
 
       expect(result.get("page-b")).toBe("Content with surrounding whitespace.");
     });
   });
 
-  // ── consolidateDuplicates ─────────────────────────────────────────────
+  // ── DeduplicationAgent.run ─────────────────────────────────────────────
 
-  describe("consolidateDuplicates", () => {
+  describe("DeduplicationAgent.run", () => {
     /** Tracked temp directories for cleanup. */
     const consolidateTempDirs: string[] = [];
 
@@ -1201,10 +1199,12 @@ Clean content.
           }),
           prompt: vi.fn().mockResolvedValue({
             data: {
+              info: { role: "assistant" },
               parts: [{ type: "text", text: responseText }],
             },
             error: undefined,
           }),
+          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
         },
       };
     }
@@ -1218,8 +1218,7 @@ Clean content.
       ];
       const client = mockClient("");
 
-      const result = await consolidateDuplicates(
-        client,
+      const result = await new DeduplicationAgent(client).run(
         pages,
         [],
         outputDir,
@@ -1252,11 +1251,11 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: UserService](page-a.md#auth)\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       expect(client.session.create).toHaveBeenCalledTimes(1);
       expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "docgen-dedup: UserService" },
+        body: { title: "hemline: dedup — UserService" },
       });
     });
 
@@ -1283,7 +1282,7 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: auth](page-a.md#auth)\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       expect(client.session.prompt).toHaveBeenCalledTimes(1);
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
@@ -1318,7 +1317,7 @@ Clean content.
         "---PAGE: page-a---\n## Auth\n\n[See: auth](page-b.md#auth)\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // The prompt should contain page-a (the non-canonical page) but NOT page-b content
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
@@ -1349,7 +1348,7 @@ Clean content.
         `---PAGE: page-b---\n${rewrittenContent}\n`,
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // page-b should have updated content
       expect(pages[1]!.content).toBe(rewrittenContent);
@@ -1380,7 +1379,7 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: auth](page-a.md#auth)\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       expect(pages[1]!.status).toBe("deduped");
       expect(pages[0]!.status).toBe("generated"); // canonical unchanged
@@ -1409,7 +1408,7 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: UserService](page-a.md#auth)\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       expect(pages[1]!.crossReferences).toHaveLength(1);
       expect(pages[1]!.crossReferences[0]).toEqual({
@@ -1451,7 +1450,7 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: UserService](page-a.md#auth)\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // Should still have only 1 cross-reference (no duplicates)
       expect(pages[1]!.crossReferences).toHaveLength(1);
@@ -1481,7 +1480,7 @@ Clean content.
         `---PAGE: page-b---\n${newContent}\n`,
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // Verify file was written to disk
       const filePath = join(outputDir, "page-b.md");
@@ -1512,7 +1511,7 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: auth](page-a.md#auth)\n\n## Other\n\nOther content.\n",
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // Sections should be re-parsed from the new content
       expect(pages[1]!.sections).toHaveLength(2);
@@ -1546,11 +1545,11 @@ Clean content.
             error: "Session creation failed",
           }),
           prompt: vi.fn(),
+          messages: vi.fn(),
         },
       };
 
-      const result = await consolidateDuplicates(
-        client,
+      const result = await new DeduplicationAgent(client).run(
         pages,
         duplicates,
         outputDir,
@@ -1587,15 +1586,12 @@ Clean content.
             data: { id: "session-123" },
             error: undefined,
           }),
-          prompt: vi.fn().mockResolvedValue({
-            data: undefined,
-            error: "Prompt failed",
-          }),
+          prompt: vi.fn().mockRejectedValue(new Error("Prompt failed")),
+          messages: vi.fn(),
         },
       };
 
-      const result = await consolidateDuplicates(
-        client,
+      const result = await new DeduplicationAgent(client).run(
         pages,
         duplicates,
         outputDir,
@@ -1628,8 +1624,7 @@ Clean content.
       // Response with empty content for page-b
       const client = mockClient("---PAGE: page-b---\n\n");
 
-      const result = await consolidateDuplicates(
-        client,
+      const result = await new DeduplicationAgent(client).run(
         pages,
         duplicates,
         outputDir,
@@ -1680,20 +1675,23 @@ Clean content.
           prompt: vi.fn()
             .mockResolvedValueOnce({
               data: {
+                info: { role: "assistant" },
                 parts: [{ type: "text", text: "---PAGE: page-b---\n## Auth\n\n[See: auth](page-a.md#auth)\n" }],
               },
               error: undefined,
             })
             .mockResolvedValueOnce({
               data: {
+                info: { role: "assistant" },
                 parts: [{ type: "text", text: "---PAGE: page-c---\n## Config\n\n[See: config](page-a.md#config)\n" }],
               },
               error: undefined,
             }),
+          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
         },
       };
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // Should have created 2 sessions (one per cluster)
       expect(client.session.create).toHaveBeenCalledTimes(2);
@@ -1727,7 +1725,7 @@ Clean content.
         `---PAGE: page-b---\n${newContent}\n`,
       );
 
-      await consolidateDuplicates(client, pages, duplicates, outputDir);
+      await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
 
       // File should be written at the features subdirectory
       const filePath = join(outputDir, "features", "page-b.md");
@@ -1759,8 +1757,7 @@ Clean content.
         "---PAGE: page-b---\n## Auth\n\n[See: auth](page-a.md#auth)\n",
       );
 
-      const result = await consolidateDuplicates(
-        client,
+      const result = await new DeduplicationAgent(client).run(
         pages,
         duplicates,
         outputDir,

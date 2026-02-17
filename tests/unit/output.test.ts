@@ -7,12 +7,11 @@ import {
   validateDestinationPath,
   generateTableOfContents,
   writeTableOfContents,
-  buildArchitecturePrompt,
-  generateArchitectureOverview,
   writeArchitectureOverview,
   generateTopicIndex,
   writeTopicIndex,
 } from "../../src/output.js";
+import { ArchitectureAgent } from "../../src/agents/architecture-agent.js";
 import type {
   DocumentationPlan,
   DocumentationPage,
@@ -40,9 +39,9 @@ import type { SessionClient } from "../../src/session.js";
  *   - generateTableOfContents() marks failed/missing pages
  *   - generateTableOfContents() handles flat hierarchy fallback
  *   - writeTableOfContents() writes content to index.md in destination
- *   - buildArchitecturePrompt() includes file groups, hierarchy, and page summaries
- *   - generateArchitectureOverview() creates session, sends prompt, returns content
- *   - generateArchitectureOverview() handles session creation/prompt errors
+ *   - ArchitectureAgent.buildPrompt() includes file groups, hierarchy, and page summaries
+ *   - ArchitectureAgent.run() creates session, sends prompt, returns content
+ *   - ArchitectureAgent.run() handles session creation/prompt errors
  *   - writeArchitectureOverview() writes content to architecture.md in destination
  *   - generateTopicIndex() collects concepts from sections and cross-references
  *   - generateTopicIndex() sorts concepts alphabetically
@@ -648,9 +647,9 @@ describe("output", () => {
   });
 
   // ────────────────────────────────────────────────────────────────────
-  // buildArchitecturePrompt
+  // ArchitectureAgent.buildPrompt
   // ────────────────────────────────────────────────────────────────────
-  describe("buildArchitecturePrompt", () => {
+  describe("ArchitectureAgent.buildPrompt", () => {
     // Shared helpers (reused from TOC tests above with minor differences)
     function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
       return {
@@ -726,7 +725,7 @@ describe("output", () => {
       const plan = makePlan({ title: "Acme Corp" });
       const pages = [makePage()];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain('"Acme Corp"');
     });
@@ -735,7 +734,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("## File Groups");
       expect(prompt).toContain("**Test Page**");
@@ -746,7 +745,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("## Documentation Hierarchy");
       expect(prompt).toContain("Root");
@@ -759,7 +758,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage({ content: longContent })];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("## Generated Page Summaries");
       expect(prompt).toContain("**Test Page**");
@@ -773,7 +772,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage({ status: "failed" })];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).not.toContain("## Generated Page Summaries");
     });
@@ -782,7 +781,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage({ content: "" })];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).not.toContain("## Generated Page Summaries");
     });
@@ -791,7 +790,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("## Instructions");
       expect(prompt).toContain("System Overview");
@@ -804,7 +803,7 @@ describe("output", () => {
       const plan = makePlan({ title: "SuperApp" });
       const pages = [makePage()];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("# SuperApp — Architecture Overview");
     });
@@ -833,7 +832,7 @@ describe("output", () => {
       });
       const pages: DocumentationPage[] = [];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("(horizontal)");
     });
@@ -872,7 +871,7 @@ describe("output", () => {
       });
       const pages: DocumentationPage[] = [];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("**User Feature**");
       expect(prompt).toContain("src/user/controller.ts, src/user/service.ts");
@@ -884,7 +883,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("Test Page → `features/test.md`");
     });
@@ -901,7 +900,7 @@ describe("output", () => {
         makePage({ topicId: "t2", title: "Order Feature", outputPath: "features/order.md" }),
       ];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("**User Feature**");
       expect(prompt).toContain("**Order Feature**");
@@ -911,7 +910,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages: DocumentationPage[] = [];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       expect(prompt).toContain("Output ONLY the Markdown content");
     });
@@ -924,7 +923,7 @@ describe("output", () => {
         }),
       ];
 
-      const prompt = buildArchitecturePrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
 
       // The summary should have newlines replaced with spaces
       const summarySection = prompt.split("## Generated Page Summaries")[1]!;
@@ -934,9 +933,9 @@ describe("output", () => {
   });
 
   // ────────────────────────────────────────────────────────────────────
-  // generateArchitectureOverview
+  // ArchitectureAgent.run
   // ────────────────────────────────────────────────────────────────────
-  describe("generateArchitectureOverview", () => {
+  describe("ArchitectureAgent.run", () => {
     function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
       return {
         topicId: "topic-1",
@@ -992,6 +991,7 @@ describe("output", () => {
       responseText?: string;
       wrappedInFences?: boolean;
     } = {}): SessionClient {
+      const sessionId = "session-arch-1";
       const responseContent = overrides.responseText ?? "# MyProject — Architecture Overview\n\n## System Overview\n\nA great system.";
       const responseBody = overrides.wrappedInFences
         ? "```markdown\n" + responseContent + "\n```"
@@ -1002,15 +1002,26 @@ describe("output", () => {
           create: vi.fn().mockResolvedValue(
             overrides.createError
               ? { error: "create failed", data: undefined }
-              : { data: { id: "session-arch-1" }, error: undefined },
+              : { data: { id: sessionId }, error: undefined },
           ),
-          prompt: vi.fn().mockResolvedValue(
-            overrides.promptError
-              ? { error: "prompt failed", data: undefined }
-              : overrides.emptyResponse
-                ? { data: { parts: [{ type: "text", text: "" }] }, error: undefined }
-                : { data: { parts: [{ type: "text", text: responseBody }] }, error: undefined },
-          ),
+          prompt: overrides.promptError
+            ? vi.fn().mockRejectedValue(new Error("prompt failed"))
+            : overrides.emptyResponse
+              ? vi.fn().mockResolvedValue({
+                  data: {
+                    info: { role: "assistant" },
+                    parts: [{ type: "text", text: "" }],
+                  },
+                  error: undefined,
+                })
+              : vi.fn().mockResolvedValue({
+                  data: {
+                    info: { role: "assistant" },
+                    parts: [{ type: "text", text: responseBody }],
+                  },
+                  error: undefined,
+                }),
+          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
         },
       };
     }
@@ -1020,10 +1031,10 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      await generateArchitectureOverview(client, plan, pages);
+      await new ArchitectureAgent(client).run(plan, pages);
 
       expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "docgen: Architecture Overview" },
+        body: { title: "hemline: architecture overview" },
       });
     });
 
@@ -1032,7 +1043,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      await generateArchitectureOverview(client, plan, pages);
+      await new ArchitectureAgent(client).run(plan, pages);
 
       expect(client.session.prompt).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1048,7 +1059,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      const result = await generateArchitectureOverview(client, plan, pages);
+      const result = await new ArchitectureAgent(client).run(plan, pages);
 
       expect(result).toBe("# Architecture\n\nOverview content.");
     });
@@ -1061,7 +1072,7 @@ describe("output", () => {
       const plan = makePlan();
       const pages = [makePage()];
 
-      const result = await generateArchitectureOverview(client, plan, pages);
+      const result = await new ArchitectureAgent(client).run(plan, pages);
 
       expect(result).toBe("# Architecture\n\nClean content.");
       expect(result).not.toContain("```");
@@ -1073,7 +1084,7 @@ describe("output", () => {
       const pages = [makePage()];
 
       await expect(
-        generateArchitectureOverview(client, plan, pages),
+        new ArchitectureAgent(client).run(plan, pages),
       ).rejects.toThrow(/Failed to create session for architecture overview/);
     });
 
@@ -1083,8 +1094,8 @@ describe("output", () => {
       const pages = [makePage()];
 
       await expect(
-        generateArchitectureOverview(client, plan, pages),
-      ).rejects.toThrow(/Failed to generate architecture overview/);
+        new ArchitectureAgent(client).run(plan, pages),
+      ).rejects.toThrow(/prompt failed/);
     });
 
     it("should throw when response is empty", async () => {
@@ -1093,7 +1104,7 @@ describe("output", () => {
       const pages = [makePage()];
 
       await expect(
-        generateArchitectureOverview(client, plan, pages),
+        new ArchitectureAgent(client).run(plan, pages),
       ).rejects.toThrow(/Empty response received for architecture overview/);
     });
 
@@ -1102,7 +1113,7 @@ describe("output", () => {
       const plan = makePlan({ title: "TestProj" });
       const pages = [makePage()];
 
-      await generateArchitectureOverview(client, plan, pages);
+      await new ArchitectureAgent(client).run(plan, pages);
 
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(promptCall.body.parts).toHaveLength(1);
@@ -1131,7 +1142,7 @@ describe("output", () => {
       });
       const pages = [makePage()];
 
-      await generateArchitectureOverview(client, plan, pages);
+      await new ArchitectureAgent(client).run(plan, pages);
 
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(promptCall.body.parts[0].text).toContain("Auth Module");
@@ -1143,7 +1154,7 @@ describe("output", () => {
       const plan = makePlan({ groups: [] });
       const pages: DocumentationPage[] = [];
 
-      const result = await generateArchitectureOverview(client, plan, pages);
+      const result = await new ArchitectureAgent(client).run(plan, pages);
 
       expect(typeof result).toBe("string");
       expect(result.length).toBeGreaterThan(0);
@@ -1157,7 +1168,7 @@ describe("output", () => {
         makePage({ topicId: "t2", title: "Bad Page", status: "failed" }),
       ];
 
-      await generateArchitectureOverview(client, plan, pages);
+      await new ArchitectureAgent(client).run(plan, pages);
 
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       const promptText = promptCall.body.parts[0].text;
