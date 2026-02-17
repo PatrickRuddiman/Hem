@@ -16,7 +16,7 @@
  *   7. If --api-key → inject via injectApiKey()
  *   8. detectAuthState()
  *   9. If no credentials and no model override → handleFirstRun()
- *  10. Pipeline: discovery → grouping → planning → generation → complete
+ *  10. Pipeline: discovery → grouping → planning → generation → dedup → complete
  *
  * Reference: FR-001, FR-022a, contracts/cli-interface.md lines 7-33, 36-41,
  *            193-215, plan.md lines 93-134, 141-152.
@@ -49,6 +49,14 @@ import { createOrchestrator, generateDocumentation, getExitCode } from "./orches
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
 import { renderDashboard } from "./progress.js";
+import {
+  createDedupIndex,
+  embedSections,
+  findDuplicates,
+  consolidateDuplicates,
+  cleanupIndex,
+} from "./dedup.js";
+import type { DedupIndex, DuplicateCluster } from "./dedup.js";
 
 // ── Version ────────────────────────────────────────────────────────────
 
@@ -76,6 +84,11 @@ export interface Dependencies {
   createOrchestrator: typeof createOrchestrator;
   generateDocumentation: typeof generateDocumentation;
   renderDashboard: typeof renderDashboard;
+  createDedupIndex: typeof createDedupIndex;
+  embedSections: typeof embedSections;
+  findDuplicates: typeof findDuplicates;
+  consolidateDuplicates: typeof consolidateDuplicates;
+  cleanupIndex: typeof cleanupIndex;
 }
 
 /** Default (production) dependency bag. */
@@ -94,6 +107,11 @@ export const defaultDeps: Dependencies = {
   createOrchestrator,
   generateDocumentation,
   renderDashboard,
+  createDedupIndex,
+  embedSections,
+  findDuplicates,
+  consolidateDuplicates,
+  cleanupIndex,
 };
 
 // ── Handlers ───────────────────────────────────────────────────────────
@@ -292,11 +310,52 @@ export async function handleGenerate(
           cliOptions,
           (partial) => updateState(partial),
         );
+
+        // ── Step 10e: Dedup phase ──────────────────────────────────────────
+        // Post-generation deduplication pass: detect duplicated concepts across
+        // pages and consolidate with cross-reference links. This is a P2 quality
+        // enhancement — if it fails, we log a warning and continue (docs are
+        // still usable without dedup).
+        try {
+          updateState({ phase: "dedup" });
+
+          const dedupIndex = await deps.createDedupIndex();
+
+          try {
+            await deps.embedSections(dedupIndex, pages);
+            const duplicates = await deps.findDuplicates(dedupIndex, pages);
+
+            if (duplicates.length > 0) {
+              pages = await deps.consolidateDuplicates(
+                orchestrator.client as any,
+                pages,
+                duplicates,
+                absoluteDestination,
+              );
+            }
+
+            updateState({
+              dedupResult: { duplicatesFound: duplicates.length },
+            });
+          } finally {
+            await deps.cleanupIndex(dedupIndex.tempDir);
+          }
+        } catch (dedupError: unknown) {
+          // Dedup is best-effort — log a warning but don't fail the run.
+          const dedupMessage =
+            dedupError instanceof Error
+              ? dedupError.message
+              : String(dedupError);
+          updateState({
+            dedupResult: { duplicatesFound: 0 },
+            warnings: [`Dedup phase failed: ${dedupMessage}`],
+          });
+        }
       } finally {
         await orchestrator.shutdown();
       }
 
-      // ── Step 10e: Complete phase ───────────────────────────────────────
+      // ── Step 10f: Complete phase ───────────────────────────────────────
       const completedAt = Date.now();
       const failedPages = pages.filter((p) => p.status === "failed");
       const warnings = failedPages.map(
