@@ -3,8 +3,8 @@
  *
  * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
  * configures model and permission settings, provides a clean shutdown
- * mechanism, and orchestrates serial documentation generation across all
- * planned topics.
+ * mechanism, and orchestrates parallel documentation generation across all
+ * planned topics using `p-limit` for concurrency control.
  *
  * Safety: The permission configuration denies all direct edits, bash, and
  * webfetch to prevent the AI from modifying source files or running
@@ -12,11 +12,12 @@
  * via `fs.writeFile`, strictly confined to the resolved destination
  * directory (per FR-007, spec.md US2).
  *
- * Reference: FR-005, FR-007, plan.md lines 249-271, lines 96-119.
+ * Reference: FR-005, FR-006, FR-007, plan.md lines 249-271, lines 96-119, lines 289-308.
  */
 
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, basename, resolve, join } from "node:path";
+import pLimit from "p-limit";
 import type {
   ModelSelection,
   CLIOptions,
@@ -134,27 +135,58 @@ export async function createOrchestrator(
   }
 }
 
-// ── Serial Documentation Generation ────────────────────────────────────
+// ── Parallel Documentation Generation ──────────────────────────────────
 
 /**
- * Generates documentation for all topics in a plan serially.
+ * Generates and writes documentation for a single group.
  *
- * For each topic in `plan.groups`:
+ * This is an extracted helper used by the parallel execution pipeline.
+ * It handles a single group: generates docs via the session function,
+ * writes the output file, and returns the resulting page.
+ *
+ * @param client          - The OpenCode SDK client (or compatible mock).
+ * @param topic           - The planned topic to generate docs for.
+ * @param context         - Shared generation context.
+ * @param destinationPath - Absolute path to the output directory.
+ * @param sessionFn       - Function to call for generating docs.
+ * @returns The generated `DocumentationPage`.
+ * @throws If generation or file writing fails.
+ */
+export async function generateAndWriteDoc(
+  client: SessionClient,
+  topic: DocumentationPlan["groups"][number],
+  context: GenerationContext,
+  destinationPath: string,
+  sessionFn: typeof generateDocForGroup,
+): Promise<DocumentationPage> {
+  // Generate documentation for this group
+  const page = await sessionFn(client, topic, context);
+
+  // Write output file to destination
+  const outputFilePath = join(destinationPath, topic.outputPath);
+  await mkdir(dirname(outputFilePath), { recursive: true });
+  await writeFile(outputFilePath, page.content, "utf-8");
+
+  return page;
+}
+
+/**
+ * Generates documentation for all topics in a plan in parallel.
+ *
+ * Uses `p-limit` with `options.concurrency` (default: 5) to control
+ * the number of simultaneously active sessions. Each group is processed
+ * independently via `Promise.allSettled()`, ensuring that one failure
+ * does not block other groups.
+ *
+ * For each topic in `plan.groups` (processed in parallel):
  *   1. Updates progress via `onProgress` with status "generating".
- *   2. Calls `generateDocForGroup()` to generate documentation.
- *   3. On failure, retries once (increments `retryCount`, sets status
- *      to "retrying", and calls `generateDocForGroup()` again).
- *   4. If retry also fails, marks as "failed" with the error message
- *      and continues to the next group.
- *   5. Writes the output Markdown to the destination path, creating
- *      subdirectories as needed.
- *   6. Adds the completed page to the generation context.
- *   7. Updates progress with status "completed".
+ *   2. Calls `generateAndWriteDoc()` to generate and write documentation.
+ *   3. On failure, retries once (sets status to "generating" again).
+ *   4. If retry also fails, marks as "failed" with the error message.
+ *   5. Adds the completed page to the generation context atomically.
+ *   6. Updates progress with status "completed" or "failed".
  *
- * After all groups are processed, emits warnings for each failed group.
- *
- * Tracks `GenerationSession` status for each group and returns all
- * generated `DocumentationPage[]` results.
+ * After all promises settle, emits warnings for each failed group.
  *
  * @param client      - The OpenCode SDK client (or compatible mock).
  * @param plan        - The documentation plan with all topics.
@@ -163,7 +195,7 @@ export async function createOrchestrator(
  * @param sessionFn   - Optional override for `generateDocForGroup` (for testing).
  * @returns All `DocumentationPage[]` results (including any that failed).
  *
- * Reference: FR-005, FR-013, plan.md lines 96-119.
+ * Reference: FR-005, FR-006, FR-013, plan.md lines 96-119, 289-308.
  */
 export async function generateDocumentation(
   client: SessionClient,
@@ -206,7 +238,7 @@ export async function generateDocumentation(
     status: "queued" as const,
   }));
 
-  const pages: DocumentationPage[] = [];
+  // Shared mutable counters — safe because JS is single-threaded
   let completedSessions = 0;
   let failedSessions = 0;
 
@@ -218,118 +250,163 @@ export async function generateDocumentation(
     failedSessions: 0,
   });
 
-  // Iterate through topics serially
-  for (let i = 0; i < plan.groups.length; i++) {
-    const topic = plan.groups[i]!;
-    const session = sessions[i]!;
+  // Create concurrency limiter (FR-006, plan.md lines 289-308)
+  const limit = pLimit(options.concurrency);
 
-    // Mark as active
-    session.status = "active";
-    session.startedAt = Date.now();
-    groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+  // Process all groups in parallel with concurrency control
+  const results = await Promise.allSettled(
+    plan.groups.map((topic, i) =>
+      limit(async (): Promise<DocumentationPage> => {
+        const session = sessions[i]!;
 
-    onProgress({
-      groupStatuses: [...groupStatuses],
-    });
+        // Mark as active
+        session.status = "active";
+        session.startedAt = Date.now();
+        groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
 
-    try {
-      // Generate documentation for this group
-      const page = await sessionFn(client, topic, context);
-
-      // Write output file to destination
-      const outputFilePath = join(destinationPath, topic.outputPath);
-      await mkdir(dirname(outputFilePath), { recursive: true });
-      await writeFile(outputFilePath, page.content, "utf-8");
-
-      // Update session tracking
-      session.status = "completed";
-      session.completedAt = Date.now();
-      completedSessions++;
-
-      // Add to completed pages context for subsequent sessions
-      context.completedPages.push({
-        id: topic.id,
-        title: topic.title,
-        path: topic.outputPath,
-      });
-
-      // Update group status
-      groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
-
-      pages.push(page);
-    } catch (firstError: unknown) {
-      // First attempt failed — retry once (FR-013)
-      const firstMessage =
-        firstError instanceof Error ? firstError.message : String(firstError);
-
-      session.status = "retrying";
-      session.retryCount = 1;
-
-      // Update dashboard to show retrying status
-      groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
-      onProgress({
-        groupStatuses: [...groupStatuses],
-      });
-
-      try {
-        // Retry the session
-        const page = await sessionFn(client, topic, context);
-
-        // Write output file to destination
-        const outputFilePath = join(destinationPath, topic.outputPath);
-        await mkdir(dirname(outputFilePath), { recursive: true });
-        await writeFile(outputFilePath, page.content, "utf-8");
-
-        // Retry succeeded
-        session.status = "completed";
-        session.completedAt = Date.now();
-        completedSessions++;
-
-        // Add to completed pages context for subsequent sessions
-        context.completedPages.push({
-          id: topic.id,
-          title: topic.title,
-          path: topic.outputPath,
+        onProgress({
+          groupStatuses: [...groupStatuses],
         });
 
-        groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+        try {
+          // Generate and write documentation for this group
+          const page = await generateAndWriteDoc(
+            client,
+            topic,
+            context,
+            destinationPath,
+            sessionFn,
+          );
 
-        pages.push(page);
-      } catch (retryError: unknown) {
-        // Retry also failed — mark as permanently failed
-        const retryMessage =
-          retryError instanceof Error ? retryError.message : String(retryError);
+          // Update session tracking
+          session.status = "completed";
+          session.completedAt = Date.now();
+          completedSessions++;
 
-        session.status = "failed";
-        session.completedAt = Date.now();
-        session.error = retryMessage;
-        failedSessions++;
+          // Atomically add to completed pages context (push to shared array)
+          context.completedPages.push({
+            id: topic.id,
+            title: topic.title,
+            path: topic.outputPath,
+          });
 
-        groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+          // Update group status
+          groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
 
-        // Create a failed page entry
-        const failedPage: DocumentationPage = {
-          topicId: topic.id,
-          title: topic.title,
-          content: "",
-          outputPath: topic.outputPath,
-          sections: [],
-          relatedFiles: [],
-          crossReferences: [],
-          status: "failed",
-          error: retryMessage,
-        };
-        pages.push(failedPage);
-      }
+          // Update progress after completion
+          onProgress({
+            groupStatuses: [...groupStatuses],
+            completedSessions,
+            failedSessions,
+          });
+
+          return page;
+        } catch (firstError: unknown) {
+          // First attempt failed — retry once (FR-013)
+          session.status = "retrying";
+          session.retryCount = 1;
+
+          // Update dashboard to show retrying status
+          groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+          onProgress({
+            groupStatuses: [...groupStatuses],
+          });
+
+          try {
+            // Retry the session
+            const page = await generateAndWriteDoc(
+              client,
+              topic,
+              context,
+              destinationPath,
+              sessionFn,
+            );
+
+            // Retry succeeded
+            session.status = "completed";
+            session.completedAt = Date.now();
+            completedSessions++;
+
+            // Atomically add to completed pages context
+            context.completedPages.push({
+              id: topic.id,
+              title: topic.title,
+              path: topic.outputPath,
+            });
+
+            groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+            // Update progress after successful retry
+            onProgress({
+              groupStatuses: [...groupStatuses],
+              completedSessions,
+              failedSessions,
+            });
+
+            return page;
+          } catch (retryError: unknown) {
+            // Retry also failed — mark as permanently failed
+            const retryMessage =
+              retryError instanceof Error
+                ? retryError.message
+                : String(retryError);
+
+            session.status = "failed";
+            session.completedAt = Date.now();
+            session.error = retryMessage;
+            failedSessions++;
+
+            groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+
+            // Update progress after failure
+            onProgress({
+              groupStatuses: [...groupStatuses],
+              completedSessions,
+              failedSessions,
+            });
+
+            // Create a failed page entry
+            const failedPage: DocumentationPage = {
+              topicId: topic.id,
+              title: topic.title,
+              content: "",
+              outputPath: topic.outputPath,
+              sections: [],
+              relatedFiles: [],
+              crossReferences: [],
+              status: "failed",
+              error: retryMessage,
+            };
+            return failedPage;
+          }
+        }
+      }),
+    ),
+  );
+
+  // Collect pages from settled results
+  const pages: DocumentationPage[] = results.map((result) => {
+    if (result.status === "fulfilled") {
+      return result.value;
     }
-
-    // Update progress after each group
-    onProgress({
-      groupStatuses: [...groupStatuses],
-      completedSessions,
-      failedSessions,
-    });
-  }
+    // This branch should not be reached because the inner function
+    // catches all errors and returns a failed page, but handle defensively.
+    const error =
+      result.reason instanceof Error
+        ? result.reason.message
+        : String(result.reason);
+    return {
+      topicId: "unknown",
+      title: "Unknown",
+      content: "",
+      outputPath: "",
+      sections: [],
+      relatedFiles: [],
+      crossReferences: [],
+      status: "failed" as const,
+      error,
+    };
+  });
 
   // After all groups are processed, add warnings for each failed group (FR-013)
   const failedWarnings = pages

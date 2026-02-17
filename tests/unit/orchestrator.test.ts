@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   createOrchestrator,
   generateDocumentation,
+  generateAndWriteDoc,
   getExitCode,
 } from "../../src/orchestrator.js";
 import type {
@@ -456,7 +457,7 @@ describe("orchestrator", () => {
       expect(sessionFn).toHaveBeenCalledOnce();
     });
 
-    it("processes multiple topics serially", async () => {
+    it("processes multiple topics in parallel", async () => {
       const group1 = makeGroup("user-feature", "User Feature", "vertical", ["user/index.ts"]);
       const group2 = makeGroup("order-feature", "Order Feature", "vertical", ["order/index.ts"]);
       const group3 = makeGroup("controllers-layer", "Controllers", "horizontal", ["user.controller.ts"]);
@@ -477,10 +478,11 @@ describe("orchestrator", () => {
 
       expect(result).toHaveLength(3);
       expect(sessionFn).toHaveBeenCalledTimes(3);
-      // Verify serial ordering: first call gets topic1, second gets topic2, etc.
-      expect(sessionFn.mock.calls[0]![1].id).toBe("user-feature");
-      expect(sessionFn.mock.calls[1]![1].id).toBe("order-feature");
-      expect(sessionFn.mock.calls[2]![1].id).toBe("controllers-layer");
+      // Verify all topics were processed (order may vary with parallelism)
+      const processedIds = sessionFn.mock.calls.map((c: any[]) => c[1].id);
+      expect(processedIds).toContain("user-feature");
+      expect(processedIds).toContain("order-feature");
+      expect(processedIds).toContain("controllers-layer");
     });
 
     it("passes the client to each session call", async () => {
@@ -541,7 +543,7 @@ describe("orchestrator", () => {
       expect(context.template).toContain("## Overview");
     });
 
-    it("accumulates completedPages across serial iterations", async () => {
+    it("accumulates completedPages as groups finish during parallel execution", async () => {
       const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
       const group3 = makeGroup("product-feature", "Product", "vertical", ["product.ts"]);
@@ -549,7 +551,8 @@ describe("orchestrator", () => {
       const topic2 = makeTopic("order-feature", "Order", group2);
       const topic3 = makeTopic("product-feature", "Product", group3);
       const plan = makePlan([topic1, topic2, topic3]);
-      const opts = makeCLIOptions();
+      // Use concurrency 1 to ensure serial execution for deterministic test
+      const opts = makeCLIOptions({ concurrency: 1 });
 
       // Capture completedPages snapshots at each call
       const snapshots: Array<Array<{ id: string; title: string; path: string }>> = [];
@@ -567,6 +570,7 @@ describe("orchestrator", () => {
 
       await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
 
+      // With concurrency 1, execution is serial so completedPages accumulate
       // First call: no completedPages
       expect(snapshots[0]).toHaveLength(0);
       // Second call: 1 completedPage
@@ -814,7 +818,8 @@ describe("orchestrator", () => {
       const topic1 = makeTopic("user-feature", "User", group1);
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
-      const opts = makeCLIOptions();
+      // Use concurrency 1 to ensure serial execution for deterministic test
+      const opts = makeCLIOptions({ concurrency: 1 });
 
       // user-feature fails first call, succeeds on retry
       let userCallCount = 0;
@@ -1097,6 +1102,236 @@ describe("orchestrator", () => {
       );
 
       expect(result.map((p) => p.topicId)).toEqual(["alpha", "beta", "gamma"]);
+    });
+
+    // ── Parallel execution (T030) ──────────────────────────────────────
+
+    it("uses p-limit with the configured concurrency level", async () => {
+      const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
+      const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
+      const group3 = makeGroup("c", "C", "vertical", ["c.ts"]);
+      const group4 = makeGroup("d", "D", "vertical", ["d.ts"]);
+      const group5 = makeGroup("e", "E", "vertical", ["e.ts"]);
+      const group6 = makeGroup("f", "F", "vertical", ["f.ts"]);
+      const topic1 = makeTopic("a", "A", group1);
+      const topic2 = makeTopic("b", "B", group2);
+      const topic3 = makeTopic("c", "C", group3);
+      const topic4 = makeTopic("d", "D", group4);
+      const topic5 = makeTopic("e", "E", group5);
+      const topic6 = makeTopic("f", "F", group6);
+      const plan = makePlan([topic1, topic2, topic3, topic4, topic5, topic6]);
+      // Set concurrency to 2
+      const opts = makeCLIOptions({ concurrency: 2 });
+
+      // Track max concurrent sessions
+      let active = 0;
+      let maxActive = 0;
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          _context: any,
+        ): Promise<DocumentationPage> => {
+          active++;
+          if (active > maxActive) maxActive = active;
+          // Simulate async work
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          active--;
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      expect(result).toHaveLength(6);
+      expect(maxActive).toBeLessThanOrEqual(2);
+      expect(maxActive).toBeGreaterThanOrEqual(1);
+    });
+
+    it("uses Promise.allSettled so failures don't block other groups", async () => {
+      const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
+      const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
+      const group3 = makeGroup("c", "C", "vertical", ["c.ts"]);
+      const topic1 = makeTopic("a", "A", group1);
+      const topic2 = makeTopic("b", "B", group2);
+      const topic3 = makeTopic("c", "C", group3);
+      const plan = makePlan([topic1, topic2, topic3]);
+      const opts = makeCLIOptions();
+      // topic b always fails
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["b"] });
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      // All 3 topics should have results, with b as failed
+      expect(result).toHaveLength(3);
+      const statusMap = Object.fromEntries(result.map((p) => [p.topicId, p.status]));
+      expect(statusMap["a"]).toBe("generated");
+      expect(statusMap["b"]).toBe("failed");
+      expect(statusMap["c"]).toBe("generated");
+    });
+
+    it("processes groups concurrently with default concurrency", async () => {
+      const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
+      const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
+      const group3 = makeGroup("c", "C", "vertical", ["c.ts"]);
+      const topic1 = makeTopic("a", "A", group1);
+      const topic2 = makeTopic("b", "B", group2);
+      const topic3 = makeTopic("c", "C", group3);
+      const plan = makePlan([topic1, topic2, topic3]);
+      // Default concurrency is 5, so all 3 should run concurrently
+      const opts = makeCLIOptions();
+
+      let active = 0;
+      let maxActive = 0;
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          _context: any,
+        ): Promise<DocumentationPage> => {
+          active++;
+          if (active > maxActive) maxActive = active;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          active--;
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      // With 3 topics and concurrency 5, all should run at once
+      expect(maxActive).toBe(3);
+    });
+
+    it("respects concurrency of 1 for serial-like execution", async () => {
+      const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
+      const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
+      const group3 = makeGroup("c", "C", "vertical", ["c.ts"]);
+      const topic1 = makeTopic("a", "A", group1);
+      const topic2 = makeTopic("b", "B", group2);
+      const topic3 = makeTopic("c", "C", group3);
+      const plan = makePlan([topic1, topic2, topic3]);
+      const opts = makeCLIOptions({ concurrency: 1 });
+
+      let active = 0;
+      let maxActive = 0;
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          _context: any,
+        ): Promise<DocumentationPage> => {
+          active++;
+          if (active > maxActive) maxActive = active;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          active--;
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      // With concurrency 1, only one should run at a time
+      expect(maxActive).toBe(1);
+    });
+
+    it("updates progress independently from each parallel task", async () => {
+      const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
+      const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
+      const topic1 = makeTopic("a", "A", group1);
+      const topic2 = makeTopic("b", "B", group2);
+      const plan = makePlan([topic1, topic2]);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn();
+
+      await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      // Should have multiple progress updates (at least initial + 1 per group)
+      expect(progressUpdates.length).toBeGreaterThanOrEqual(3);
+
+      // Should have at least one update with "generating" status
+      const generatingUpdates = progressUpdates.filter((u) =>
+        u.groupStatuses?.some((g) => g.status === "generating"),
+      );
+      expect(generatingUpdates.length).toBeGreaterThanOrEqual(1);
+
+      // Final session counts should be correct
+      const sessionCountUpdates = progressUpdates.filter(
+        (u) => u.completedSessions !== undefined,
+      );
+      const lastSessionUpdate = sessionCountUpdates[sessionCountUpdates.length - 1]!;
+      expect(lastSessionUpdate.completedSessions).toBe(2);
+      expect(lastSessionUpdate.failedSessions).toBe(0);
+    });
+
+    it("atomically updates completedPages shared array", async () => {
+      const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
+      const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
+      const group3 = makeGroup("c", "C", "vertical", ["c.ts"]);
+      const topic1 = makeTopic("a", "A", group1);
+      const topic2 = makeTopic("b", "B", group2);
+      const topic3 = makeTopic("c", "C", group3);
+      const plan = makePlan([topic1, topic2, topic3]);
+      const opts = makeCLIOptions();
+
+      let finalCompletedPages: any[] = [];
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          context: any,
+        ): Promise<DocumentationPage> => {
+          const page = makeSuccessfulPage(topic);
+          // Store reference to observe after all are done
+          finalCompletedPages = context.completedPages;
+          return page;
+        },
+      );
+
+      await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      // After all tasks complete, completedPages should have all 3 entries
+      expect(finalCompletedPages).toHaveLength(3);
+      const ids = finalCompletedPages.map((p: any) => p.id);
+      expect(ids).toContain("a");
+      expect(ids).toContain("b");
+      expect(ids).toContain("c");
     });
   });
 
