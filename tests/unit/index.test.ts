@@ -1,9 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { buildProgram, handleGenerate, handleAuth } from "../../src/index.js";
+import {
+  buildProgram,
+  handleGenerate,
+  handleAuth,
+  defaultDeps,
+} from "../../src/index.js";
+import type { Dependencies } from "../../src/index.js";
 import type { Command } from "commander";
+import type { AuthState, ModelSelection, UserPreferences } from "../../src/types.js";
 
 /*
- * Tests for src/index.ts — CLI entry point (T010)
+ * Tests for src/index.ts — CLI entry point (T010, T017)
  *
  * Verifies that:
  *   - buildProgram() returns a configured Commander program
@@ -17,13 +24,95 @@ import type { Command } from "commander";
  *   - Auth subcommand parses actions and targets
  *   - Invalid auth actions are rejected
  *   - Concurrency must be a positive integer
+ *
+ * T017 additions:
+ *   - handleGenerate wires the full startup sequence (preferences, createOpencode,
+ *     injectApiKey, detectAuthState, handleFirstRun)
+ *   - handleAuth dispatches to handleAuthLogin/handleAuthList/handleAuthLogout
+ *   - Server is always closed (via finally block)
+ *   - Model resolution (--model flag overrides preferences)
+ *   - First-run flow triggers when no credentials and no model override
+ *   - First-run exit (null) sets process.exitCode = 0
+ *   - parseAsync integration tests with mock deps
  */
+
+// ── Mock helpers ────────────────────────────────────────────────────────
+
+/** Create a mock OpenCode client with standard methods. */
+function createMockClient() {
+  return {
+    config: {
+      providers: vi.fn().mockResolvedValue({ providers: [] }),
+    },
+    auth: {
+      set: vi.fn().mockResolvedValue(undefined),
+      remove: vi.fn().mockResolvedValue(undefined),
+    },
+    provider: {
+      auth: vi.fn().mockResolvedValue({}),
+    },
+  };
+}
+
+/** Create a mock server with a close() spy. */
+function createMockServer() {
+  return {
+    url: "http://localhost:12345",
+    close: vi.fn(),
+  };
+}
+
+/**
+ * Create a complete mock `Dependencies` bag for testing.
+ * All functions are vi.fn() stubs with reasonable defaults.
+ */
+function createMockDeps(overrides?: Partial<Dependencies>): Dependencies {
+  const mockClient = createMockClient();
+  const mockServer = createMockServer();
+
+  const deps: Dependencies = {
+    createOpencode: vi.fn().mockResolvedValue({
+      client: mockClient,
+      server: mockServer,
+    }),
+    loadPreferences: vi.fn().mockResolvedValue(null),
+    detectAuthState: vi.fn().mockResolvedValue({
+      hasCredentials: true,
+      connectedProviders: [],
+      activeModel: undefined,
+      isFirstRun: false,
+    } satisfies AuthState),
+    injectApiKey: vi.fn().mockResolvedValue(undefined),
+    handleFirstRun: vi.fn().mockResolvedValue({
+      providerID: "opencode",
+      modelID: "gpt-5-nano",
+    } satisfies ModelSelection),
+    handleAuthLogin: vi.fn().mockResolvedValue(undefined),
+    handleAuthList: vi.fn().mockResolvedValue(undefined),
+    handleAuthLogout: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  };
+
+  return deps;
+}
+
+/** Get the mock server from a mock deps object. */
+function getMockServer(deps: Dependencies) {
+  const createFn = deps.createOpencode as ReturnType<typeof vi.fn>;
+  // Access the resolved value's server
+  return createFn.mock.results[0]?.value?.then
+    ? undefined // not yet called
+    : undefined;
+}
+
+// ── buildProgram tests ─────────────────────────────────────────────────
 
 describe("CLI entry point — buildProgram", () => {
   let prog: Command;
 
   beforeEach(() => {
-    prog = buildProgram();
+    const deps = createMockDeps();
+    prog = buildProgram(deps);
     // Prevent Commander from calling process.exit on errors
     prog.exitOverride();
   });
@@ -113,6 +202,8 @@ describe("CLI entry point — buildProgram", () => {
   });
 });
 
+// ── handleGenerate tests ───────────────────────────────────────────────
+
 describe("CLI entry point — handleGenerate", () => {
   let stderrSpy: ReturnType<typeof vi.spyOn>;
   let consoleSpy: ReturnType<typeof vi.spyOn>;
@@ -135,26 +226,36 @@ describe("CLI entry point — handleGenerate", () => {
 
   describe("--api-key without --model validation", () => {
     it("should set exitCode to 2 when --api-key is provided without --model", async () => {
-      const result = await handleGenerate({
-        source: "./src",
-        destination: "./docs",
-        files: "**/*",
-        concurrency: 5,
-        apiKey: "sk-test",
-      });
+      const deps = createMockDeps();
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          apiKey: "sk-test",
+        },
+        deps,
+      );
 
       expect(result).toBeNull();
       expect(process.exitCode).toBe(2);
+      // Should NOT call createOpencode (early exit)
+      expect(deps.createOpencode).not.toHaveBeenCalled();
     });
 
     it("should write the correct error message to stderr", async () => {
-      await handleGenerate({
-        source: "./src",
-        destination: "./docs",
-        files: "**/*",
-        concurrency: 5,
-        apiKey: "sk-test",
-      });
+      const deps = createMockDeps();
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          apiKey: "sk-test",
+        },
+        deps,
+      );
 
       expect(stderrSpy).toHaveBeenCalledTimes(1);
       const msg = stderrSpy.mock.calls[0]![0] as string;
@@ -167,14 +268,18 @@ describe("CLI entry point — handleGenerate", () => {
     });
 
     it("should not error when --api-key is provided with --model", async () => {
-      const result = await handleGenerate({
-        source: "./src",
-        destination: "./docs",
-        files: "**/*",
-        concurrency: 5,
-        model: "anthropic/claude-sonnet-4",
-        apiKey: "sk-ant-xxx",
-      });
+      const deps = createMockDeps();
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+          apiKey: "sk-ant-xxx",
+        },
+        deps,
+      );
 
       expect(result).not.toBeNull();
       expect(process.exitCode).toBeUndefined();
@@ -185,12 +290,16 @@ describe("CLI entry point — handleGenerate", () => {
 
   describe("CLIOptions construction", () => {
     it("should return CLIOptions with correct defaults", async () => {
-      const result = await handleGenerate({
-        source: "./src",
-        destination: "./docs",
-        files: "**/*",
-        concurrency: 5,
-      });
+      const deps = createMockDeps();
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
 
       expect(result).toEqual({
         source: "./src",
@@ -206,13 +315,17 @@ describe("CLI entry point — handleGenerate", () => {
     });
 
     it("should pass through custom options", async () => {
-      const result = await handleGenerate({
-        source: "./lib",
-        destination: "./output",
-        files: "**/*.ts",
-        concurrency: 10,
-        model: "opencode/gpt-5-nano",
-      });
+      const deps = createMockDeps();
+      const result = await handleGenerate(
+        {
+          source: "./lib",
+          destination: "./output",
+          files: "**/*.ts",
+          concurrency: 10,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
 
       expect(result).not.toBeNull();
       expect(result!.source).toBe("./lib");
@@ -223,17 +336,499 @@ describe("CLI entry point — handleGenerate", () => {
     });
 
     it("should set command to 'generate'", async () => {
-      const result = await handleGenerate({
-        source: "./src",
-        destination: "./docs",
-        files: "**/*",
-        concurrency: 5,
-      });
+      const deps = createMockDeps();
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
 
       expect(result!.command).toBe("generate");
     });
   });
+
+  // ── T017: Startup sequence wiring ──────────────────────────────────
+
+  describe("startup sequence", () => {
+    it("should call loadPreferences()", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.loadPreferences).toHaveBeenCalledTimes(1);
+    });
+
+    it("should call createOpencode() to start the server", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.createOpencode).toHaveBeenCalledTimes(1);
+    });
+
+    it("should call detectAuthState() with the client", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.detectAuthState).toHaveBeenCalledTimes(1);
+      // First arg should be the client from createOpencode()
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.detectAuthState).toHaveBeenCalledWith(client);
+    });
+
+    it("should close the server after successful execution", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("should close the server even when an error occurs", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockRejectedValue(new Error("boom")),
+      });
+
+      await expect(
+        handleGenerate(
+          { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+          deps,
+        ),
+      ).rejects.toThrow("boom");
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("should log 'Pipeline would start here' when auth succeeds", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(consoleSpy).toHaveBeenCalledWith("Pipeline would start here");
+    });
+  });
+
+  // ── T017: --api-key injection ──────────────────────────────────────
+
+  describe("API key injection", () => {
+    it("should call injectApiKey() when --api-key and --model are provided", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+          apiKey: "sk-ant-xxx",
+        },
+        deps,
+      );
+
+      expect(deps.injectApiKey).toHaveBeenCalledTimes(1);
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.injectApiKey).toHaveBeenCalledWith(
+        client,
+        "anthropic/claude-sonnet-4",
+        "sk-ant-xxx",
+      );
+    });
+
+    it("should NOT call injectApiKey() when no --api-key", async () => {
+      const deps = createMockDeps();
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
+
+      expect(deps.injectApiKey).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── T017: Model resolution ─────────────────────────────────────────
+
+  describe("model resolution", () => {
+    it("should use --model flag over preferences when both exist", async () => {
+      const deps = createMockDeps({
+        loadPreferences: vi.fn().mockResolvedValue({
+          model: { providerID: "opencode", modelID: "gpt-5-nano" },
+          agreedToFreeModelTerms: false,
+          lastUsedAt: undefined,
+        } satisfies UserPreferences),
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+        },
+        deps,
+      );
+
+      // With --model provided, handleFirstRun should NOT be called
+      // because resolvedModel is set.
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+
+    it("should use preferences model when no --model flag", async () => {
+      const deps = createMockDeps({
+        loadPreferences: vi.fn().mockResolvedValue({
+          model: { providerID: "opencode", modelID: "gpt-5-nano" },
+          agreedToFreeModelTerms: false,
+          lastUsedAt: undefined,
+        } satisfies UserPreferences),
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      // With preferences model set, handleFirstRun should NOT be called
+      // because resolvedModel is set from preferences.
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+
+    it("should parse 'provider/model' format for --model flag", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+        },
+        deps,
+      );
+
+      // Should NOT trigger first-run because --model resolves to a ModelSelection
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+      expect(consoleSpy).toHaveBeenCalledWith("Pipeline would start here");
+    });
+
+    it("should handle model without slash as provider-only", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic",
+        },
+        deps,
+      );
+
+      // Should NOT trigger first-run because model is set
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── T017: First-run flow ───────────────────────────────────────────
+
+  describe("first-run flow", () => {
+    it("should call handleFirstRun when no credentials and no model override", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(deps.handleFirstRun).toHaveBeenCalledTimes(1);
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.handleFirstRun).toHaveBeenCalledWith(client);
+    });
+
+    it("should NOT call handleFirstRun when credentials exist", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [{ id: "anthropic", name: "Anthropic", authMethod: "api-key" }],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+
+    it("should NOT call handleFirstRun when --model flag is provided", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
+
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+
+    it("should return null and set exitCode 0 when handleFirstRun returns null (user exits)", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+        handleFirstRun: vi.fn().mockResolvedValue(null),
+      });
+
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(0);
+    });
+
+    it("should close the server when handleFirstRun returns null", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+        handleFirstRun: vi.fn().mockResolvedValue(null),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("should proceed to pipeline when handleFirstRun returns a model", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+        handleFirstRun: vi.fn().mockResolvedValue({
+          providerID: "opencode",
+          modelID: "gpt-5-nano",
+        }),
+      });
+
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(result).not.toBeNull();
+      expect(consoleSpy).toHaveBeenCalledWith("Pipeline would start here");
+    });
+  });
+
+  // ── T017: Execution order ──────────────────────────────────────────
+
+  describe("execution order", () => {
+    it("should call loadPreferences before createOpencode", async () => {
+      const callOrder: string[] = [];
+      const deps = createMockDeps({
+        loadPreferences: vi.fn().mockImplementation(async () => {
+          callOrder.push("loadPreferences");
+          return null;
+        }),
+        createOpencode: vi.fn().mockImplementation(async () => {
+          callOrder.push("createOpencode");
+          return { client: createMockClient(), server: createMockServer() };
+        }),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(callOrder.indexOf("loadPreferences")).toBeLessThan(
+        callOrder.indexOf("createOpencode"),
+      );
+    });
+
+    it("should call injectApiKey before detectAuthState", async () => {
+      const callOrder: string[] = [];
+      const deps = createMockDeps({
+        injectApiKey: vi.fn().mockImplementation(async () => {
+          callOrder.push("injectApiKey");
+        }),
+        detectAuthState: vi.fn().mockImplementation(async () => {
+          callOrder.push("detectAuthState");
+          return {
+            hasCredentials: true,
+            connectedProviders: [],
+            activeModel: undefined,
+            isFirstRun: false,
+          };
+        }),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+          apiKey: "sk-ant-xxx",
+        },
+        deps,
+      );
+
+      expect(callOrder.indexOf("injectApiKey")).toBeLessThan(
+        callOrder.indexOf("detectAuthState"),
+      );
+    });
+
+    it("should call detectAuthState before handleFirstRun", async () => {
+      const callOrder: string[] = [];
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockImplementation(async () => {
+          callOrder.push("detectAuthState");
+          return {
+            hasCredentials: false,
+            connectedProviders: [],
+            activeModel: undefined,
+            isFirstRun: true,
+          };
+        }),
+        handleFirstRun: vi.fn().mockImplementation(async () => {
+          callOrder.push("handleFirstRun");
+          return { providerID: "opencode", modelID: "gpt-5-nano" };
+        }),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(callOrder.indexOf("detectAuthState")).toBeLessThan(
+        callOrder.indexOf("handleFirstRun"),
+      );
+    });
+  });
 });
+
+// ── handleAuth tests ───────────────────────────────────────────────────
 
 describe("CLI entry point — handleAuth", () => {
   let stderrSpy: ReturnType<typeof vi.spyOn>;
@@ -253,53 +848,21 @@ describe("CLI entry point — handleAuth", () => {
     process.exitCode = originalExitCode;
   });
 
-  // ── Valid auth actions ─────────────────────────────────────────────
-
-  describe("valid auth actions", () => {
-    it("should accept 'login' as an action", async () => {
-      const result = await handleAuth("login", undefined);
-      expect(result).not.toBeNull();
-      expect(result!.authAction).toBe("login");
-      expect(result!.command).toBe("auth");
-    });
-
-    it("should accept 'list' as an action", async () => {
-      const result = await handleAuth("list", undefined);
-      expect(result).not.toBeNull();
-      expect(result!.authAction).toBe("list");
-    });
-
-    it("should accept 'logout' as an action", async () => {
-      const result = await handleAuth("logout", undefined);
-      expect(result).not.toBeNull();
-      expect(result!.authAction).toBe("logout");
-    });
-
-    it("should accept 'logout' with a target provider", async () => {
-      const result = await handleAuth("logout", "anthropic");
-      expect(result).not.toBeNull();
-      expect(result!.authAction).toBe("logout");
-      expect(result!.authTarget).toBe("anthropic");
-    });
-
-    it("should accept no action (undefined)", async () => {
-      const result = await handleAuth(undefined, undefined);
-      expect(result).not.toBeNull();
-      expect(result!.authAction).toBeUndefined();
-    });
-  });
-
-  // ── Invalid auth actions ───────────────────────────────────────────
+  // ── Invalid auth actions (no deps needed — exits before createOpencode) ─
 
   describe("invalid auth actions", () => {
     it("should reject unknown auth action with exitCode 2", async () => {
-      const result = await handleAuth("foobar", undefined);
+      const deps = createMockDeps();
+      const result = await handleAuth("foobar", undefined, deps);
       expect(result).toBeNull();
       expect(process.exitCode).toBe(2);
+      // Should NOT call createOpencode (early exit)
+      expect(deps.createOpencode).not.toHaveBeenCalled();
     });
 
     it("should write an error message for unknown auth action", async () => {
-      await handleAuth("invalid", undefined);
+      const deps = createMockDeps();
+      await handleAuth("invalid", undefined, deps);
       expect(stderrSpy).toHaveBeenCalledTimes(1);
       const msg = stderrSpy.mock.calls[0]![0] as string;
       expect(msg).toContain('Unknown auth action: "invalid"');
@@ -307,16 +870,148 @@ describe("CLI entry point — handleAuth", () => {
     });
   });
 
+  // ── Valid auth actions ─────────────────────────────────────────────
+
+  describe("valid auth actions", () => {
+    it("should accept 'login' and call handleAuthLogin", async () => {
+      const deps = createMockDeps();
+      const result = await handleAuth("login", undefined, deps);
+      expect(result).not.toBeNull();
+      expect(result!.authAction).toBe("login");
+      expect(result!.command).toBe("auth");
+      expect(deps.handleAuthLogin).toHaveBeenCalledTimes(1);
+    });
+
+    it("should accept 'list' and call handleAuthList", async () => {
+      const deps = createMockDeps();
+      const result = await handleAuth("list", undefined, deps);
+      expect(result).not.toBeNull();
+      expect(result!.authAction).toBe("list");
+      expect(deps.handleAuthList).toHaveBeenCalledTimes(1);
+    });
+
+    it("should accept 'logout' and call handleAuthLogout", async () => {
+      const deps = createMockDeps();
+      const result = await handleAuth("logout", undefined, deps);
+      expect(result).not.toBeNull();
+      expect(result!.authAction).toBe("logout");
+      expect(deps.handleAuthLogout).toHaveBeenCalledTimes(1);
+    });
+
+    it("should pass target to handleAuthLogout", async () => {
+      const deps = createMockDeps();
+      const result = await handleAuth("logout", "anthropic", deps);
+      expect(result).not.toBeNull();
+      expect(result!.authTarget).toBe("anthropic");
+      expect(deps.handleAuthLogout).toHaveBeenCalledWith(
+        expect.anything(),
+        "anthropic",
+      );
+    });
+
+    it("should default to 'login' when no action is provided", async () => {
+      const deps = createMockDeps();
+      const result = await handleAuth(undefined, undefined, deps);
+      expect(result).not.toBeNull();
+      expect(result!.authAction).toBeUndefined();
+      // Should call handleAuthLogin as default
+      expect(deps.handleAuthLogin).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── T017: Server lifecycle ─────────────────────────────────────────
+
+  describe("server lifecycle", () => {
+    it("should start OpenCode server for auth operations", async () => {
+      const deps = createMockDeps();
+      await handleAuth("login", undefined, deps);
+      expect(deps.createOpencode).toHaveBeenCalledTimes(1);
+    });
+
+    it("should close the server after successful auth operation", async () => {
+      const deps = createMockDeps();
+      await handleAuth("list", undefined, deps);
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("should close the server even when auth handler throws", async () => {
+      const deps = createMockDeps({
+        handleAuthLogin: vi.fn().mockRejectedValue(new Error("auth error")),
+      });
+
+      await expect(handleAuth("login", undefined, deps)).rejects.toThrow("auth error");
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── T017: Auth handler dispatch ────────────────────────────────────
+
+  describe("auth handler dispatch", () => {
+    it("should pass the SDK client to handleAuthLogin", async () => {
+      const deps = createMockDeps();
+      await handleAuth("login", undefined, deps);
+
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.handleAuthLogin).toHaveBeenCalledWith(client);
+    });
+
+    it("should pass the SDK client to handleAuthList", async () => {
+      const deps = createMockDeps();
+      await handleAuth("list", undefined, deps);
+
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.handleAuthList).toHaveBeenCalledWith(client);
+    });
+
+    it("should pass the SDK client and target to handleAuthLogout", async () => {
+      const deps = createMockDeps();
+      await handleAuth("logout", "openai", deps);
+
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.handleAuthLogout).toHaveBeenCalledWith(client, "openai");
+    });
+
+    it("should pass undefined target to handleAuthLogout when not specified", async () => {
+      const deps = createMockDeps();
+      await handleAuth("logout", undefined, deps);
+
+      const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(deps.handleAuthLogout).toHaveBeenCalledWith(client, undefined);
+    });
+
+    it("should NOT call login/list when action is 'logout'", async () => {
+      const deps = createMockDeps();
+      await handleAuth("logout", undefined, deps);
+
+      expect(deps.handleAuthLogin).not.toHaveBeenCalled();
+      expect(deps.handleAuthList).not.toHaveBeenCalled();
+    });
+
+    it("should NOT call login/logout when action is 'list'", async () => {
+      const deps = createMockDeps();
+      await handleAuth("list", undefined, deps);
+
+      expect(deps.handleAuthLogin).not.toHaveBeenCalled();
+      expect(deps.handleAuthLogout).not.toHaveBeenCalled();
+    });
+  });
+
   // ── CLIOptions construction ────────────────────────────────────────
 
   describe("CLIOptions construction", () => {
     it("should set command to 'auth'", async () => {
-      const result = await handleAuth("login", undefined);
+      const deps = createMockDeps();
+      const result = await handleAuth("login", undefined, deps);
       expect(result!.command).toBe("auth");
     });
 
     it("should use default values for non-auth options", async () => {
-      const result = await handleAuth("list", undefined);
+      const deps = createMockDeps();
+      const result = await handleAuth("list", undefined, deps);
       expect(result!.source).toBe("./src");
       expect(result!.destination).toBe("./docs");
       expect(result!.files).toBe("**/*");
@@ -326,6 +1021,8 @@ describe("CLI entry point — handleAuth", () => {
     });
   });
 });
+
+// ── parseAsync integration tests ───────────────────────────────────────
 
 describe("CLI entry point — parseAsync integration", () => {
   let consoleSpy: ReturnType<typeof vi.spyOn>;
@@ -346,7 +1043,8 @@ describe("CLI entry point — parseAsync integration", () => {
   });
 
   it("should parse default generate command with no options", async () => {
-    const prog = buildProgram();
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync(["node", "docgen-ai"]);
 
@@ -354,8 +1052,9 @@ describe("CLI entry point — parseAsync integration", () => {
     expect(consoleSpy).toHaveBeenCalledWith("Pipeline would start here");
   });
 
-  it("should parse generate command with custom options", async () => {
-    const prog = buildProgram();
+  it("should parse generate command with custom options and start server", async () => {
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync([
       "node",
@@ -373,37 +1072,30 @@ describe("CLI entry point — parseAsync integration", () => {
     ]);
 
     expect(consoleSpy).toHaveBeenCalledWith("Pipeline would start here");
-    // Find the Options log call
-    const optionsCall = consoleSpy.mock.calls.find(
-      (c) => c[0] === "Options:",
-    );
-    expect(optionsCall).toBeDefined();
-    const opts = JSON.parse(optionsCall![1] as string);
-    expect(opts.source).toBe("./lib");
-    expect(opts.destination).toBe("./output");
-    expect(opts.files).toBe("**/*.ts");
-    expect(opts.concurrency).toBe(3);
-    expect(opts.model).toBe("opencode/gpt-5-nano");
+    expect(deps.createOpencode).toHaveBeenCalledTimes(1);
   });
 
-  it("should parse auth login command", async () => {
-    const prog = buildProgram();
+  it("should parse auth login command and call handleAuthLogin", async () => {
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync(["node", "docgen-ai", "auth", "login"]);
 
-    expect(consoleSpy).toHaveBeenCalledWith("Auth command:", "login");
+    expect(deps.handleAuthLogin).toHaveBeenCalledTimes(1);
   });
 
-  it("should parse auth list command", async () => {
-    const prog = buildProgram();
+  it("should parse auth list command and call handleAuthList", async () => {
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync(["node", "docgen-ai", "auth", "list"]);
 
-    expect(consoleSpy).toHaveBeenCalledWith("Auth command:", "list");
+    expect(deps.handleAuthList).toHaveBeenCalledTimes(1);
   });
 
-  it("should parse auth logout with target", async () => {
-    const prog = buildProgram();
+  it("should parse auth logout with target and call handleAuthLogout", async () => {
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync([
       "node",
@@ -413,12 +1105,15 @@ describe("CLI entry point — parseAsync integration", () => {
       "anthropic",
     ]);
 
-    expect(consoleSpy).toHaveBeenCalledWith("Auth command:", "logout");
-    expect(consoleSpy).toHaveBeenCalledWith("Target:", "anthropic");
+    expect(deps.handleAuthLogout).toHaveBeenCalledWith(
+      expect.anything(),
+      "anthropic",
+    );
   });
 
   it("should set exitCode 2 when --api-key without --model via parseAsync", async () => {
-    const prog = buildProgram();
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync(["node", "docgen-ai", "--api-key", "sk-test"]);
 
@@ -426,10 +1121,13 @@ describe("CLI entry point — parseAsync integration", () => {
     expect(stderrSpy).toHaveBeenCalled();
     const msg = stderrSpy.mock.calls[0]![0] as string;
     expect(msg).toContain("--api-key requires --model");
+    // Should NOT start the server
+    expect(deps.createOpencode).not.toHaveBeenCalled();
   });
 
   it("should handle --api-key with --model without error via parseAsync", async () => {
-    const prog = buildProgram();
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
     await prog.parseAsync([
       "node",
@@ -442,10 +1140,12 @@ describe("CLI entry point — parseAsync integration", () => {
 
     expect(process.exitCode).toBeUndefined();
     expect(consoleSpy).toHaveBeenCalledWith("Pipeline would start here");
+    expect(deps.injectApiKey).toHaveBeenCalledTimes(1);
   });
 
   it("should reject invalid concurrency value", async () => {
-    const prog = buildProgram();
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
 
     await expect(
@@ -454,7 +1154,8 @@ describe("CLI entry point — parseAsync integration", () => {
   });
 
   it("should reject zero concurrency value", async () => {
-    const prog = buildProgram();
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
 
     await expect(
@@ -463,11 +1164,28 @@ describe("CLI entry point — parseAsync integration", () => {
   });
 
   it("should reject negative concurrency value", async () => {
-    const prog = buildProgram();
+    const deps = createMockDeps();
+    const prog = buildProgram(deps);
     prog.exitOverride();
 
     await expect(
       prog.parseAsync(["node", "docgen-ai", "-c", "-1"]),
     ).rejects.toThrow();
+  });
+});
+
+// ── defaultDeps export tests ───────────────────────────────────────────
+
+describe("CLI entry point — defaultDeps", () => {
+  it("should export a defaultDeps object with all required functions", () => {
+    expect(defaultDeps).toBeDefined();
+    expect(typeof defaultDeps.createOpencode).toBe("function");
+    expect(typeof defaultDeps.loadPreferences).toBe("function");
+    expect(typeof defaultDeps.detectAuthState).toBe("function");
+    expect(typeof defaultDeps.injectApiKey).toBe("function");
+    expect(typeof defaultDeps.handleFirstRun).toBe("function");
+    expect(typeof defaultDeps.handleAuthLogin).toBe("function");
+    expect(typeof defaultDeps.handleAuthList).toBe("function");
+    expect(typeof defaultDeps.handleAuthLogout).toBe("function");
   });
 });
