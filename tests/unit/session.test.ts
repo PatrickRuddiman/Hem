@@ -935,7 +935,7 @@ describe("session", () => {
       ).rejects.toThrow(/Failed to generate documentation/);
     });
 
-    it("should include 'npx docgen-ai auth login' in AuthExpiredError message", async () => {
+    it("should include 'npx hemline auth login' in AuthExpiredError message", async () => {
       const client: SessionClient = {
         session: {
           create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
@@ -948,7 +948,7 @@ describe("session", () => {
 
       await expect(
         generateDocForGroup(client, topic, context),
-      ).rejects.toThrow(/npx docgen-ai auth login/);
+      ).rejects.toThrow(/npx hemline auth login/);
     });
   });
 });

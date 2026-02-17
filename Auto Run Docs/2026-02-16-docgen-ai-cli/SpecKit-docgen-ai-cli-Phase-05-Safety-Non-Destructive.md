@@ -1,13 +1,13 @@
 # Phase 05: Safe, Non-Destructive Operation (US2)
 
-This phase ensures docgen-ai never modifies source files, with all writes strictly confined to the destination directory. This is a P1 MVP requirement and a non-negotiable safety guarantee. The changes are relatively small (permission configuration, destination directory management, and discovery exclusion) but critical for production use. After this phase, running `git diff` on a project after documentation generation should show zero changes outside the destination directory.
+This phase ensures hemline never modifies source files, with all writes strictly confined to the destination directory. This is a P1 MVP requirement and a non-negotiable safety guarantee. The changes are relatively small (permission configuration, destination directory management, and discovery exclusion) but critical for production use. After this phase, running `git diff` on a project after documentation generation should show zero changes outside the destination directory.
 
 ## Spec Kit Context
 
-- **Feature:** 001-docgen-ai-cli
-- **Specification:** specs/001-docgen-ai-cli/spec.md (User Story 2, lines 27-39)
-- **Plan:** specs/001-docgen-ai-cli/plan.md (Permission Configuration, lines 249-271)
-- **Data Model:** specs/001-docgen-ai-cli/data-model.md
+- **Feature:** 001-hemline-cli
+- **Specification:** specs/001-hemline-cli/spec.md (User Story 2, lines 27-39)
+- **Plan:** specs/001-hemline-cli/plan.md (Permission Configuration, lines 249-271)
+- **Data Model:** specs/001-hemline-cli/data-model.md
 
 ## Tasks
 

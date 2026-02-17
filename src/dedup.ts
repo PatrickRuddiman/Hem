@@ -1,5 +1,5 @@
 /**
- * Vectra embedding index and deduplication module for docgen-ai.
+ * Vectra embedding index and deduplication module for hemline.
  *
  * Creates an ephemeral Vectra `LocalIndex` in a temp directory, provides
  * functions for adding items and querying for similar content. Since the
@@ -129,7 +129,7 @@ export async function createDedupIndex(
   tempDir?: string,
 ): Promise<DedupIndex> {
   const indexDir =
-    tempDir ?? join(tmpdir(), `docgen-ai-dedup-${randomBytes(8).toString("hex")}`);
+    tempDir ?? join(tmpdir(), `hemline-dedup-${randomBytes(8).toString("hex")}`);
 
   const index = new LocalIndex(indexDir);
 

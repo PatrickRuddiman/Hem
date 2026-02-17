@@ -1,5 +1,5 @@
 /**
- * Session prompt construction module for docgen-ai.
+ * Session prompt construction module for hemline.
  *
  * Builds and sends prompts to an OpenCode session, then extracts the
  * generated Markdown documentation from the response.

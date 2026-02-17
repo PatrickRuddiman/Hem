@@ -1,5 +1,5 @@
 /**
- * File grouping module for docgen-ai.
+ * File grouping module for hemline.
  *
  * Analyses discovered source files and groups them by feature vertical
  * (e.g., "user", "order") or architectural layer (e.g., controllers,

@@ -564,7 +564,7 @@ export interface HeaderProps {
 /**
  * Header component.
  *
- * Renders `"docgen-ai v1.0.0 · {modelLabel}"` as the first line of the dashboard.
+ * Renders `"hemline v1.0.0 · {modelLabel}"` as the first line of the dashboard.
  *
  * Reference: contracts/cli-interface.md lines 151, 176.
  */
@@ -572,7 +572,7 @@ export function Header({ modelLabel }: HeaderProps): React.ReactElement {
   return (
     <Box marginBottom={1}>
       <Text bold>
-        docgen-ai v1.0.0 {"\u00B7"} {modelLabel}
+        hemline v1.0.0 {"\u00B7"} {modelLabel}
       </Text>
     </Box>
   );

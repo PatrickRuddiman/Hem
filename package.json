@@ -1,9 +1,9 @@
 {
-  "name": "docgen-ai",
+  "name": "hemline",
   "version": "1.0.0",
   "type": "module",
   "bin": {
-    "docgen-ai": "./dist/index.js"
+    "hemline": "./dist/index.js"
   },
   "engines": {
     "node": ">=20.0.0"

@@ -1,5 +1,5 @@
 /**
- * Documentation plan generation module for docgen-ai.
+ * Documentation plan generation module for hemline.
  *
  * Transforms file groups into a structured documentation plan that maps
  * each group to a topic, assigns output paths, and builds a hierarchy

@@ -48,7 +48,7 @@ const tempDirs: string[] = [];
 function makeTempDir(): string {
   const dir = join(
     tmpdir(),
-    `docgen-ai-test-dedup-${randomBytes(8).toString("hex")}`,
+    `hemline-test-dedup-${randomBytes(8).toString("hex")}`,
   );
   tempDirs.push(dir);
   return dir;
@@ -145,7 +145,7 @@ describe("dedup", () => {
       const dedupIndex = await createDedupIndex();
       tempDirs.push(dedupIndex.tempDir);
 
-      expect(dedupIndex.tempDir).toContain("docgen-ai-dedup-");
+      expect(dedupIndex.tempDir).toContain("hemline-dedup-");
       await expect(access(dedupIndex.tempDir)).resolves.toBeUndefined();
     });
 
@@ -338,7 +338,7 @@ describe("dedup", () => {
     it("should not throw when directory does not exist", async () => {
       const fakePath = join(
         tmpdir(),
-        `docgen-ai-nonexistent-${randomBytes(8).toString("hex")}`,
+        `hemline-nonexistent-${randomBytes(8).toString("hex")}`,
       );
 
       await expect(cleanupIndex(fakePath)).resolves.toBeUndefined();
@@ -1164,7 +1164,7 @@ Clean content.
     function makeOutputDir(): string {
       const dir = join(
         tmpdir(),
-        `docgen-ai-test-output-${randomBytes(8).toString("hex")}`,
+        `hemline-test-output-${randomBytes(8).toString("hex")}`,
       );
       consolidateTempDirs.push(dir);
       return dir;

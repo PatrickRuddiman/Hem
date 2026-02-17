@@ -1,6 +1,6 @@
 /**
- * Shared type definitions for docgen-ai.
- * All interfaces mirror the data model in specs/001-docgen-ai-cli/data-model.md.
+ * Shared type definitions for hemline.
+ * All interfaces mirror the data model in specs/001-hemline-cli/data-model.md.
  */
 
 // ── Auth ────────────────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ export interface ModelSelection {
   modelID: string;
 }
 
-/** Persisted user preferences stored in `~/.config/docgen-ai/preferences.json`. */
+/** Persisted user preferences stored in `~/.config/hemline/preferences.json`. */
 export interface UserPreferences {
   /** Preferred model selection. */
   model: ModelSelection | undefined;

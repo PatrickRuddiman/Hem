@@ -43,7 +43,7 @@ import type { UserPreferences, FreeModelInfo, ModelSelection } from "../../src/t
  *   - savePreferences() writes formatted JSON with trailing newline
  *   - savePreferences() auto-creates the config directory
  *   - Round-trip: save then load returns identical data
- *   - CONFIG_DIR and PREFERENCES_PATH point to ~/.config/docgen-ai
+ *   - CONFIG_DIR and PREFERENCES_PATH point to ~/.config/hemline
  */
 
 describe("auth — preferences I/O", () => {
@@ -54,7 +54,7 @@ describe("auth — preferences I/O", () => {
     // Create a unique temp directory per test.
     tempDir = join(
       tmpdir(),
-      `docgen-ai-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -66,9 +66,9 @@ describe("auth — preferences I/O", () => {
   // ── Constants ────────────────────────────────────────────────────────
 
   describe("constants", () => {
-    it("should set CONFIG_DIR to ~/.config/docgen-ai", () => {
+    it("should set CONFIG_DIR to ~/.config/hemline", () => {
       expect(CONFIG_DIR).toContain(".config");
-      expect(CONFIG_DIR).toContain("docgen-ai");
+      expect(CONFIG_DIR).toContain("hemline");
     });
 
     it("should set PREFERENCES_PATH to preferences.json inside CONFIG_DIR", () => {
@@ -313,7 +313,7 @@ describe("auth — validateStoredModel", () => {
     });
 
     it("should contain the fallback suggestion", () => {
-      expect(INVALID_MODEL_WARNING).toContain("npx docgen-ai");
+      expect(INVALID_MODEL_WARNING).toContain("npx hemline");
       expect(INVALID_MODEL_WARNING).toContain("without --model");
     });
 
@@ -821,7 +821,7 @@ describe("auth — AuthExpiredError", () => {
   it("should format the message using AUTH_EXPIRED_ERROR template", () => {
     const err = new AuthExpiredError("anthropic");
     expect(err.message).toContain("Authentication expired for anthropic");
-    expect(err.message).toContain("npx docgen-ai auth login");
+    expect(err.message).toContain("npx hemline auth login");
   });
 
   it("should replace the provider name placeholder in the message", () => {
@@ -849,12 +849,12 @@ describe("auth — AUTH_EXPIRED_ERROR constant", () => {
   });
 
   it("should contain the re-auth command", () => {
-    expect(AUTH_EXPIRED_ERROR).toContain("npx docgen-ai auth login");
+    expect(AUTH_EXPIRED_ERROR).toContain("npx hemline auth login");
   });
 
   it("should match the contract format (multiline with hint)", () => {
     expect(AUTH_EXPIRED_ERROR).toContain("Authentication expired for {providerName}.");
-    expect(AUTH_EXPIRED_ERROR).toContain("Run `npx docgen-ai auth login` to re-authenticate.");
+    expect(AUTH_EXPIRED_ERROR).toContain("Run `npx hemline auth login` to re-authenticate.");
   });
 });
 
@@ -1002,7 +1002,7 @@ describe("auth — detectAuthState", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `docgen-ai-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -1692,14 +1692,14 @@ describe("auth — fetchFreeModels", () => {
 
     it("should export the correct ZEN_FETCH_ERROR constant", () => {
       expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog");
-      expect(ZEN_FETCH_ERROR).toContain("npx docgen-ai auth login");
+      expect(ZEN_FETCH_ERROR).toContain("npx hemline auth login");
     });
 
     it("should have multi-line ZEN_FETCH_ERROR matching contract format", () => {
       // Contract: lines 212-214 of cli-interface.md
       expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog.\n");
       expect(ZEN_FETCH_ERROR).toContain("Check your internet connection");
-      expect(ZEN_FETCH_ERROR).toContain("npx docgen-ai auth login\n");
+      expect(ZEN_FETCH_ERROR).toContain("npx hemline auth login\n");
     });
   });
 
@@ -2008,7 +2008,7 @@ describe("auth — fetchFreeModels", () => {
       const mockFetch = vi.fn().mockRejectedValue(new Error("timeout"));
 
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
-        "npx docgen-ai auth login",
+        "npx hemline auth login",
       );
     });
 
@@ -2227,7 +2227,7 @@ describe("auth — ZenCatalogError", () => {
     expect(lines.length).toBeGreaterThanOrEqual(3);
     expect(lines[0]).toContain("Could not reach OpenCode Zen model catalog.");
     expect(lines[1]).toContain("Check your internet connection");
-    expect(lines[2]).toContain("npx docgen-ai auth login");
+    expect(lines[2]).toContain("npx hemline auth login");
   });
 });
 
@@ -3046,7 +3046,7 @@ describe("auth — handleFirstRun", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `docgen-ai-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -3429,7 +3429,7 @@ describe("auth — handleAuthLogin", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `docgen-ai-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -3635,7 +3635,7 @@ describe("auth — handleAuthList", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `docgen-ai-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -3728,7 +3728,7 @@ describe("auth — handleAuthList", () => {
       await handleAuthList(client, tempDir, cap.writeFn);
 
       expect(cap.output).toContain("No providers connected.");
-      expect(cap.output).toContain("npx docgen-ai auth login");
+      expect(cap.output).toContain("npx hemline auth login");
     });
   });
 

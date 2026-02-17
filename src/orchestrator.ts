@@ -1,5 +1,5 @@
 /**
- * OpenCode server lifecycle management and documentation generation for docgen-ai.
+ * OpenCode server lifecycle management and documentation generation for hemline.
  *
  * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
  * configures model and permission settings, provides a clean shutdown
@@ -8,7 +8,7 @@
  *
  * Safety: The permission configuration denies all direct edits, bash, and
  * webfetch to prevent the AI from modifying source files or running
- * arbitrary commands. All file writing is handled by docgen-ai itself
+ * arbitrary commands. All file writing is handled by hemline itself
  * via `fs.writeFile`, strictly confined to the resolved destination
  * directory (per FR-007, spec.md US2).
  *
@@ -61,7 +61,7 @@ export type CreateOpencodeFn = typeof createOpencode;
  * Configures the server with:
  *   - `config.model` set to `"providerID/modelID"` from the resolved model.
  *   - `config.permission.edit` set to `"deny"` — all file writes are handled
- *     by docgen-ai itself via `fs.writeFile`, confined to `destinationPath`.
+ *     by hemline itself via `fs.writeFile`, confined to `destinationPath`.
  *   - `config.permission.bash` set to `"deny"` — bash is not needed for
  *     documentation generation and is blocked as a safety measure.
  *
@@ -106,7 +106,7 @@ export async function createOrchestrator(
          *   - edit: "deny"   → Blocks the AI from editing any files directly.
          *   - bash: "deny"   → Blocks the AI from running shell commands.
          *   - webfetch: "deny" → Blocks the AI from fetching external URLs.
-         *   - All file writing is handled by docgen-ai itself via
+         *   - All file writing is handled by hemline itself via
          *     `fs.writeFile`, which only writes to `absoluteDestination`.
          *   - The `generateDocumentation()` function resolves all output
          *     paths relative to `absoluteDestination` (see FR-007).

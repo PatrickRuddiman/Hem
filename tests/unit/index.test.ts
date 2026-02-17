@@ -193,7 +193,7 @@ function createMockDashboard() {
 function createMockDedupIndex(): DedupIndex {
   return {
     index: {} as any,
-    tempDir: "/tmp/docgen-ai-dedup-test",
+    tempDir: "/tmp/hemline-dedup-test",
     addItem: vi.fn().mockResolvedValue(undefined),
     query: vi.fn().mockResolvedValue([]),
   };
@@ -278,8 +278,8 @@ describe("CLI entry point — buildProgram", () => {
   // ── Program metadata ───────────────────────────────────────────────
 
   describe("program metadata", () => {
-    it("should have the name 'docgen-ai'", () => {
-      expect(prog.name()).toBe("docgen-ai");
+    it("should have the name 'hemline'", () => {
+      expect(prog.name()).toBe("hemline");
     });
 
     it("should have a description", () => {
@@ -421,7 +421,7 @@ describe("CLI entry point — handleGenerate", () => {
         "--api-key requires --model to specify which provider to use.",
       );
       expect(msg).toContain(
-        "Example: npx docgen-ai --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx",
+        "Example: npx hemline --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx",
       );
     });
 
@@ -1208,7 +1208,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "docgen-ai"]);
+    await prog.parseAsync(["node", "hemline"]);
 
     // Should run the pipeline
     expect(deps.discoverFiles).toHaveBeenCalledTimes(1);
@@ -1221,7 +1221,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
     await prog.parseAsync([
       "node",
-      "docgen-ai",
+      "hemline",
       "-s",
       "./lib",
       "-d",
@@ -1242,7 +1242,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "docgen-ai", "auth", "login"]);
+    await prog.parseAsync(["node", "hemline", "auth", "login"]);
 
     expect(deps.handleAuthLogin).toHaveBeenCalledTimes(1);
   });
@@ -1251,7 +1251,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "docgen-ai", "auth", "list"]);
+    await prog.parseAsync(["node", "hemline", "auth", "list"]);
 
     expect(deps.handleAuthList).toHaveBeenCalledTimes(1);
   });
@@ -1262,7 +1262,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
     await prog.parseAsync([
       "node",
-      "docgen-ai",
+      "hemline",
       "auth",
       "logout",
       "anthropic",
@@ -1278,7 +1278,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "docgen-ai", "--api-key", "sk-test"]);
+    await prog.parseAsync(["node", "hemline", "--api-key", "sk-test"]);
 
     expect(process.exitCode).toBe(2);
     expect(stderrSpy).toHaveBeenCalled();
@@ -1294,7 +1294,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
     await prog.parseAsync([
       "node",
-      "docgen-ai",
+      "hemline",
       "--model",
       "anthropic/claude-sonnet-4",
       "--api-key",
@@ -1312,7 +1312,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
 
     await expect(
-      prog.parseAsync(["node", "docgen-ai", "-c", "abc"]),
+      prog.parseAsync(["node", "hemline", "-c", "abc"]),
     ).rejects.toThrow();
   });
 
@@ -1322,7 +1322,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
 
     await expect(
-      prog.parseAsync(["node", "docgen-ai", "-c", "0"]),
+      prog.parseAsync(["node", "hemline", "-c", "0"]),
     ).rejects.toThrow();
   });
 
@@ -1332,7 +1332,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
 
     await expect(
-      prog.parseAsync(["node", "docgen-ai", "-c", "-1"]),
+      prog.parseAsync(["node", "hemline", "-c", "-1"]),
     ).rejects.toThrow();
   });
 });
@@ -3433,7 +3433,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
     );
     expect(warningMsg).toBeDefined();
     expect(warningMsg![0]).toContain("old-provider/removed-model");
-    expect(warningMsg![0]).toContain("npx docgen-ai");
+    expect(warningMsg![0]).toContain("npx hemline");
   });
 
   it("should trigger first-run even when user has credentials", async () => {
@@ -3537,7 +3537,7 @@ describe("CLI entry point — T046: auth expired during generation", () => {
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Authentication expired for anthropic");
-    expect(stderrCall![0]).toContain("npx docgen-ai auth login");
+    expect(stderrCall![0]).toContain("npx hemline auth login");
   });
 
   it("should not continue the pipeline after AuthExpiredError", async () => {
@@ -3967,7 +3967,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Check your internet connection");
-    expect(stderrCall![0]).toContain("npx docgen-ai auth login");
+    expect(stderrCall![0]).toContain("npx hemline auth login");
   });
 
   it("should not proceed to discovery phase after ZenCatalogError", async () => {

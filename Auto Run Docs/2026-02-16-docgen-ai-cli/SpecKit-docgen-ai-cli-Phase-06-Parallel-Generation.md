@@ -4,11 +4,11 @@ This phase upgrades the serial documentation generation from Phase 04 to paralle
 
 ## Spec Kit Context
 
-- **Feature:** 001-docgen-ai-cli
-- **Specification:** specs/001-docgen-ai-cli/spec.md (User Story 4, lines 68-80)
-- **Plan:** specs/001-docgen-ai-cli/plan.md (Concurrency Model, lines 289-308)
-- **Data Model:** specs/001-docgen-ai-cli/data-model.md (GenerationSession, ProgressState, GroupStatus)
-- **CLI Contract:** specs/001-docgen-ai-cli/contracts/cli-interface.md (Progress Display, lines 148-189)
+- **Feature:** 001-hemline-cli
+- **Specification:** specs/001-hemline-cli/spec.md (User Story 4, lines 68-80)
+- **Plan:** specs/001-hemline-cli/plan.md (Concurrency Model, lines 289-308)
+- **Data Model:** specs/001-hemline-cli/data-model.md (GenerationSession, ProgressState, GroupStatus)
+- **CLI Contract:** specs/001-hemline-cli/contracts/cli-interface.md (Progress Display, lines 148-189)
 
 ## Tasks
 

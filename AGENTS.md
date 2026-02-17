@@ -1,10 +1,10 @@
-# docgen-ai Development Guidelines
+# hemline Development Guidelines
 
 Auto-generated from all feature plans. Last updated: 2026-02-16
 
 ## Active Technologies
 
-- TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (server runtime, bundled), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI — interactive prompts, real-time multi-line dashboard), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control) (001-docgen-ai-cli)
+- TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (server runtime, bundled), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI — interactive prompts, real-time multi-line dashboard), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control) (001-hemline-cli)
 
 ## Project Structure
 
@@ -37,15 +37,15 @@ TypeScript 5.x, compiled to ESM, targeting Node.js 20+: Follow standard conventi
 
 - OpenCode is bundled as an npm dependency — users do NOT need to install it globally
 - Free models are fetched dynamically from the OpenCode Zen catalog, never hardcoded
-- Auth is handled end-to-end by docgen-ai (first-run prompt, OAuth, API keys, free models)
+- Auth is handled end-to-end by hemline (first-run prompt, OAuth, API keys, free models)
 - All writes confined to destination directory via OpenCode permission system
-- User preferences persisted in `~/.config/docgen-ai/preferences.json`
+- User preferences persisted in `~/.config/hemline/preferences.json`
 
 ## Recent Changes
 
-- 001-docgen-ai-cli: Added TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control), `ink` + `ink-spinner` + `react` (terminal UI)
-- 001-docgen-ai-cli: Updated spec/plan with auth architecture: first-run prompt, `docgen-ai auth` subcommands, dynamic free model discovery, `--model` flag, preferences persistence
-- 001-docgen-ai-cli: Replaced `@inquirer/prompts` with Ink v6 React-based terminal UI for both interactive prompts and real-time multi-line progress dashboard
+- 001-hemline-cli: Added TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control), `ink` + `ink-spinner` + `react` (terminal UI)
+- 001-hemline-cli: Updated spec/plan with auth architecture: first-run prompt, `hemline auth` subcommands, dynamic free model discovery, `--model` flag, preferences persistence
+- 001-hemline-cli: Replaced `@inquirer/prompts` with Ink v6 React-based terminal UI for both interactive prompts and real-time multi-line progress dashboard
 
 <!-- MANUAL ADDITIONS START -->
 <!-- MANUAL ADDITIONS END -->

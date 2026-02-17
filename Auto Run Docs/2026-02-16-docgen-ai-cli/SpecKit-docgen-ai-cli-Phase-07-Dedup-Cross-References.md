@@ -4,10 +4,10 @@ This phase adds a post-generation deduplication pass that detects duplicated con
 
 ## Spec Kit Context
 
-- **Feature:** 001-docgen-ai-cli
-- **Specification:** specs/001-docgen-ai-cli/spec.md (User Story 5, lines 83-94)
-- **Plan:** specs/001-docgen-ai-cli/plan.md (Embedding Strategy, lines 276-287)
-- **Data Model:** specs/001-docgen-ai-cli/data-model.md (DocumentationPage, PageSection, CrossReference)
+- **Feature:** 001-hemline-cli
+- **Specification:** specs/001-hemline-cli/spec.md (User Story 5, lines 83-94)
+- **Plan:** specs/001-hemline-cli/plan.md (Embedding Strategy, lines 276-287)
+- **Data Model:** specs/001-hemline-cli/data-model.md (DocumentationPage, PageSection, CrossReference)
 
 ## Tasks
 

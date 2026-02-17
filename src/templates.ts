@@ -1,8 +1,8 @@
 /**
- * Documentation page templates for docgen-ai.
+ * Documentation page templates for hemline.
  *
  * Provides a standardized template for every generated documentation page
- * per FR-016 and specs/001-docgen-ai-cli/contracts/cli-interface.md (lines 67-89).
+ * per FR-016 and specs/001-hemline-cli/contracts/cli-interface.md (lines 67-89).
  *
  * Template sections:
  *   1. Title (H1)

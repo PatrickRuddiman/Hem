@@ -1,6 +1,6 @@
 /**
  * Destination directory management and structural document generation
- * for docgen-ai.
+ * for hemline.
  *
  * Provides utilities for safely creating and resolving output paths
  * within the destination directory, plus generators for the navigation
