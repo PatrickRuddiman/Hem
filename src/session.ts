@@ -24,6 +24,7 @@ import type {
   PageSection,
   CrossReference,
 } from "./types.js";
+import { isAuthExpired, AuthExpiredError } from "./auth.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -259,11 +260,24 @@ export async function generateDocForGroup(
   const prompt = buildPrompt(topic, context, fileContents);
 
   // 3. Create a new session
-  const createResult = await client.session.create({
-    body: { title: `docgen: ${topic.title}` },
-  });
+  let createResult: Awaited<ReturnType<typeof client.session.create>>;
+  try {
+    createResult = await client.session.create({
+      body: { title: `docgen: ${topic.title}` },
+    });
+  } catch (err: unknown) {
+    // T046: Detect auth expiry during session creation.
+    if (isAuthExpired(err)) {
+      throw new AuthExpiredError("the configured provider", err);
+    }
+    throw err;
+  }
 
   if (createResult.error || !createResult.data) {
+    // T046: Also check auth expiry in the error response object.
+    if (isAuthExpired(createResult.error)) {
+      throw new AuthExpiredError("the configured provider", createResult.error);
+    }
     throw new Error(
       `Failed to create session for topic "${topic.id}": ${String(createResult.error ?? "unknown error")}`,
     );
@@ -272,14 +286,27 @@ export async function generateDocForGroup(
   const sessionId = createResult.data.id;
 
   // 4. Send prompt
-  const promptResult = await client.session.prompt({
-    path: { id: sessionId },
-    body: {
-      parts: [{ type: "text" as const, text: prompt }],
-    },
-  });
+  let promptResult: Awaited<ReturnType<typeof client.session.prompt>>;
+  try {
+    promptResult = await client.session.prompt({
+      path: { id: sessionId },
+      body: {
+        parts: [{ type: "text" as const, text: prompt }],
+      },
+    });
+  } catch (err: unknown) {
+    // T046: Detect auth expiry during prompt sending.
+    if (isAuthExpired(err)) {
+      throw new AuthExpiredError("the configured provider", err);
+    }
+    throw err;
+  }
 
   if (promptResult.error || !promptResult.data) {
+    // T046: Also check auth expiry in the prompt error response.
+    if (isAuthExpired(promptResult.error)) {
+      throw new AuthExpiredError("the configured provider", promptResult.error);
+    }
     throw new Error(
       `Failed to generate documentation for topic "${topic.id}": ${String(promptResult.error ?? "unknown error")}`,
     );

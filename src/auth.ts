@@ -302,6 +302,118 @@ export async function validateStoredModel(
   return true;
 }
 
+// ── Auth Expiry Detection ──────────────────────────────────────────────
+
+/**
+ * Error message template when authentication has expired.
+ *
+ * Placeholder: `{providerName}` is replaced at runtime with the provider
+ * identifier (e.g., "anthropic").
+ *
+ * Reference: spec.md line 124, contracts/cli-interface.md lines 205-206.
+ */
+export const AUTH_EXPIRED_ERROR =
+  'Authentication expired for {providerName}.\n' +
+  "  Run `npx docgen-ai auth login` to re-authenticate.\n";
+
+/**
+ * Custom error class thrown when an auth expiry is detected during
+ * the generation pipeline. Carries the provider name for the error
+ * message so callers can format the `AUTH_EXPIRED_ERROR` template.
+ */
+export class AuthExpiredError extends Error {
+  /** The provider whose credentials have expired. */
+  public readonly providerName: string;
+
+  constructor(providerName: string, cause?: unknown) {
+    super(
+      AUTH_EXPIRED_ERROR.replace("{providerName}", providerName),
+    );
+    this.name = "AuthExpiredError";
+    this.providerName = providerName;
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
+  }
+}
+
+/**
+ * Determine whether an error indicates expired or invalid authentication.
+ *
+ * Checks for HTTP 401 (Unauthorized) and 403 (Forbidden) status codes
+ * in common error shapes returned by LLM provider APIs:
+ *   - `error.status` — fetch-style Response errors
+ *   - `error.statusCode` — Node.js HTTP errors
+ *   - `error.code` — string codes like `"unauthorized"` / `"forbidden"`
+ *   - `error.message` — substring match for "401", "403", "unauthorized",
+ *     "forbidden", "expired", "invalid.*key", "authentication"
+ *
+ * @param error — The error to inspect (any type).
+ * @returns `true` if the error looks like an auth expiry / invalid credentials.
+ *
+ * Reference: spec.md line 124, contracts/cli-interface.md lines 205-206.
+ */
+export function isAuthExpired(error: unknown): boolean {
+  if (error === null || error === undefined) {
+    return false;
+  }
+
+  // Handle non-object primitive errors (strings, numbers, etc.)
+  if (typeof error !== "object") {
+    const str = String(error).toLowerCase();
+    return (
+      str.includes("401") ||
+      str.includes("403") ||
+      str.includes("unauthorized") ||
+      str.includes("forbidden") ||
+      str.includes("authentication") ||
+      str.includes("expired")
+    );
+  }
+
+  const err = error as Record<string, any>;
+
+  // Check numeric status / statusCode fields (HTTP response codes).
+  if (err.status === 401 || err.status === 403) {
+    return true;
+  }
+  if (err.statusCode === 401 || err.statusCode === 403) {
+    return true;
+  }
+
+  // Check string code fields (SDK / provider error codes).
+  if (typeof err.code === "string") {
+    const code = err.code.toLowerCase();
+    if (
+      code === "unauthorized" ||
+      code === "forbidden" ||
+      code === "authentication_error" ||
+      code === "invalid_api_key" ||
+      code === "expired_token"
+    ) {
+      return true;
+    }
+  }
+
+  // Check the error message for common auth failure keywords.
+  if (typeof err.message === "string") {
+    const msg = err.message.toLowerCase();
+    if (
+      msg.includes("401") ||
+      msg.includes("403") ||
+      msg.includes("unauthorized") ||
+      msg.includes("forbidden") ||
+      msg.includes("authentication") ||
+      msg.includes("expired") ||
+      /invalid\s*(api[_\s-]?)?key/i.test(err.message)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 // ── API Key Injection ──────────────────────────────────────────────────
 
 /**

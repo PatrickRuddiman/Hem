@@ -32,6 +32,7 @@ import { createOpencode } from "@opencode-ai/sdk";
 import { generateDocForGroup } from "./session.js";
 import type { SessionClient } from "./session.js";
 import { getPageTemplate } from "./templates.js";
+import { AuthExpiredError } from "./auth.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -303,6 +304,12 @@ export async function generateDocumentation(
 
           return page;
         } catch (firstError: unknown) {
+          // T046: If the error is an auth expiry, do NOT retry — fail fast
+          // and propagate so the pipeline can show the user an actionable message.
+          if (firstError instanceof AuthExpiredError) {
+            throw firstError;
+          }
+
           // First attempt failed — retry once (FR-013)
           session.status = "retrying";
           session.retryCount = 1;
@@ -384,6 +391,19 @@ export async function generateDocumentation(
       }),
     ),
   );
+
+  // T046: Check for AuthExpiredError in settled results. If any group
+  // failed due to auth expiry, re-throw immediately so the pipeline
+  // can show the user an actionable error message instead of treating
+  // it as a normal generation failure.
+  for (const result of results) {
+    if (
+      result.status === "rejected" &&
+      result.reason instanceof AuthExpiredError
+    ) {
+      throw result.reason;
+    }
+  }
 
   // Collect pages from settled results
   const pages: DocumentationPage[] = results.map((result) => {

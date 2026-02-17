@@ -18,6 +18,7 @@ import type {
   FileGroup,
 } from "../../src/types.js";
 import { getPageTemplate } from "../../src/templates.js";
+import { AuthExpiredError } from "../../src/auth.js";
 
 /*
  * Tests for src/session.ts
@@ -813,6 +814,141 @@ describe("session", () => {
       expect(results).toHaveLength(1);
       expect(results[0]!.path).toBe("definitely/not/a/real/file.ts");
       expect(results[0]!.content).toContain("[Error: unable to read file]");
+    });
+  });
+
+  // ── T046: Auth error detection in generateDocForGroup ──────────────
+
+  describe("auth error detection (T046)", () => {
+    it("should throw AuthExpiredError when session.create throws a 401 error", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
+          prompt: vi.fn(),
+        },
+      };
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should throw AuthExpiredError when session.create throws a 403 error", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
+          prompt: vi.fn(),
+        },
+      };
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should throw AuthExpiredError when session.create returns error with status 401", async () => {
+      const client = makeMockClient({
+        createResponse: { data: undefined, error: { status: 401, message: "Unauthorized" } },
+      });
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should throw AuthExpiredError when session.prompt throws a 401 error", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn().mockResolvedValue({
+            data: { id: "session-123" },
+            error: undefined,
+          }),
+          prompt: vi.fn().mockRejectedValue({ status: 401, message: "Token expired" }),
+        },
+      };
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should throw AuthExpiredError when session.prompt returns error with 'unauthorized'", async () => {
+      const client = makeMockClient({
+        promptResponse: {
+          data: undefined,
+          error: { message: "Request unauthorized" },
+        },
+      });
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(AuthExpiredError);
+    });
+
+    it("should NOT throw AuthExpiredError for non-auth errors from session.create", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn().mockRejectedValue(new Error("Connection timed out")),
+          prompt: vi.fn(),
+        },
+      };
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow("Connection timed out");
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.not.toThrow(AuthExpiredError);
+    });
+
+    it("should NOT throw AuthExpiredError for non-auth errors from session.prompt", async () => {
+      const client = makeMockClient({
+        promptResponse: {
+          data: undefined,
+          error: "Model overloaded",
+        },
+      });
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(/Failed to generate documentation/);
+    });
+
+    it("should include 'npx docgen-ai auth login' in AuthExpiredError message", async () => {
+      const client: SessionClient = {
+        session: {
+          create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
+          prompt: vi.fn(),
+        },
+      };
+      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
+      const topic = makeTopic("test", "Test", group);
+      const context = makeContext();
+
+      await expect(
+        generateDocForGroup(client, topic, context),
+      ).rejects.toThrow(/npx docgen-ai auth login/);
     });
   });
 });

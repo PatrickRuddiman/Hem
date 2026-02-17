@@ -20,6 +20,7 @@ import type {
 } from "../../src/types.js";
 import type { DedupIndex, DuplicateCluster } from "../../src/dedup.js";
 import { INVALID_MODEL_WARNING } from "../../src/auth.js";
+import { AuthExpiredError } from "../../src/auth.js";
 
 /*
  * Tests for src/index.ts — CLI entry point (T010, T017)
@@ -3483,6 +3484,154 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
     // Server should be shut down even when user exits
     const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
     expect(server.close).toHaveBeenCalled();
+  });
+});
+
+// ── T046: Auth expired pipeline handling ───────────────────────────────
+
+describe("CLI entry point — T046: auth expired during generation", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    process.exitCode = undefined;
+    stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    process.exitCode = undefined;
+  });
+
+  const baseOpts = {
+    source: "./src",
+    destination: "./docs",
+    files: "**/*",
+    concurrency: 5,
+  };
+
+  it("should set exitCode=2 when AuthExpiredError is thrown during generation", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("anthropic"),
+      ),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should write the auth expired error message to stderr", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("anthropic"),
+      ),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Check that stderr contains the auth expired message
+    const stderrCall = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Authentication expired"),
+    );
+    expect(stderrCall).toBeDefined();
+    expect(stderrCall![0]).toContain("Authentication expired for anthropic");
+    expect(stderrCall![0]).toContain("npx docgen-ai auth login");
+  });
+
+  it("should not continue the pipeline after AuthExpiredError", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("openai"),
+      ),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    expect(result).toBeNull();
+    // Dedup should NOT be called (pipeline stopped)
+    expect(deps.createDedupIndex).not.toHaveBeenCalled();
+    // Indexing should NOT be called
+    expect(deps.generateTableOfContents).not.toHaveBeenCalled();
+  });
+
+  it("should clean up Ink dashboard after AuthExpiredError", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("anthropic"),
+      ),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // waitUntilExit should be called for Ink cleanup
+    expect(mockDashboard.waitUntilExit).toHaveBeenCalled();
+  });
+
+  it("should clean up the orchestrator server after AuthExpiredError", async () => {
+    const mockOrch = createMockOrchestrator();
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockResolvedValue(mockOrch),
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("anthropic"),
+      ),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Orchestrator shutdown should be called
+    expect(mockOrch.shutdown).toHaveBeenCalled();
+  });
+
+  it("should clean up the auth server after AuthExpiredError", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("anthropic"),
+      ),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Auth server.close should be called (via finally block)
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalled();
+  });
+
+  it("should include provider name in the error message", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new AuthExpiredError("google"),
+      ),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    const stderrCall = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Authentication expired"),
+    );
+    expect(stderrCall).toBeDefined();
+    expect(stderrCall![0]).toContain("google");
+  });
+
+  it("should handle non-AuthExpiredError pipeline errors normally", async () => {
+    const deps = createMockDeps({
+      generateDocumentation: vi.fn().mockRejectedValue(
+        new Error("Network connection lost"),
+      ),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+    // Should NOT contain auth expired message
+    const authExpiredCall = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Authentication expired"),
+    );
+    expect(authExpiredCall).toBeUndefined();
   });
 });
 

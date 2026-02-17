@@ -42,6 +42,7 @@ import {
   handleAuthLogout,
   validateStoredModel,
   INVALID_MODEL_WARNING,
+  AuthExpiredError,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { discoverFiles } from "./discovery.js";
@@ -504,6 +505,14 @@ export async function handleGenerate(
 
       return cliOptions;
     } catch (pipelineError: unknown) {
+      // T046: Auth expiry — show a clear, actionable message to stderr.
+      if (pipelineError instanceof AuthExpiredError) {
+        process.stderr.write(pipelineError.message);
+        process.exitCode = 2;
+        await waitUntilExit();
+        return null;
+      }
+
       // Fatal pipeline error — update dashboard to error state and exit with code 2.
       const completedAt = Date.now();
       const errorMessage =
