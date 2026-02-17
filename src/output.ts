@@ -19,10 +19,12 @@
 import { resolve, join, normalize, relative } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isPathWithin } from "./discovery.js";
+import type { SessionClient } from "./session.js";
 import type {
   DocumentationPlan,
   DocumentationPage,
   HierarchyNode,
+  PlannedTopic,
 } from "./types.js";
 
 /**
@@ -245,5 +247,208 @@ export async function writeTableOfContents(
 ): Promise<void> {
   const absoluteDestination = resolve(destinationPath);
   const outputPath = join(absoluteDestination, "index.md");
+  await writeFile(outputPath, content, "utf-8");
+}
+
+// ── Architecture Overview ─────────────────────────────────────────────
+
+/**
+ * Builds the prompt sent to the LLM for generating the architecture overview.
+ *
+ * The prompt includes:
+ *   - List of all file groups with their labels and file paths
+ *   - The documentation plan hierarchy
+ *   - Summaries of generated pages (first 200 chars of each page's content)
+ *   - Instructions for producing a coherent `architecture.md`
+ *
+ * Extracted as a pure function for testability.
+ *
+ * @param plan  - The documentation plan containing hierarchy and groups.
+ * @param pages - All generated documentation pages.
+ * @returns The prompt string to send to the LLM.
+ */
+export function buildArchitecturePrompt(
+  plan: DocumentationPlan,
+  pages: DocumentationPage[],
+): string {
+  const parts: string[] = [];
+
+  // 1. System-level instructions
+  parts.push(
+    `You are a technical documentation writer.`,
+    `Generate an architecture overview document in Markdown for the "${plan.title}" project.`,
+    `Output ONLY the Markdown content — no preamble, no explanation, no code fences around the entire document.`,
+    "",
+  );
+
+  // 2. File groups with labels and file paths
+  parts.push("## File Groups", "");
+  for (const group of plan.groups) {
+    const filePaths = group.group.files.map((f) => f.path).join(", ");
+    parts.push(`- **${group.title}** (${group.group.type}): ${filePaths}`);
+  }
+  parts.push("");
+
+  // 3. Documentation plan hierarchy
+  parts.push("## Documentation Hierarchy", "");
+  parts.push(renderHierarchyForPrompt(plan.hierarchy, 0));
+  parts.push("");
+
+  // 4. Page summaries (first 200 chars of content)
+  const successfulPages = pages.filter((p) => p.status !== "failed" && p.content.length > 0);
+  if (successfulPages.length > 0) {
+    parts.push("## Generated Page Summaries", "");
+    for (const page of successfulPages) {
+      const summary = page.content.slice(0, 200).replace(/\n/g, " ");
+      parts.push(`- **${page.title}** (\`${page.outputPath}\`): ${summary}...`);
+    }
+    parts.push("");
+  }
+
+  // 5. Final instructions
+  parts.push("## Instructions", "");
+  parts.push(
+    `Generate an \`architecture.md\` document that serves as the top-level entry point for this project's documentation.`,
+    "",
+    "The document MUST include:",
+    "1. **System Overview** — A high-level description of what the project does and its purpose.",
+    "2. **Key Components/Modules** — Describe each major component or module, what it does, and its responsibilities.",
+    "3. **Component Interactions** — Explain how the components interact with each other (data flow, dependencies, communication patterns).",
+    "4. **Links to Detailed Documentation** — Include relative Markdown links to the generated documentation pages (use `./` prefix for relative paths).",
+    "",
+    "Keep the document concise but comprehensive. Use Markdown headings (H1 for title, H2 for sections, H3 for subsections).",
+    `The title should be: "# ${plan.title} — Architecture Overview"`,
+  );
+
+  return parts.join("\n");
+}
+
+/**
+ * Renders a hierarchy tree as a plain-text representation for the LLM prompt.
+ *
+ * @param node   - The hierarchy node to render.
+ * @param indent - Current indentation depth.
+ * @returns A string representation of the hierarchy subtree.
+ */
+function renderHierarchyForPrompt(node: HierarchyNode, indent: number): string {
+  const lines: string[] = [];
+  const prefix = "  ".repeat(indent);
+
+  if (node.outputPath) {
+    lines.push(`${prefix}- ${node.label} → \`${node.outputPath}\``);
+  } else {
+    lines.push(`${prefix}- ${node.label}`);
+  }
+
+  for (const child of node.children) {
+    lines.push(renderHierarchyForPrompt(child, indent + 1));
+  }
+
+  return lines.join("\n");
+}
+
+/**
+ * Extracts Markdown content from an OpenCode session response.
+ *
+ * Concatenates all text parts, stripping any wrapping code fences if
+ * the LLM returned the content inside a fenced block.
+ *
+ * @param parts - The response parts from `client.session.prompt()`.
+ * @returns The extracted Markdown string.
+ */
+function extractArchitectureMarkdown(
+  parts: Array<{ type: string; text?: string }>,
+): string {
+  const textParts = parts.filter(
+    (p): p is { type: "text"; text: string } =>
+      p.type === "text" && typeof p.text === "string",
+  );
+
+  let content = textParts.map((p) => p.text).join("\n");
+
+  // Strip wrapping ```markdown ... ``` fences if present
+  const fencePattern = /^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/;
+  const match = content.match(fencePattern);
+  if (match) {
+    content = match[1]!;
+  }
+
+  return content.trim();
+}
+
+/**
+ * Generates an architecture overview document via an OpenCode LLM session.
+ *
+ * Creates a session, sends a prompt containing the documentation plan,
+ * file groups, hierarchy, and page summaries, then extracts the LLM's
+ * generated Markdown response.
+ *
+ * @param client - The OpenCode SDK client (or compatible mock implementing `SessionClient`).
+ * @param plan   - The documentation plan containing hierarchy and groups.
+ * @param pages  - All generated documentation pages.
+ * @returns The generated Markdown content for `architecture.md`.
+ * @throws If session creation, prompting, or response extraction fails.
+ *
+ * Reference: FR-017, contracts/cli-interface.md lines 44-63.
+ */
+export async function generateArchitectureOverview(
+  client: SessionClient,
+  plan: DocumentationPlan,
+  pages: DocumentationPage[],
+): Promise<string> {
+  // Build the prompt
+  const prompt = buildArchitecturePrompt(plan, pages);
+
+  // Create a new session
+  const createResult = await client.session.create({
+    body: { title: `docgen: Architecture Overview` },
+  });
+
+  if (createResult.error || !createResult.data) {
+    throw new Error(
+      `Failed to create session for architecture overview: ${String(createResult.error ?? "unknown error")}`,
+    );
+  }
+
+  const sessionId = createResult.data.id;
+
+  // Send prompt
+  const promptResult = await client.session.prompt({
+    path: { id: sessionId },
+    body: {
+      parts: [{ type: "text" as const, text: prompt }],
+    },
+  });
+
+  if (promptResult.error || !promptResult.data) {
+    throw new Error(
+      `Failed to generate architecture overview: ${String(promptResult.error ?? "unknown error")}`,
+    );
+  }
+
+  // Extract Markdown from response
+  const content = extractArchitectureMarkdown(promptResult.data.parts);
+
+  if (content.length === 0) {
+    throw new Error(
+      `Empty response received for architecture overview. The model did not generate any content.`,
+    );
+  }
+
+  return content;
+}
+
+/**
+ * Writes the architecture overview to `{destinationPath}/architecture.md`.
+ *
+ * @param destinationPath - Path to the destination directory.
+ * @param content - The Markdown content to write.
+ */
+export async function writeArchitectureOverview(
+  destinationPath: string,
+  content: string,
+): Promise<void> {
+  const absoluteDestination = resolve(destinationPath);
+  const outputPath = join(absoluteDestination, "architecture.md");
   await writeFile(outputPath, content, "utf-8");
 }

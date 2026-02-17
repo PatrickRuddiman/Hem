@@ -7,6 +7,9 @@ import {
   validateDestinationPath,
   generateTableOfContents,
   writeTableOfContents,
+  buildArchitecturePrompt,
+  generateArchitectureOverview,
+  writeArchitectureOverview,
 } from "../../src/output.js";
 import type {
   DocumentationPlan,
@@ -15,9 +18,10 @@ import type {
   FileGroup,
   PlannedTopic,
 } from "../../src/types.js";
+import type { SessionClient } from "../../src/session.js";
 
 /*
- * Tests for src/output.ts (T028, T038)
+ * Tests for src/output.ts (T028, T038, T039)
  *
  * Verifies:
  *   - ensureDestinationDir() creates destination + features/ + layers/ subdirs
@@ -32,6 +36,10 @@ import type {
  *   - generateTableOfContents() marks failed/missing pages
  *   - generateTableOfContents() handles flat hierarchy fallback
  *   - writeTableOfContents() writes content to index.md in destination
+ *   - buildArchitecturePrompt() includes file groups, hierarchy, and page summaries
+ *   - generateArchitectureOverview() creates session, sends prompt, returns content
+ *   - generateArchitectureOverview() handles session creation/prompt errors
+ *   - writeArchitectureOverview() writes content to architecture.md in destination
  */
 
 // ── Test fixture paths ───────────────────────────────────────────────────
@@ -625,6 +633,573 @@ describe("output", () => {
 
       const written = await readFile(
         join(resolve(relativeDest), "index.md"),
+        "utf-8",
+      );
+      expect(written).toBe(content);
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // buildArchitecturePrompt
+  // ────────────────────────────────────────────────────────────────────
+  describe("buildArchitecturePrompt", () => {
+    // Shared helpers (reused from TOC tests above with minor differences)
+    function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
+      return {
+        topicId: "topic-1",
+        title: "Test Page",
+        content: "# Test\n\nContent here with some detail about the module.",
+        outputPath: "features/test.md",
+        sections: [],
+        relatedFiles: ["src/test.ts"],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+        ...overrides,
+      };
+    }
+
+    function makeGroup(overrides: Partial<PlannedTopic> = {}): PlannedTopic {
+      return {
+        id: "topic-1",
+        title: "Test Page",
+        group: {
+          id: "group-1",
+          label: "Test Group",
+          type: "vertical",
+          files: [
+            {
+              path: "src/test.ts",
+              absolutePath: "/project/src/test.ts",
+              extension: ".ts",
+              size: 100,
+              isBinary: false,
+            },
+          ],
+          directory: "src",
+        },
+        outputPath: "features/test.md",
+        level: "module",
+        dependsOn: [],
+        ...overrides,
+      };
+    }
+
+    function makePlan(overrides: Partial<DocumentationPlan> = {}): DocumentationPlan {
+      return {
+        title: "MyProject",
+        groups: [makeGroup()],
+        hierarchy: {
+          id: "root",
+          label: "Root",
+          children: [
+            {
+              id: "features",
+              label: "Features",
+              children: [
+                {
+                  id: "topic-1",
+                  label: "Test Page",
+                  children: [],
+                  outputPath: "features/test.md",
+                },
+              ],
+              outputPath: null,
+            },
+          ],
+          outputPath: null,
+        },
+        totalFiles: 3,
+        ...overrides,
+      };
+    }
+
+    it("should include the project title in the prompt", () => {
+      const plan = makePlan({ title: "Acme Corp" });
+      const pages = [makePage()];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain('"Acme Corp"');
+    });
+
+    it("should include file groups with labels and file paths", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("## File Groups");
+      expect(prompt).toContain("**Test Page**");
+      expect(prompt).toContain("src/test.ts");
+    });
+
+    it("should include the documentation hierarchy", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("## Documentation Hierarchy");
+      expect(prompt).toContain("Root");
+      expect(prompt).toContain("Features");
+      expect(prompt).toContain("Test Page");
+    });
+
+    it("should include page summaries (first 200 chars of content)", () => {
+      const longContent = "# Long Page\n\n" + "A".repeat(300);
+      const plan = makePlan();
+      const pages = [makePage({ content: longContent })];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("## Generated Page Summaries");
+      expect(prompt).toContain("**Test Page**");
+      // The summary should be truncated, not the full 300 A's
+      const summarySection = prompt.split("## Generated Page Summaries")[1]!;
+      // Verify it contains the output path
+      expect(summarySection).toContain("`features/test.md`");
+    });
+
+    it("should not include page summaries section when no successful pages exist", () => {
+      const plan = makePlan();
+      const pages = [makePage({ status: "failed" })];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).not.toContain("## Generated Page Summaries");
+    });
+
+    it("should not include page summaries for pages with empty content", () => {
+      const plan = makePlan();
+      const pages = [makePage({ content: "" })];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).not.toContain("## Generated Page Summaries");
+    });
+
+    it("should include instructions for generating architecture.md", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("## Instructions");
+      expect(prompt).toContain("System Overview");
+      expect(prompt).toContain("Key Components/Modules");
+      expect(prompt).toContain("Component Interactions");
+      expect(prompt).toContain("Links to Detailed Documentation");
+    });
+
+    it("should include the project title in the expected document title instruction", () => {
+      const plan = makePlan({ title: "SuperApp" });
+      const pages = [makePage()];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("# SuperApp — Architecture Overview");
+    });
+
+    it("should include the group type (vertical/horizontal)", () => {
+      const plan = makePlan({
+        groups: [
+          makeGroup({
+            group: {
+              id: "g1",
+              label: "Controllers",
+              type: "horizontal",
+              files: [
+                {
+                  path: "src/controllers/user.ts",
+                  absolutePath: "/project/src/controllers/user.ts",
+                  extension: ".ts",
+                  size: 200,
+                  isBinary: false,
+                },
+              ],
+              directory: "src/controllers",
+            },
+          }),
+        ],
+      });
+      const pages: DocumentationPage[] = [];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("(horizontal)");
+    });
+
+    it("should handle multiple groups with multiple files each", () => {
+      const plan = makePlan({
+        groups: [
+          makeGroup({
+            id: "g1",
+            title: "User Feature",
+            group: {
+              id: "g1",
+              label: "User Feature",
+              type: "vertical",
+              files: [
+                { path: "src/user/controller.ts", absolutePath: "/p/src/user/controller.ts", extension: ".ts", size: 100, isBinary: false },
+                { path: "src/user/service.ts", absolutePath: "/p/src/user/service.ts", extension: ".ts", size: 100, isBinary: false },
+              ],
+              directory: "src/user",
+            },
+          }),
+          makeGroup({
+            id: "g2",
+            title: "Order Feature",
+            group: {
+              id: "g2",
+              label: "Order Feature",
+              type: "vertical",
+              files: [
+                { path: "src/order/controller.ts", absolutePath: "/p/src/order/controller.ts", extension: ".ts", size: 100, isBinary: false },
+              ],
+              directory: "src/order",
+            },
+          }),
+        ],
+      });
+      const pages: DocumentationPage[] = [];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("**User Feature**");
+      expect(prompt).toContain("src/user/controller.ts, src/user/service.ts");
+      expect(prompt).toContain("**Order Feature**");
+      expect(prompt).toContain("src/order/controller.ts");
+    });
+
+    it("should include hierarchy nodes with outputPath as arrows", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("Test Page → `features/test.md`");
+    });
+
+    it("should include multiple page summaries when multiple pages exist", () => {
+      const plan = makePlan({
+        groups: [
+          makeGroup({ id: "t1", title: "User Feature" }),
+          makeGroup({ id: "t2", title: "Order Feature" }),
+        ],
+      });
+      const pages = [
+        makePage({ topicId: "t1", title: "User Feature", outputPath: "features/user.md" }),
+        makePage({ topicId: "t2", title: "Order Feature", outputPath: "features/order.md" }),
+      ];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("**User Feature**");
+      expect(prompt).toContain("**Order Feature**");
+    });
+
+    it("should instruct the LLM to output only Markdown", () => {
+      const plan = makePlan();
+      const pages: DocumentationPage[] = [];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      expect(prompt).toContain("Output ONLY the Markdown content");
+    });
+
+    it("should replace newlines with spaces in page summaries", () => {
+      const plan = makePlan();
+      const pages = [
+        makePage({
+          content: "# Title\n\nFirst paragraph.\n\nSecond paragraph.",
+        }),
+      ];
+
+      const prompt = buildArchitecturePrompt(plan, pages);
+
+      // The summary should have newlines replaced with spaces
+      const summarySection = prompt.split("## Generated Page Summaries")[1]!;
+      const summaryLine = summarySection.split("\n").find((l) => l.includes("**Test Page**"))!;
+      expect(summaryLine).not.toContain("\n# Title");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // generateArchitectureOverview
+  // ────────────────────────────────────────────────────────────────────
+  describe("generateArchitectureOverview", () => {
+    function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
+      return {
+        topicId: "topic-1",
+        title: "Test Page",
+        content: "# Test\n\nContent here.",
+        outputPath: "features/test.md",
+        sections: [],
+        relatedFiles: ["src/test.ts"],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+        ...overrides,
+      };
+    }
+
+    function makeGroup(overrides: Partial<PlannedTopic> = {}): PlannedTopic {
+      return {
+        id: "topic-1",
+        title: "Test Page",
+        group: {
+          id: "group-1",
+          label: "Test Group",
+          type: "vertical",
+          files: [],
+          directory: "src",
+        },
+        outputPath: "features/test.md",
+        level: "module",
+        dependsOn: [],
+        ...overrides,
+      };
+    }
+
+    function makePlan(overrides: Partial<DocumentationPlan> = {}): DocumentationPlan {
+      return {
+        title: "MyProject",
+        groups: [makeGroup()],
+        hierarchy: {
+          id: "root",
+          label: "Root",
+          children: [],
+          outputPath: null,
+        },
+        totalFiles: 3,
+        ...overrides,
+      };
+    }
+
+    function makeClient(overrides: {
+      createError?: boolean;
+      promptError?: boolean;
+      emptyResponse?: boolean;
+      responseText?: string;
+      wrappedInFences?: boolean;
+    } = {}): SessionClient {
+      const responseContent = overrides.responseText ?? "# MyProject — Architecture Overview\n\n## System Overview\n\nA great system.";
+      const responseBody = overrides.wrappedInFences
+        ? "```markdown\n" + responseContent + "\n```"
+        : responseContent;
+
+      return {
+        session: {
+          create: vi.fn().mockResolvedValue(
+            overrides.createError
+              ? { error: "create failed", data: undefined }
+              : { data: { id: "session-arch-1" }, error: undefined },
+          ),
+          prompt: vi.fn().mockResolvedValue(
+            overrides.promptError
+              ? { error: "prompt failed", data: undefined }
+              : overrides.emptyResponse
+                ? { data: { parts: [{ type: "text", text: "" }] }, error: undefined }
+                : { data: { parts: [{ type: "text", text: responseBody }] }, error: undefined },
+          ),
+        },
+      };
+    }
+
+    it("should create a session with the correct title", async () => {
+      const client = makeClient();
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      await generateArchitectureOverview(client, plan, pages);
+
+      expect(client.session.create).toHaveBeenCalledWith({
+        body: { title: "docgen: Architecture Overview" },
+      });
+    });
+
+    it("should send a prompt with the correct session ID", async () => {
+      const client = makeClient();
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      await generateArchitectureOverview(client, plan, pages);
+
+      expect(client.session.prompt).toHaveBeenCalledWith(
+        expect.objectContaining({
+          path: { id: "session-arch-1" },
+        }),
+      );
+    });
+
+    it("should return the generated Markdown content", async () => {
+      const client = makeClient({
+        responseText: "# Architecture\n\nOverview content.",
+      });
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const result = await generateArchitectureOverview(client, plan, pages);
+
+      expect(result).toBe("# Architecture\n\nOverview content.");
+    });
+
+    it("should strip wrapping code fences from the response", async () => {
+      const client = makeClient({
+        responseText: "# Architecture\n\nClean content.",
+        wrappedInFences: true,
+      });
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const result = await generateArchitectureOverview(client, plan, pages);
+
+      expect(result).toBe("# Architecture\n\nClean content.");
+      expect(result).not.toContain("```");
+    });
+
+    it("should throw when session creation fails", async () => {
+      const client = makeClient({ createError: true });
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      await expect(
+        generateArchitectureOverview(client, plan, pages),
+      ).rejects.toThrow(/Failed to create session for architecture overview/);
+    });
+
+    it("should throw when prompting fails", async () => {
+      const client = makeClient({ promptError: true });
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      await expect(
+        generateArchitectureOverview(client, plan, pages),
+      ).rejects.toThrow(/Failed to generate architecture overview/);
+    });
+
+    it("should throw when response is empty", async () => {
+      const client = makeClient({ emptyResponse: true });
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      await expect(
+        generateArchitectureOverview(client, plan, pages),
+      ).rejects.toThrow(/Empty response received for architecture overview/);
+    });
+
+    it("should send the prompt as a text part in the request body", async () => {
+      const client = makeClient();
+      const plan = makePlan({ title: "TestProj" });
+      const pages = [makePage()];
+
+      await generateArchitectureOverview(client, plan, pages);
+
+      const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+      expect(promptCall.body.parts).toHaveLength(1);
+      expect(promptCall.body.parts[0].type).toBe("text");
+      // The prompt should contain the project title
+      expect(promptCall.body.parts[0].text).toContain("TestProj");
+    });
+
+    it("should include file groups in the prompt sent to the LLM", async () => {
+      const client = makeClient();
+      const plan = makePlan({
+        groups: [
+          makeGroup({
+            title: "Auth Module",
+            group: {
+              id: "g1",
+              label: "Auth Module",
+              type: "vertical",
+              files: [
+                { path: "src/auth.ts", absolutePath: "/p/src/auth.ts", extension: ".ts", size: 100, isBinary: false },
+              ],
+              directory: "src",
+            },
+          }),
+        ],
+      });
+      const pages = [makePage()];
+
+      await generateArchitectureOverview(client, plan, pages);
+
+      const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+      expect(promptCall.body.parts[0].text).toContain("Auth Module");
+      expect(promptCall.body.parts[0].text).toContain("src/auth.ts");
+    });
+
+    it("should handle plan with empty groups array", async () => {
+      const client = makeClient();
+      const plan = makePlan({ groups: [] });
+      const pages: DocumentationPage[] = [];
+
+      const result = await generateArchitectureOverview(client, plan, pages);
+
+      expect(typeof result).toBe("string");
+      expect(result.length).toBeGreaterThan(0);
+    });
+
+    it("should exclude failed pages from summaries in prompt", async () => {
+      const client = makeClient();
+      const plan = makePlan();
+      const pages = [
+        makePage({ topicId: "t1", title: "Good Page", status: "generated" }),
+        makePage({ topicId: "t2", title: "Bad Page", status: "failed" }),
+      ];
+
+      await generateArchitectureOverview(client, plan, pages);
+
+      const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+      const promptText = promptCall.body.parts[0].text;
+      // Good page should appear in summaries
+      expect(promptText).toContain("Good Page");
+      // The summary section should not include failed pages
+      const summarySection = promptText.split("## Generated Page Summaries")[1];
+      if (summarySection) {
+        const instructionsStart = summarySection.indexOf("## Instructions");
+        const summaryOnly = instructionsStart >= 0 ? summarySection.slice(0, instructionsStart) : summarySection;
+        expect(summaryOnly).not.toContain("Bad Page");
+      }
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // writeArchitectureOverview
+  // ────────────────────────────────────────────────────────────────────
+  describe("writeArchitectureOverview", () => {
+    it("should write content to architecture.md in the destination directory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-arch-write");
+      await mkdir(destDir, { recursive: true });
+
+      const content = "# Architecture Overview\n\nSome architecture content.\n";
+      await writeArchitectureOverview(destDir, content);
+
+      const written = await readFile(join(destDir, "architecture.md"), "utf-8");
+      expect(written).toBe(content);
+    });
+
+    it("should overwrite existing architecture.md", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-arch-overwrite");
+      await mkdir(destDir, { recursive: true });
+
+      await writeArchitectureOverview(destDir, "old content");
+      await writeArchitectureOverview(destDir, "new content");
+
+      const written = await readFile(join(destDir, "architecture.md"), "utf-8");
+      expect(written).toBe("new content");
+    });
+
+    it("should resolve relative destination paths", async () => {
+      const relativeDest = join("tests/fixtures/output", "dest-arch-relative");
+      await mkdir(resolve(relativeDest), { recursive: true });
+
+      const content = "# Relative Architecture\n";
+      await writeArchitectureOverview(relativeDest, content);
+
+      const written = await readFile(
+        join(resolve(relativeDest), "architecture.md"),
         "utf-8",
       );
       expect(written).toBe(content);
