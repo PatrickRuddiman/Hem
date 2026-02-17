@@ -109,10 +109,16 @@ export async function createOrchestrator(
  * For each topic in `plan.groups`:
  *   1. Updates progress via `onProgress` with status "generating".
  *   2. Calls `generateDocForGroup()` to generate documentation.
- *   3. Writes the output Markdown to the destination path, creating
+ *   3. On failure, retries once (increments `retryCount`, sets status
+ *      to "retrying", and calls `generateDocForGroup()` again).
+ *   4. If retry also fails, marks as "failed" with the error message
+ *      and continues to the next group.
+ *   5. Writes the output Markdown to the destination path, creating
  *      subdirectories as needed.
- *   4. Adds the completed page to the generation context.
- *   5. Updates progress with status "completed".
+ *   6. Adds the completed page to the generation context.
+ *   7. Updates progress with status "completed".
+ *
+ * After all groups are processed, emits warnings for each failed group.
  *
  * Tracks `GenerationSession` status for each group and returns all
  * generated `DocumentationPage[]` results.
@@ -124,7 +130,7 @@ export async function createOrchestrator(
  * @param sessionFn   - Optional override for `generateDocForGroup` (for testing).
  * @returns All `DocumentationPage[]` results (including any that failed).
  *
- * Reference: FR-005, plan.md lines 96-119.
+ * Reference: FR-005, FR-013, plan.md lines 96-119.
  */
 export async function generateDocumentation(
   client: SessionClient,
@@ -218,31 +224,70 @@ export async function generateDocumentation(
       groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
 
       pages.push(page);
-    } catch (error: unknown) {
-      // Mark as failed
-      const message =
-        error instanceof Error ? error.message : String(error);
+    } catch (firstError: unknown) {
+      // First attempt failed — retry once (FR-013)
+      const firstMessage =
+        firstError instanceof Error ? firstError.message : String(firstError);
 
-      session.status = "failed";
-      session.completedAt = Date.now();
-      session.error = message;
-      failedSessions++;
+      session.status = "retrying";
+      session.retryCount = 1;
 
-      groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+      // Update dashboard to show retrying status
+      groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+      onProgress({
+        groupStatuses: [...groupStatuses],
+      });
 
-      // Create a failed page entry
-      const failedPage: DocumentationPage = {
-        topicId: topic.id,
-        title: topic.title,
-        content: "",
-        outputPath: topic.outputPath,
-        sections: [],
-        relatedFiles: [],
-        crossReferences: [],
-        status: "failed",
-        error: message,
-      };
-      pages.push(failedPage);
+      try {
+        // Retry the session
+        const page = await sessionFn(client, topic, context);
+
+        // Write output file to destination
+        const outputFilePath = join(destinationPath, topic.outputPath);
+        await mkdir(dirname(outputFilePath), { recursive: true });
+        await writeFile(outputFilePath, page.content, "utf-8");
+
+        // Retry succeeded
+        session.status = "completed";
+        session.completedAt = Date.now();
+        completedSessions++;
+
+        // Add to completed pages context for subsequent sessions
+        context.completedPages.push({
+          id: topic.id,
+          title: topic.title,
+          path: topic.outputPath,
+        });
+
+        groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+        pages.push(page);
+      } catch (retryError: unknown) {
+        // Retry also failed — mark as permanently failed
+        const retryMessage =
+          retryError instanceof Error ? retryError.message : String(retryError);
+
+        session.status = "failed";
+        session.completedAt = Date.now();
+        session.error = retryMessage;
+        failedSessions++;
+
+        groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+
+        // Create a failed page entry
+        const failedPage: DocumentationPage = {
+          topicId: topic.id,
+          title: topic.title,
+          content: "",
+          outputPath: topic.outputPath,
+          sections: [],
+          relatedFiles: [],
+          crossReferences: [],
+          status: "failed",
+          error: retryMessage,
+        };
+        pages.push(failedPage);
+      }
     }
 
     // Update progress after each group
@@ -253,5 +298,37 @@ export async function generateDocumentation(
     });
   }
 
+  // After all groups are processed, add warnings for each failed group (FR-013)
+  const failedWarnings = pages
+    .filter((p) => p.status === "failed")
+    .map(
+      (p) =>
+        `Failed to generate: ${p.outputPath}${p.error ? ` (${p.error})` : ""}`,
+    );
+
+  if (failedWarnings.length > 0) {
+    onProgress({
+      warnings: failedWarnings,
+    });
+  }
+
   return pages;
+}
+
+// ── Exit Code ──────────────────────────────────────────────────────────
+
+/**
+ * Determine the exit code from documentation generation results.
+ *
+ * @param pages - Generated documentation pages.
+ * @returns 0 if all succeeded, 1 if some failed but some succeeded, 2 if all failed.
+ *
+ * Reference: FR-013, contracts/cli-interface.md lines 36-41.
+ */
+export function getExitCode(pages: DocumentationPage[]): number {
+  if (pages.length === 0) return 2;
+  const failed = pages.filter((p) => p.status === "failed").length;
+  if (failed === 0) return 0;
+  if (failed === pages.length) return 2;
+  return 1;
 }

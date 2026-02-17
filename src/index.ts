@@ -44,7 +44,10 @@ import { createOpencode } from "@opencode-ai/sdk";
 import { discoverFiles } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
 import { createPlan } from "./planner.js";
-import { createOrchestrator, generateDocumentation } from "./orchestrator.js";
+import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
+
+// Re-export getExitCode so existing imports from index.ts continue to work.
+export { getExitCode };
 import { renderDashboard } from "./progress.js";
 
 // ── Version ────────────────────────────────────────────────────────────
@@ -92,24 +95,6 @@ export const defaultDeps: Dependencies = {
   generateDocumentation,
   renderDashboard,
 };
-
-// ── Helpers ────────────────────────────────────────────────────────────
-
-/**
- * Determine the exit code from documentation generation results.
- *
- * @param pages - Generated documentation pages.
- * @returns 0 if all succeeded, 1 if some failed, 2 if all failed.
- *
- * Reference: contracts/cli-interface.md lines 36-41.
- */
-export function getExitCode(pages: DocumentationPage[]): number {
-  if (pages.length === 0) return 2;
-  const failed = pages.filter((p) => p.status === "failed").length;
-  if (failed === 0) return 0;
-  if (failed === pages.length) return 2;
-  return 1;
-}
 
 // ── Handlers ───────────────────────────────────────────────────────────
 

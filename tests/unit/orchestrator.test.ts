@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   createOrchestrator,
   generateDocumentation,
+  getExitCode,
 } from "../../src/orchestrator.js";
 import type {
   CreateOpencodeFn,
@@ -653,15 +654,16 @@ describe("orchestrator", () => {
       expect(lastUpdate.failedSessions).toBe(0);
     });
 
-    // ── Error handling ──────────────────────────────────────────────────
+    // ── Error handling (with retry — T026) ────────────────────────────────
 
-    it("handles session failure gracefully and continues", async () => {
+    it("handles session failure gracefully after retry and continues", async () => {
       const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
       const topic1 = makeTopic("user-feature", "User", group1);
       const topic2 = makeTopic("order-feature", "Order", group2);
       const plan = makePlan([topic1, topic2]);
       const opts = makeCLIOptions();
+      // Always fails for user-feature (both initial and retry)
       const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
 
       const result = await generateDocumentation(
@@ -673,15 +675,153 @@ describe("orchestrator", () => {
       );
 
       expect(result).toHaveLength(2);
-      // First topic failed
+      // First topic failed (after retry)
       expect(result[0]!.status).toBe("failed");
       expect(result[0]!.error).toContain("user-feature");
       expect(result[0]!.content).toBe("");
       // Second topic succeeded
       expect(result[1]!.status).toBe("generated");
+      // sessionFn called twice for user-feature (initial + retry), once for order-feature
+      expect(sessionFn).toHaveBeenCalledTimes(3);
     });
 
-    it("tracks failedSessions correctly in progress", async () => {
+    it("retries once before marking as failed", async () => {
+      const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User", group);
+      const plan = makePlan([topic]);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      // Session function should be called exactly twice (initial + 1 retry)
+      expect(sessionFn).toHaveBeenCalledTimes(2);
+    });
+
+    it("succeeds on retry when first attempt fails", async () => {
+      const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User", group);
+      const plan = makePlan([topic]);
+      const opts = makeCLIOptions();
+
+      // Fails first call, succeeds on retry
+      let callCount = 0;
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          _context: any,
+        ): Promise<DocumentationPage> => {
+          callCount++;
+          if (callCount === 1) {
+            throw new Error("transient failure");
+          }
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.status).toBe("generated");
+      expect(sessionFn).toHaveBeenCalledTimes(2);
+    });
+
+    it("emits 'generating' progress before retry attempt", async () => {
+      const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User", group);
+      const plan = makePlan([topic]);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      // Should have: initial, generating, retry-generating, after-group-update, warnings
+      // Find the retry progress update (after the first "generating")
+      const generatingUpdates = progressUpdates.filter(
+        (u) => u.groupStatuses?.some((g) => g.status === "generating"),
+      );
+      // Should have at least 2 "generating" updates: initial + retry
+      expect(generatingUpdates.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it("writes output on successful retry", async () => {
+      const { writeFile: mockWriteFile } = await import("node:fs/promises");
+      const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User", group);
+      const plan = makePlan([topic]);
+      const opts = makeCLIOptions({ destination: "/project/docs" });
+
+      // Fails first call, succeeds on retry
+      let callCount = 0;
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          _context: any,
+        ): Promise<DocumentationPage> => {
+          callCount++;
+          if (callCount === 1) {
+            throw new Error("transient failure");
+          }
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      expect(mockWriteFile).toHaveBeenCalledWith(
+        expect.stringContaining("features/user-feature.md"),
+        expect.any(String),
+        "utf-8",
+      );
+    });
+
+    it("adds successfully retried topic to completedPages context", async () => {
+      const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
+      const topic1 = makeTopic("user-feature", "User", group1);
+      const topic2 = makeTopic("order-feature", "Order", group2);
+      const plan = makePlan([topic1, topic2]);
+      const opts = makeCLIOptions();
+
+      // user-feature fails first call, succeeds on retry
+      let userCallCount = 0;
+      const snapshots: Array<Array<{ id: string; title: string; path: string }>> = [];
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          context: any,
+        ): Promise<DocumentationPage> => {
+          if (topic.id === "user-feature") {
+            userCallCount++;
+            snapshots.push([...context.completedPages]);
+            if (userCallCount === 1) {
+              throw new Error("transient failure");
+            }
+          } else {
+            snapshots.push([...context.completedPages]);
+          }
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      // After successful retry, user-feature should be in completedPages for order-feature
+      const lastSnapshot = snapshots[snapshots.length - 1]!;
+      expect(lastSnapshot).toHaveLength(1);
+      expect(lastSnapshot[0]!.id).toBe("user-feature");
+    });
+
+    it("tracks failedSessions correctly in progress after retry fails", async () => {
       const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
       const topic1 = makeTopic("user-feature", "User", group1);
@@ -692,12 +832,16 @@ describe("orchestrator", () => {
 
       await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
 
-      const lastUpdate = progressUpdates[progressUpdates.length - 1]!;
-      expect(lastUpdate.completedSessions).toBe(1);
-      expect(lastUpdate.failedSessions).toBe(1);
+      // Find the last update with session counts
+      const sessionCountUpdates = progressUpdates.filter(
+        (u) => u.completedSessions !== undefined || u.failedSessions !== undefined,
+      );
+      const lastSessionUpdate = sessionCountUpdates[sessionCountUpdates.length - 1]!;
+      expect(lastSessionUpdate.completedSessions).toBe(1);
+      expect(lastSessionUpdate.failedSessions).toBe(1);
     });
 
-    it("emits 'failed' status in group statuses on error", async () => {
+    it("emits 'failed' status in group statuses after retry fails", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
@@ -706,11 +850,13 @@ describe("orchestrator", () => {
 
       await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
 
-      const lastUpdate = progressUpdates[progressUpdates.length - 1]!;
-      expect(lastUpdate.groupStatuses![0]!.status).toBe("failed");
+      // Find the last update with group statuses
+      const groupUpdates = progressUpdates.filter((u) => u.groupStatuses);
+      const lastGroupUpdate = groupUpdates[groupUpdates.length - 1]!;
+      expect(lastGroupUpdate.groupStatuses![0]!.status).toBe("failed");
     });
 
-    it("does not add failed topics to completedPages context", async () => {
+    it("does not add failed topics to completedPages context after retry fails", async () => {
       const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
       const topic1 = makeTopic("user-feature", "User", group1);
@@ -736,11 +882,13 @@ describe("orchestrator", () => {
 
       await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
 
-      // The second call should have 0 completedPages (first one failed)
-      expect(snapshots[1]).toHaveLength(0);
+      // user-feature called twice (initial + retry), order-feature called once
+      // The order-feature call (last) should have 0 completedPages
+      const orderSnapshot = snapshots[snapshots.length - 1]!;
+      expect(orderSnapshot).toHaveLength(0);
     });
 
-    it("handles all topics failing", async () => {
+    it("handles all topics failing after retry", async () => {
       const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
       const topic1 = makeTopic("user-feature", "User", group1);
@@ -761,13 +909,19 @@ describe("orchestrator", () => {
 
       expect(result).toHaveLength(2);
       expect(result.every((p) => p.status === "failed")).toBe(true);
+      // Each topic retried once: 2 topics × 2 calls = 4
+      expect(sessionFn).toHaveBeenCalledTimes(4);
 
-      const lastUpdate = progressUpdates[progressUpdates.length - 1]!;
-      expect(lastUpdate.completedSessions).toBe(0);
-      expect(lastUpdate.failedSessions).toBe(2);
+      // Find the last update with session counts
+      const sessionCountUpdates = progressUpdates.filter(
+        (u) => u.completedSessions !== undefined || u.failedSessions !== undefined,
+      );
+      const lastSessionUpdate = sessionCountUpdates[sessionCountUpdates.length - 1]!;
+      expect(lastSessionUpdate.completedSessions).toBe(0);
+      expect(lastSessionUpdate.failedSessions).toBe(2);
     });
 
-    it("handles non-Error thrown values in session", async () => {
+    it("handles non-Error thrown values in session with retry", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const topic = makeTopic("user-feature", "User", group);
       const plan = makePlan([topic]);
@@ -784,6 +938,63 @@ describe("orchestrator", () => {
 
       expect(result[0]!.status).toBe("failed");
       expect(result[0]!.error).toBe("string error");
+      // Called twice: initial + retry
+      expect(sessionFn).toHaveBeenCalledTimes(2);
+    });
+
+    // ── Warnings emission (T026) ──────────────────────────────────────────
+
+    it("emits warnings for failed groups after all processing", async () => {
+      const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
+      const topic1 = makeTopic("user-feature", "User", group1);
+      const topic2 = makeTopic("order-feature", "Order", group2);
+      const plan = makePlan([topic1, topic2]);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["user-feature"] });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
+      const lastWarningUpdate = warningUpdates[warningUpdates.length - 1]!;
+      expect(lastWarningUpdate.warnings).toHaveLength(1);
+      expect(lastWarningUpdate.warnings![0]).toContain("Failed to generate");
+      expect(lastWarningUpdate.warnings![0]).toContain("features/user-feature.md");
+    });
+
+    it("emits warnings with error messages for each failed group", async () => {
+      const group1 = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const group2 = makeGroup("order-feature", "Order", "vertical", ["order.ts"]);
+      const topic1 = makeTopic("user-feature", "User", group1);
+      const topic2 = makeTopic("order-feature", "Order", group2);
+      const plan = makePlan([topic1, topic2]);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn({
+        failTopicIds: ["user-feature", "order-feature"],
+      });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
+      const lastWarningUpdate = warningUpdates[warningUpdates.length - 1]!;
+      expect(lastWarningUpdate.warnings).toHaveLength(2);
+      expect(lastWarningUpdate.warnings![0]).toContain("user-feature");
+      expect(lastWarningUpdate.warnings![1]).toContain("order-feature");
+    });
+
+    it("does not emit warnings when all groups succeed", async () => {
+      const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User", group);
+      const plan = makePlan([topic]);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn();
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates).toHaveLength(0);
     });
 
     // ── Group status initialization ─────────────────────────────────────
@@ -861,6 +1072,51 @@ describe("orchestrator", () => {
       );
 
       expect(result.map((p) => p.topicId)).toEqual(["alpha", "beta", "gamma"]);
+    });
+  });
+
+  // ── getExitCode tests (T026) ──────────────────────────────────────────
+
+  describe("getExitCode", () => {
+    function makePage(status: "generated" | "failed"): DocumentationPage {
+      return {
+        topicId: "test",
+        title: "Test",
+        content: status === "generated" ? "# Test" : "",
+        outputPath: "features/test.md",
+        sections: [],
+        relatedFiles: [],
+        crossReferences: [],
+        status,
+        error: status === "failed" ? "error" : undefined,
+      };
+    }
+
+    it("returns 0 when all pages succeeded", () => {
+      const pages = [makePage("generated"), makePage("generated")];
+      expect(getExitCode(pages)).toBe(0);
+    });
+
+    it("returns 2 when no pages exist", () => {
+      expect(getExitCode([])).toBe(2);
+    });
+
+    it("returns 2 when all pages failed", () => {
+      const pages = [makePage("failed"), makePage("failed")];
+      expect(getExitCode(pages)).toBe(2);
+    });
+
+    it("returns 1 when some pages failed and some succeeded", () => {
+      const pages = [makePage("generated"), makePage("failed"), makePage("generated")];
+      expect(getExitCode(pages)).toBe(1);
+    });
+
+    it("returns 0 for a single successful page", () => {
+      expect(getExitCode([makePage("generated")])).toBe(0);
+    });
+
+    it("returns 2 for a single failed page", () => {
+      expect(getExitCode([makePage("failed")])).toBe(2);
     });
   });
 });
