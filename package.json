@@ -1,0 +1,19 @@
+{
+  "name": "docgen-ai",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "docgen-ai": "./dist/index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
+  }
+}

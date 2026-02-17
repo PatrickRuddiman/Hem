@@ -16,7 +16,8 @@ This phase initializes the docgen-ai project from scratch: creating the director
 - [x] T001 Create the project directory structure: `src/`, `tests/unit/`, `tests/integration/` directories. Verify all three directories exist after creation.
   > Completed: Created `src/`, `tests/unit/`, `tests/integration/` with `.gitkeep` files. All three directories verified to exist.
 
-- [ ] T002 Initialize the npm project by creating `package.json` with the following configuration: `name: "docgen-ai"`, `version: "1.0.0"`, `type: "module"`, `bin: { "docgen-ai": "./dist/index.js" }`, `engines: { "node": ">=20.0.0" }`, `files: ["dist"]`, `scripts: { "build": "tsc", "test": "vitest run", "lint": "tsc --noEmit" }`. Reference `specs/001-docgen-ai-cli/contracts/cli-interface.md` lines 220-244 for the exact npm package configuration.
+- [x] T002 Initialize the npm project by creating `package.json` with the following configuration: `name: "docgen-ai"`, `version: "1.0.0"`, `type: "module"`, `bin: { "docgen-ai": "./dist/index.js" }`, `engines: { "node": ">=20.0.0" }`, `files: ["dist"]`, `scripts: { "build": "tsc", "test": "vitest run", "lint": "tsc --noEmit" }`. Reference `specs/001-docgen-ai-cli/contracts/cli-interface.md` lines 220-244 for the exact npm package configuration.
+  > Completed: Created `package.json` with all specified fields (name, version, type, bin, engines, files, scripts). Verified valid JSON and all required fields present.
 
 - [ ] T003 Install production dependencies by running: `npm install @opencode-ai/sdk opencode commander fast-glob vectra p-limit ink ink-spinner react`. Verify all packages appear in `package.json` under `dependencies`. These are the exact dependencies specified in `specs/001-docgen-ai-cli/plan.md` line 13.
 
