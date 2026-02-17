@@ -225,6 +225,7 @@ function createMockDeps(overrides?: Partial<Dependencies>): Dependencies {
     handleAuthLogin: vi.fn().mockResolvedValue(undefined),
     handleAuthList: vi.fn().mockResolvedValue(undefined),
     handleAuthLogout: vi.fn().mockResolvedValue(undefined),
+    checkSourceExists: vi.fn().mockResolvedValue(undefined),
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
     createPlan: vi.fn().mockReturnValue(createMockPlan()),
@@ -1921,6 +1922,143 @@ describe("CLI entry point — no files match edge case (T042)", () => {
   });
 });
 
+// ── Source directory doesn't exist edge case tests (T043) ──────────────
+
+describe("CLI entry point — source directory doesn't exist edge case (T043)", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+  let consoleSpy: ReturnType<typeof vi.spyOn>;
+  let originalExitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    consoleSpy.mockRestore();
+    process.exitCode = originalExitCode;
+  });
+
+  it("should set exitCode to 2 when source directory does not exist", async () => {
+    const deps = createMockDeps({
+      checkSourceExists: vi.fn().mockRejectedValue(
+        Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
+      ),
+    });
+
+    const result = await handleGenerate(
+      { source: "/nonexistent/path", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should write the correct error message to stderr including resolved source path", async () => {
+    const { resolve } = await import("node:path");
+    const deps = createMockDeps({
+      checkSourceExists: vi.fn().mockRejectedValue(
+        Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "/nonexistent/project/src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(stderrSpy).toHaveBeenCalledTimes(1);
+    const msg = stderrSpy.mock.calls[0]![0] as string;
+    expect(msg).toContain("Source directory");
+    expect(msg).toContain(resolve("/nonexistent/project/src"));
+    expect(msg).toContain("does not exist.");
+  });
+
+  it("should not call discoverFiles when source directory does not exist", async () => {
+    const deps = createMockDeps({
+      checkSourceExists: vi.fn().mockRejectedValue(
+        Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "/nonexistent/path", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(deps.discoverFiles).not.toHaveBeenCalled();
+    expect(deps.groupFiles).not.toHaveBeenCalled();
+    expect(deps.createPlan).not.toHaveBeenCalled();
+    expect(deps.createOrchestrator).not.toHaveBeenCalled();
+    expect(deps.generateDocumentation).not.toHaveBeenCalled();
+  });
+
+  it("should not start the Ink dashboard when source directory does not exist", async () => {
+    const deps = createMockDeps({
+      checkSourceExists: vi.fn().mockRejectedValue(
+        Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "/nonexistent/path", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(deps.renderDashboard).not.toHaveBeenCalled();
+  });
+
+  it("should still close the server when source directory does not exist", async () => {
+    const deps = createMockDeps({
+      checkSourceExists: vi.fn().mockRejectedValue(
+        Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" }),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "/nonexistent/path", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("should proceed normally when source directory exists", async () => {
+    const deps = createMockDeps({
+      checkSourceExists: vi.fn().mockResolvedValue(undefined),
+    });
+
+    const result = await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).not.toBeNull();
+    expect(deps.discoverFiles).toHaveBeenCalledTimes(1);
+  });
+
+  it("should check source directory existence with the resolved absolute path", async () => {
+    const { resolve } = await import("node:path");
+    const mockCheckSource = vi.fn().mockResolvedValue(undefined);
+    const deps = createMockDeps({
+      checkSourceExists: mockCheckSource,
+    });
+
+    await handleGenerate(
+      { source: "./my-source", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(mockCheckSource).toHaveBeenCalledTimes(1);
+    expect(mockCheckSource).toHaveBeenCalledWith(resolve("./my-source"));
+  });
+});
+
 // ── Dedup pipeline wiring tests (T037) ─────────────────────────────────
 
 describe("CLI entry point — dedup pipeline wiring (T037)", () => {
@@ -2923,6 +3061,7 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.handleAuthLogin).toBe("function");
     expect(typeof defaultDeps.handleAuthList).toBe("function");
     expect(typeof defaultDeps.handleAuthLogout).toBe("function");
+    expect(typeof defaultDeps.checkSourceExists).toBe("function");
     expect(typeof defaultDeps.discoverFiles).toBe("function");
     expect(typeof defaultDeps.groupFiles).toBe("function");
     expect(typeof defaultDeps.createPlan).toBe("function");

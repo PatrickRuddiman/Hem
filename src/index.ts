@@ -25,6 +25,7 @@
 import { Command } from "commander";
 import { createRequire } from "node:module";
 import { resolve, basename } from "node:path";
+import { access } from "node:fs/promises";
 import type {
   CLIOptions,
   ModelSelection,
@@ -86,6 +87,8 @@ export interface Dependencies {
   handleAuthLogin: typeof handleAuthLogin;
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
+  /** Check whether a source directory exists. Throws if it doesn't. */
+  checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
   groupFiles: typeof groupFiles;
   createPlan: typeof createPlan;
@@ -115,6 +118,7 @@ export const defaultDeps: Dependencies = {
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
+  checkSourceExists: (path: string) => access(path),
   discoverFiles,
   groupFiles,
   createPlan,
@@ -238,6 +242,17 @@ export async function handleGenerate(
     const absoluteSource = resolve(cliOptions.source);
     const absoluteDestination = resolve(cliOptions.destination);
     const projectName = basename(absoluteSource);
+
+    // ── T043: Edge case — source directory doesn't exist ─────────────
+    try {
+      await deps.checkSourceExists(absoluteSource);
+    } catch {
+      process.stderr.write(
+        `Source directory ${absoluteSource} does not exist.\n`,
+      );
+      process.exitCode = 2;
+      return null;
+    }
 
     // Build model label for dashboard display
     const modelLabel = resolvedModel
