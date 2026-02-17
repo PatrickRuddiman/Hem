@@ -1294,6 +1294,242 @@ describe("orchestrator", () => {
       expect(lastSessionUpdate.failedSessions).toBe(0);
     });
 
+    // ── Resilient parallel execution (T032) ───────────────────────────────
+
+    it("does not let one group failure prevent other groups from completing (T032)", async () => {
+      // With 5 groups and concurrency 3, middle group fails — others all succeed
+      const groups = ["a", "b", "c", "d", "e"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions({ concurrency: 3 });
+      // Only "c" fails
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["c"] });
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      expect(result).toHaveLength(5);
+      // a, b, d, e succeed; c fails
+      const succeeded = result.filter((p) => p.status === "generated");
+      const failed = result.filter((p) => p.status === "failed");
+      expect(succeeded).toHaveLength(4);
+      expect(failed).toHaveLength(1);
+      expect(failed[0]!.topicId).toBe("c");
+    });
+
+    it("retries within parallel tasks and succeeds on retry (T032)", async () => {
+      const groups = ["a", "b"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions({ concurrency: 2 });
+
+      // "a" fails first attempt, succeeds on retry; "b" always succeeds
+      const callCounts: Record<string, number> = {};
+      const sessionFn = vi.fn(
+        async (
+          _client: SessionClient,
+          topic: PlannedTopic,
+          _context: any,
+        ): Promise<DocumentationPage> => {
+          callCounts[topic.id] = (callCounts[topic.id] ?? 0) + 1;
+          if (topic.id === "a" && callCounts[topic.id] === 1) {
+            throw new Error("transient error");
+          }
+          return makeSuccessfulPage(topic);
+        },
+      );
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      expect(result).toHaveLength(2);
+      expect(result.every((p) => p.status === "generated")).toBe(true);
+      // "a" called twice (initial + retry), "b" called once
+      expect(callCounts["a"]).toBe(2);
+      expect(callCounts["b"]).toBe(1);
+    });
+
+    it("collects final completedSessions and failedSessions counts accurately (T032)", async () => {
+      const groups = ["a", "b", "c", "d"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions({ concurrency: 4 });
+      // "a" and "c" always fail (both attempts)
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["a", "c"] });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      // Find the final progress update with session counts
+      const sessionCountUpdates = progressUpdates.filter(
+        (u) => u.completedSessions !== undefined || u.failedSessions !== undefined,
+      );
+      const final = sessionCountUpdates[sessionCountUpdates.length - 1]!;
+      expect(final.completedSessions).toBe(2); // b, d
+      expect(final.failedSessions).toBe(2); // a, c
+    });
+
+    it("emits per-group warnings with error details for all failed groups (T032)", async () => {
+      const groups = ["a", "b", "c"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions();
+      // "a" and "c" fail
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["a", "c"] });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
+      const warnings = warningUpdates[warningUpdates.length - 1]!.warnings!;
+      expect(warnings).toHaveLength(2);
+      expect(warnings[0]).toContain("Failed to generate");
+      expect(warnings[0]).toContain("features/a.md");
+      expect(warnings[0]).toContain("Session failed");
+      expect(warnings[1]).toContain("features/c.md");
+    });
+
+    it("maps fulfilled Promise.allSettled results to successful pages (T032)", async () => {
+      const groups = ["a", "b", "c"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn();
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      // All should be fulfilled with generated pages
+      expect(result).toHaveLength(3);
+      result.forEach((page) => {
+        expect(page.status).toBe("generated");
+        expect(page.content).toContain("# ");
+        expect(page.error).toBeUndefined();
+      });
+    });
+
+    it("extracts failed group info from rejected results in Promise.allSettled (T032)", async () => {
+      const groups = ["a", "b"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions();
+      // "b" always fails
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["b"] });
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      const failedPage = result.find((p) => p.topicId === "b")!;
+      expect(failedPage.status).toBe("failed");
+      expect(failedPage.error).toContain("Session failed");
+      expect(failedPage.content).toBe("");
+      expect(failedPage.outputPath).toBe("features/b.md");
+    });
+
+    it("maintains independent progress for each parallel group during failures (T032)", async () => {
+      const groups = ["a", "b", "c"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      // Use concurrency 1 to have deterministic progress order
+      const opts = makeCLIOptions({ concurrency: 1 });
+      // "b" fails
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["b"] });
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      // Verify each group went through its own status transitions
+      // Find the final groupStatuses
+      const groupUpdates = progressUpdates.filter((u) => u.groupStatuses);
+      const finalGroupUpdate = groupUpdates[groupUpdates.length - 1]!;
+      const statuses = Object.fromEntries(
+        finalGroupUpdate.groupStatuses!.map((g) => [g.topicId, g.status]),
+      );
+      expect(statuses["a"]).toBe("completed");
+      expect(statuses["b"]).toBe("failed");
+      expect(statuses["c"]).toBe("completed");
+    });
+
+    it("does not emit warnings when no groups fail (T032)", async () => {
+      const groups = ["a", "b"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions();
+      const sessionFn = makeMockSessionFn();
+
+      await generateDocumentation(mockClient, plan, opts, onProgress, sessionFn);
+
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates).toHaveLength(0);
+    });
+
+    it("handles concurrent failures across multiple groups with retry (T032)", async () => {
+      const groups = ["a", "b", "c", "d", "e", "f"].map((id) => {
+        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
+        return makeTopic(id, id.toUpperCase(), g);
+      });
+      const plan = makePlan(groups);
+      const opts = makeCLIOptions({ concurrency: 3 });
+      // "b", "d", "f" always fail (both attempts)
+      const sessionFn = makeMockSessionFn({ failTopicIds: ["b", "d", "f"] });
+
+      const result = await generateDocumentation(
+        mockClient,
+        plan,
+        opts,
+        onProgress,
+        sessionFn,
+      );
+
+      expect(result).toHaveLength(6);
+      const succeeded = result.filter((p) => p.status === "generated");
+      const failed = result.filter((p) => p.status === "failed");
+      expect(succeeded).toHaveLength(3);
+      expect(failed).toHaveLength(3);
+      // Each failed group was retried once: 3 succeeded (1 call each) + 3 failed (2 calls each) = 9
+      expect(sessionFn).toHaveBeenCalledTimes(9);
+
+      // Warnings emitted for all 3 failed groups
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
+      const warnings = warningUpdates[warningUpdates.length - 1]!.warnings!;
+      expect(warnings).toHaveLength(3);
+    });
+
     it("atomically updates completedPages shared array", async () => {
       const group1 = makeGroup("a", "A", "vertical", ["a.ts"]);
       const group2 = makeGroup("b", "B", "vertical", ["b.ts"]);
