@@ -12,8 +12,12 @@ import {
   handleApiKeyFlow,
   handleFreeModelSelection,
   renderAndWait,
+  fetchFreeModels,
+  classifyRetention,
   CONFIG_DIR,
   PREFERENCES_PATH,
+  ZEN_CATALOG_URL,
+  ZEN_FETCH_ERROR,
 } from "../../src/auth.js";
 import type { UserPreferences, FreeModelInfo, ModelSelection } from "../../src/types.js";
 
@@ -844,6 +848,571 @@ describe("auth — injectApiKey", () => {
 });
 
 /*
+ * Tests for src/auth.ts — classifyRetention (T014 helper)
+ *
+ * Verifies that:
+ *   - Models with "zero-retention" privacy field → "zero-retention"
+ *   - Models with "training" mentioned → "may-train"
+ *   - Models with no privacy metadata → "unknown"
+ *   - Uses custom privacy note when available
+ *   - Handles alternative field names (zero_retention, zeroRetention)
+ */
+
+describe("auth — classifyRetention", () => {
+  it("should classify as 'zero-retention' when privacy.zero-retention is true", () => {
+    const result = classifyRetention({
+      privacy: { "zero-retention": true },
+    });
+    expect(result.retention).toBe("zero-retention");
+    expect(result.note).toBe("Zero data retention policy.");
+  });
+
+  it("should classify as 'zero-retention' when privacy.zero_retention is true", () => {
+    const result = classifyRetention({
+      privacy: { zero_retention: true },
+    });
+    expect(result.retention).toBe("zero-retention");
+  });
+
+  it("should classify as 'zero-retention' when privacy.zeroRetention is true", () => {
+    const result = classifyRetention({
+      privacy: { zeroRetention: true },
+    });
+    expect(result.retention).toBe("zero-retention");
+  });
+
+  it("should classify as 'may-train' when 'training' is mentioned in privacy", () => {
+    const result = classifyRetention({
+      privacy: { policy: "data may be used for training" },
+    });
+    expect(result.retention).toBe("may-train");
+    expect(result.note).toBe("Data may be used for training.");
+  });
+
+  it("should classify as 'may-train' when 'train' is mentioned in privacy", () => {
+    const result = classifyRetention({
+      privacy: { usage: "may train on your data" },
+    });
+    expect(result.retention).toBe("may-train");
+  });
+
+  it("should classify as 'unknown' when no privacy metadata exists", () => {
+    const result = classifyRetention({});
+    expect(result.retention).toBe("unknown");
+    expect(result.note).toBe("Data retention policy unknown.");
+  });
+
+  it("should classify as 'unknown' when privacy object is empty", () => {
+    const result = classifyRetention({ privacy: {} });
+    expect(result.retention).toBe("unknown");
+  });
+
+  it("should use custom privacy note when available", () => {
+    const result = classifyRetention({
+      privacy: { "zero-retention": true, note: "Custom note about retention." },
+    });
+    expect(result.retention).toBe("zero-retention");
+    expect(result.note).toBe("Custom note about retention.");
+  });
+
+  it("should use custom privacy note for may-train models", () => {
+    const result = classifyRetention({
+      privacy: { policy: "training allowed", note: "Custom training note." },
+    });
+    expect(result.retention).toBe("may-train");
+    expect(result.note).toBe("Custom training note.");
+  });
+
+  it("should use custom privacy note for unknown models", () => {
+    const result = classifyRetention({
+      privacy: { note: "Some generic note." },
+    });
+    expect(result.retention).toBe("unknown");
+    expect(result.note).toBe("Some generic note.");
+  });
+
+  it("should check data_policy as a fallback field name", () => {
+    const result = classifyRetention({
+      data_policy: { "zero-retention": true },
+    });
+    expect(result.retention).toBe("zero-retention");
+  });
+
+  it("should prefer privacy over data_policy when both exist", () => {
+    const result = classifyRetention({
+      privacy: { "zero-retention": true },
+      data_policy: { policy: "may train" },
+    });
+    expect(result.retention).toBe("zero-retention");
+  });
+});
+
+/*
+ * Tests for src/auth.ts — fetchFreeModels (T014)
+ *
+ * Verifies that:
+ *   - Fetches from the correct URL
+ *   - Filters models where pricing.input === 0 && pricing.output === 0
+ *   - Classifies data retention correctly
+ *   - Sets providerID to "opencode" for all models
+ *   - Returns sorted with zero-retention models first
+ *   - Throws correct error on network failure
+ *   - Throws correct error on non-200 response
+ *   - Throws correct error on invalid JSON
+ *   - Handles API responses with models in different locations
+ *   - Handles empty results
+ */
+
+describe("auth — fetchFreeModels", () => {
+  /** Helper to create a mock fetch function that returns a successful response. */
+  function createMockFetch(data: any, ok = true, status = 200) {
+    return vi.fn().mockResolvedValue({
+      ok,
+      status,
+      json: async () => data,
+    });
+  }
+
+  // ── URL and basic fetching ──────────────────────────────────────────
+
+  describe("URL and basic fetching", () => {
+    it("should fetch from ZEN_CATALOG_URL", async () => {
+      const mockFetch = createMockFetch([]);
+
+      await fetchFreeModels(mockFetch as any);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch).toHaveBeenCalledWith(ZEN_CATALOG_URL);
+    });
+
+    it("should export the correct ZEN_CATALOG_URL constant", () => {
+      expect(ZEN_CATALOG_URL).toBe("https://opencode.ai/zen/v1/models");
+    });
+
+    it("should export the correct ZEN_FETCH_ERROR constant", () => {
+      expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog");
+      expect(ZEN_FETCH_ERROR).toContain("npx docgen-ai auth login");
+    });
+  });
+
+  // ── Free model filtering ────────────────────────────────────────────
+
+  describe("free model filtering", () => {
+    it("should filter models where pricing.input === 0 && pricing.output === 0", async () => {
+      const mockFetch = createMockFetch([
+        { id: "free-model", name: "Free", pricing: { input: 0, output: 0 } },
+        { id: "paid-model", name: "Paid", pricing: { input: 0.01, output: 0.02 } },
+        { id: "another-free", name: "Another Free", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(2);
+      expect(result.map((m) => m.id)).toEqual(["free-model", "another-free"]);
+    });
+
+    it("should exclude models with only input === 0 but output > 0", async () => {
+      const mockFetch = createMockFetch([
+        { id: "half-free", name: "Half Free", pricing: { input: 0, output: 0.01 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(0);
+    });
+
+    it("should exclude models with only output === 0 but input > 0", async () => {
+      const mockFetch = createMockFetch([
+        { id: "half-free", name: "Half Free", pricing: { input: 0.01, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(0);
+    });
+
+    it("should exclude models without a pricing field", async () => {
+      const mockFetch = createMockFetch([
+        { id: "no-pricing", name: "No Pricing" },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(0);
+    });
+
+    it("should handle empty model arrays", async () => {
+      const mockFetch = createMockFetch([]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(0);
+    });
+  });
+
+  // ── Data retention classification ───────────────────────────────────
+
+  describe("data retention classification", () => {
+    it("should classify zero-retention models correctly", async () => {
+      const mockFetch = createMockFetch([
+        {
+          id: "safe-model",
+          name: "Safe Model",
+          pricing: { input: 0, output: 0 },
+          privacy: { "zero-retention": true },
+        },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.dataRetention).toBe("zero-retention");
+    });
+
+    it("should classify may-train models correctly", async () => {
+      const mockFetch = createMockFetch([
+        {
+          id: "train-model",
+          name: "Train Model",
+          pricing: { input: 0, output: 0 },
+          privacy: { policy: "data used for training" },
+        },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.dataRetention).toBe("may-train");
+    });
+
+    it("should classify unknown retention models correctly", async () => {
+      const mockFetch = createMockFetch([
+        {
+          id: "unknown-model",
+          name: "Unknown Model",
+          pricing: { input: 0, output: 0 },
+        },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.dataRetention).toBe("unknown");
+    });
+  });
+
+  // ── Provider ID mapping ─────────────────────────────────────────────
+
+  describe("provider ID mapping", () => {
+    it("should set providerID to 'opencode' for all models", async () => {
+      const mockFetch = createMockFetch([
+        { id: "model-a", name: "A", pricing: { input: 0, output: 0 } },
+        { id: "model-b", name: "B", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(2);
+      result.forEach((m) => {
+        expect(m.providerID).toBe("opencode");
+      });
+    });
+  });
+
+  // ── Model field mapping ─────────────────────────────────────────────
+
+  describe("model field mapping", () => {
+    it("should map id field correctly", async () => {
+      const mockFetch = createMockFetch([
+        { id: "gpt-5-nano", name: "GPT-5 Nano", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result[0]!.id).toBe("gpt-5-nano");
+    });
+
+    it("should fall back to model_id when id is missing", async () => {
+      const mockFetch = createMockFetch([
+        { model_id: "alt-id", name: "Alt", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result[0]!.id).toBe("alt-id");
+    });
+
+    it("should fall back to display_name when name is missing", async () => {
+      const mockFetch = createMockFetch([
+        { id: "test", display_name: "Display Name", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result[0]!.name).toBe("Display Name");
+    });
+
+    it("should fall back to id for name when both name and display_name are missing", async () => {
+      const mockFetch = createMockFetch([
+        { id: "fallback-id", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result[0]!.name).toBe("fallback-id");
+    });
+  });
+
+  // ── Sorting ─────────────────────────────────────────────────────────
+
+  describe("sorting", () => {
+    it("should sort zero-retention models first", async () => {
+      const mockFetch = createMockFetch([
+        { id: "unknown", name: "Unknown", pricing: { input: 0, output: 0 } },
+        { id: "may-train", name: "May Train", pricing: { input: 0, output: 0 }, privacy: { policy: "training" } },
+        { id: "safe", name: "Safe", pricing: { input: 0, output: 0 }, privacy: { "zero-retention": true } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(3);
+      expect(result[0]!.id).toBe("safe");
+      expect(result[0]!.dataRetention).toBe("zero-retention");
+      expect(result[1]!.id).toBe("may-train");
+      expect(result[1]!.dataRetention).toBe("may-train");
+      expect(result[2]!.id).toBe("unknown");
+      expect(result[2]!.dataRetention).toBe("unknown");
+    });
+
+    it("should maintain relative order within the same retention category", async () => {
+      const mockFetch = createMockFetch([
+        { id: "safe-b", name: "Safe B", pricing: { input: 0, output: 0 }, privacy: { "zero-retention": true } },
+        { id: "safe-a", name: "Safe A", pricing: { input: 0, output: 0 }, privacy: { "zero-retention": true } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(2);
+      // Both are zero-retention; original order should be preserved.
+      expect(result[0]!.id).toBe("safe-b");
+      expect(result[1]!.id).toBe("safe-a");
+    });
+  });
+
+  // ── API response formats ────────────────────────────────────────────
+
+  describe("API response formats", () => {
+    it("should handle top-level array response", async () => {
+      const mockFetch = createMockFetch([
+        { id: "model-1", name: "Model 1", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.id).toBe("model-1");
+    });
+
+    it("should handle { models: [...] } response", async () => {
+      const mockFetch = createMockFetch({
+        models: [
+          { id: "model-1", name: "Model 1", pricing: { input: 0, output: 0 } },
+        ],
+      });
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.id).toBe("model-1");
+    });
+
+    it("should handle { data: [...] } response", async () => {
+      const mockFetch = createMockFetch({
+        data: [
+          { id: "model-1", name: "Model 1", pricing: { input: 0, output: 0 } },
+        ],
+      });
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.id).toBe("model-1");
+    });
+
+    it("should return empty array for unrecognized response shape", async () => {
+      const mockFetch = createMockFetch({ something: "else" });
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(0);
+    });
+  });
+
+  // ── Error handling ──────────────────────────────────────────────────
+
+  describe("error handling", () => {
+    it("should throw ZEN_FETCH_ERROR on network failure", async () => {
+      const mockFetch = vi.fn().mockRejectedValue(new Error("Network error"));
+
+      await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
+        ZEN_FETCH_ERROR,
+      );
+    });
+
+    it("should throw ZEN_FETCH_ERROR on non-200 response", async () => {
+      const mockFetch = createMockFetch({}, false, 500);
+
+      await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
+        ZEN_FETCH_ERROR,
+      );
+    });
+
+    it("should throw ZEN_FETCH_ERROR on 404 response", async () => {
+      const mockFetch = createMockFetch({}, false, 404);
+
+      await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
+        ZEN_FETCH_ERROR,
+      );
+    });
+
+    it("should throw ZEN_FETCH_ERROR on invalid JSON response", async () => {
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => {
+          throw new SyntaxError("Unexpected token");
+        },
+      });
+
+      await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
+        ZEN_FETCH_ERROR,
+      );
+    });
+
+    it("should include the correct error message text", async () => {
+      const mockFetch = vi.fn().mockRejectedValue(new Error("timeout"));
+
+      await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
+        "Could not reach OpenCode Zen model catalog",
+      );
+    });
+
+    it("should mention the auth login command in the error message", async () => {
+      const mockFetch = vi.fn().mockRejectedValue(new Error("timeout"));
+
+      await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
+        "npx docgen-ai auth login",
+      );
+    });
+  });
+
+  // ── FreeModelInfo shape ─────────────────────────────────────────────
+
+  describe("FreeModelInfo shape", () => {
+    it("should return objects matching the FreeModelInfo interface", async () => {
+      const mockFetch = createMockFetch([
+        {
+          id: "gpt-5-nano",
+          name: "GPT-5 Nano",
+          pricing: { input: 0, output: 0 },
+          privacy: { "zero-retention": true, note: "Safe for proprietary code." },
+        },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(1);
+      const model = result[0]!;
+      expect(model).toHaveProperty("id", "gpt-5-nano");
+      expect(model).toHaveProperty("name", "GPT-5 Nano");
+      expect(model).toHaveProperty("providerID", "opencode");
+      expect(model).toHaveProperty("dataRetention", "zero-retention");
+      expect(model).toHaveProperty("retentionNote", "Safe for proprietary code.");
+    });
+
+    it("should produce valid FreeModelInfo with all retention types", async () => {
+      const mockFetch = createMockFetch([
+        { id: "a", name: "A", pricing: { input: 0, output: 0 }, privacy: { "zero-retention": true } },
+        { id: "b", name: "B", pricing: { input: 0, output: 0 }, privacy: { policy: "training data" } },
+        { id: "c", name: "C", pricing: { input: 0, output: 0 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(3);
+      expect(result.map((m) => m.dataRetention)).toEqual([
+        "zero-retention",
+        "may-train",
+        "unknown",
+      ]);
+    });
+  });
+
+  // ── Integration-style tests ─────────────────────────────────────────
+
+  describe("integration scenarios", () => {
+    it("should handle a realistic Zen catalog response", async () => {
+      const mockFetch = createMockFetch({
+        models: [
+          {
+            id: "gpt-5-nano",
+            name: "GPT-5 Nano",
+            pricing: { input: 0, output: 0 },
+            privacy: { "zero-retention": true, note: "Zero data retention." },
+          },
+          {
+            id: "claude-4-haiku",
+            name: "Claude 4 Haiku",
+            pricing: { input: 0.25, output: 1.25 },
+            privacy: { "zero-retention": true },
+          },
+          {
+            id: "kimi-k2.5",
+            name: "Kimi K2.5",
+            pricing: { input: 0, output: 0 },
+            privacy: { policy: "data may be used for training" },
+          },
+          {
+            id: "deepseek-r2",
+            name: "DeepSeek R2",
+            pricing: { input: 0, output: 0 },
+          },
+        ],
+      });
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      // Should only include free models (3 out of 4).
+      expect(result).toHaveLength(3);
+
+      // Should be sorted: zero-retention first, then may-train, then unknown.
+      expect(result[0]!.id).toBe("gpt-5-nano");
+      expect(result[0]!.dataRetention).toBe("zero-retention");
+      expect(result[0]!.retentionNote).toBe("Zero data retention.");
+
+      expect(result[1]!.id).toBe("kimi-k2.5");
+      expect(result[1]!.dataRetention).toBe("may-train");
+
+      expect(result[2]!.id).toBe("deepseek-r2");
+      expect(result[2]!.dataRetention).toBe("unknown");
+
+      // All should have providerID = "opencode".
+      result.forEach((m) => expect(m.providerID).toBe("opencode"));
+    });
+
+    it("should handle catalog with only paid models", async () => {
+      const mockFetch = createMockFetch([
+        { id: "pro-1", name: "Pro 1", pricing: { input: 1, output: 2 } },
+        { id: "pro-2", name: "Pro 2", pricing: { input: 3, output: 4 } },
+      ]);
+
+      const result = await fetchFreeModels(mockFetch as any);
+
+      expect(result).toHaveLength(0);
+    });
+  });
+});
+
+/*
  * Tests for src/auth.ts — renderAndWait (T013 helper)
  *
  * Verifies that:
@@ -1202,7 +1771,7 @@ describe("auth — handleFreeModelSelection", () => {
     expect(capturedModels).toEqual(testModels);
   });
 
-  it("should use fallback models when none provided", async () => {
+  it("should use fetchFreeModels when no models provided", async () => {
     const { render: mockRender } = await import("ink");
     let capturedModels: FreeModelInfo[] = [];
     vi.mocked(mockRender).mockImplementation((element: any) => {
@@ -1217,13 +1786,31 @@ describe("auth — handleFreeModelSelection", () => {
       } as any;
     });
 
-    const client = {};
-    const result = await handleFreeModelSelection(client);
+    // Mock globalThis.fetch to simulate the Zen catalog response.
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          id: "gpt-5-nano",
+          name: "GPT-5 Nano",
+          pricing: { input: 0, output: 0 },
+          privacy: { "zero-retention": true },
+        },
+      ],
+    }) as any;
 
-    // Fallback should include at least one model (gpt-5-nano).
-    expect(capturedModels.length).toBeGreaterThan(0);
-    expect(result.providerID).toBe("opencode");
-    expect(result.modelID).toBe("gpt-5-nano");
+    try {
+      const client = {};
+      const result = await handleFreeModelSelection(client);
+
+      // Should have fetched models from the Zen catalog.
+      expect(capturedModels.length).toBeGreaterThan(0);
+      expect(result.providerID).toBe("opencode");
+      expect(result.modelID).toBe("gpt-5-nano");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("should return a valid ModelSelection shape", async () => {
@@ -1272,6 +1859,9 @@ describe("auth — handleFirstRun", () => {
    * Helper to set up the ink render mock so that:
    *   - The first render call simulates AuthPrompt choosing `authChoice`.
    *   - Subsequent render calls simulate sub-flow components.
+   *
+   * Also mocks globalThis.fetch for free model flows so fetchFreeModels()
+   * returns a predictable response without hitting the network.
    */
   async function setupMocks(authChoice: string) {
     let renderCallIndex = 0;
@@ -1306,6 +1896,20 @@ describe("auth — handleFirstRun", () => {
         waitUntilExit: () => Promise.resolve(),
       } as any;
     });
+
+    // Mock globalThis.fetch so fetchFreeModels() returns a predictable
+    // response (needed for the "free" flow which now calls fetchFreeModels).
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          id: "gpt-5-nano",
+          name: "GPT-5 Nano",
+          pricing: { input: 0, output: 0 },
+          privacy: { "zero-retention": true },
+        },
+      ],
+    } as any);
   }
 
   // ── Exit flow ──────────────────────────────────────────────────────

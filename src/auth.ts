@@ -92,6 +92,141 @@ export async function savePreferences(
   await writeFile(filePath, JSON.stringify(prefs, null, 2) + "\n", "utf-8");
 }
 
+// ── Free Model Fetching ────────────────────────────────────────────────
+
+/** URL for the OpenCode Zen model catalog. */
+export const ZEN_CATALOG_URL = "https://opencode.ai/zen/v1/models";
+
+/** Error message when the Zen catalog is unreachable. */
+export const ZEN_FETCH_ERROR =
+  "Could not reach OpenCode Zen model catalog. Check your internet connection, or log in with an existing provider: npx docgen-ai auth login";
+
+/**
+ * Classify a model's data retention policy from its privacy metadata.
+ *
+ * - If a "zero-retention" field exists (truthy) → `"zero-retention"`
+ * - If "training" is mentioned in any privacy-related string → `"may-train"`
+ * - Otherwise → `"unknown"`
+ *
+ * @internal
+ */
+export function classifyRetention(
+  model: Record<string, any>,
+): { retention: FreeModelInfo["dataRetention"]; note: string } {
+  const privacy = model.privacy ?? model.data_policy ?? {};
+
+  // Check for a zero-retention indicator.
+  if (
+    privacy["zero-retention"] ||
+    privacy["zero_retention"] ||
+    privacy.zeroRetention
+  ) {
+    return {
+      retention: "zero-retention",
+      note:
+        typeof privacy.note === "string"
+          ? privacy.note
+          : "Zero data retention policy.",
+    };
+  }
+
+  // Check for training mentions in any privacy/policy string values.
+  const privacyStr = JSON.stringify(privacy).toLowerCase();
+  if (privacyStr.includes("training") || privacyStr.includes("train")) {
+    return {
+      retention: "may-train",
+      note:
+        typeof privacy.note === "string"
+          ? privacy.note
+          : "Data may be used for training.",
+    };
+  }
+
+  return {
+    retention: "unknown",
+    note:
+      typeof privacy.note === "string"
+        ? privacy.note
+        : "Data retention policy unknown.",
+  };
+}
+
+/**
+ * Fetch free models from the OpenCode Zen model catalog.
+ *
+ * 1. Fetches from `https://opencode.ai/zen/v1/models` using the global `fetch` API.
+ * 2. Filters models where `pricing.input === 0 && pricing.output === 0`.
+ * 3. Classifies each model's data retention from privacy metadata.
+ * 4. Maps to `FreeModelInfo[]` with `providerID` always `"opencode"`.
+ * 5. Returns sorted with zero-retention models first.
+ *
+ * @param fetchFn — Override for the fetch function (used in tests).
+ *
+ * Reference: FR-024, FR-025, plan.md lines 216-233.
+ */
+export async function fetchFreeModels(
+  fetchFn: typeof globalThis.fetch = globalThis.fetch,
+): Promise<FreeModelInfo[]> {
+  let response: Response;
+  try {
+    response = await fetchFn(ZEN_CATALOG_URL);
+  } catch {
+    throw new Error(ZEN_FETCH_ERROR);
+  }
+
+  if (!response.ok) {
+    throw new Error(ZEN_FETCH_ERROR);
+  }
+
+  let data: any;
+  try {
+    data = await response.json();
+  } catch {
+    throw new Error(ZEN_FETCH_ERROR);
+  }
+
+  // The API may return models at the top level as an array, or nested under a key.
+  const models: any[] = Array.isArray(data)
+    ? data
+    : Array.isArray(data.models)
+      ? data.models
+      : Array.isArray(data.data)
+        ? data.data
+        : [];
+
+  // Filter to free models (pricing.input === 0 && pricing.output === 0).
+  const freeModels = models.filter((m: any) => {
+    const pricing = m.pricing ?? {};
+    return pricing.input === 0 && pricing.output === 0;
+  });
+
+  // Map to FreeModelInfo[].
+  const result: FreeModelInfo[] = freeModels.map((m: any) => {
+    const { retention, note } = classifyRetention(m);
+    return {
+      id: (m.id ?? m.model_id ?? "") as string,
+      name: (m.name ?? m.display_name ?? m.id ?? "") as string,
+      providerID: "opencode",
+      dataRetention: retention,
+      retentionNote: note,
+    };
+  });
+
+  // Sort: zero-retention first, then may-train, then unknown.
+  const retentionOrder: Record<string, number> = {
+    "zero-retention": 0,
+    "may-train": 1,
+    unknown: 2,
+  };
+  result.sort(
+    (a, b) =>
+      (retentionOrder[a.dataRetention] ?? 2) -
+      (retentionOrder[b.dataRetention] ?? 2),
+  );
+
+  return result;
+}
+
 // ── API Key Injection ──────────────────────────────────────────────────
 
 /**
@@ -331,15 +466,14 @@ export async function handleOAuthFlow(
 /**
  * Handle the "free models" sub-flow of the first-run prompt.
  *
- * Placeholder implementation — the full free model fetching will be
- * implemented in T014 (`fetchFreeModels()`). For now, this renders the
- * `FreeModelPicker` with a provided list of models and returns the
- * user's selection as a `ModelSelection`.
+ * Fetches free models from the OpenCode Zen catalog via `fetchFreeModels()`,
+ * renders the `FreeModelPicker` with the results, and returns the user's
+ * selection as a `ModelSelection`.
  *
- * @param client — OpenCode SDK client instance (unused for now; T014 will
- *   use it to fetch models from the Zen catalog).
- * @param models — Optional list of free models (used for testing; T014 will
- *   provide dynamic fetching).
+ * @param client — OpenCode SDK client instance (unused; models are fetched
+ *   from the public Zen catalog).
+ * @param models — Optional list of free models (used for testing to skip
+ *   the network fetch).
  * @returns A `ModelSelection` with the chosen free model.
  *
  * Reference: FR-024, FR-025, plan.md lines 180-195.
@@ -348,17 +482,8 @@ export async function handleFreeModelSelection(
   _client: any,
   models?: FreeModelInfo[],
 ): Promise<ModelSelection> {
-  // When fetchFreeModels() is implemented in T014, this will call it.
-  // For now, use the provided models or a hardcoded fallback.
-  const availableModels: FreeModelInfo[] = models ?? [
-    {
-      id: "gpt-5-nano",
-      name: "GPT-5 Nano",
-      providerID: "opencode",
-      dataRetention: "zero-retention",
-      retentionNote: "Zero data retention policy.",
-    },
-  ];
+  // Use provided models (for testing) or fetch dynamically from the Zen catalog.
+  const availableModels: FreeModelInfo[] = models ?? await fetchFreeModels();
 
   const selectedModel = await renderAndWait<FreeModelInfo>((resolve) =>
     React.createElement(FreeModelPicker, {
