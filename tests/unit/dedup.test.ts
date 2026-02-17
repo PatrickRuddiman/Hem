@@ -8,6 +8,7 @@ import {
   extractConcepts,
   parseSections,
   embedSections,
+  findDuplicates,
 } from "../../src/dedup.js";
 import type { DedupIndex } from "../../src/dedup.js";
 import type { DocumentationPage } from "../../src/types.js";
@@ -714,6 +715,268 @@ describe("dedup", () => {
       dedupIndex = await createDedupIndex(tempDir);
 
       await expect(embedSections(dedupIndex, [])).resolves.toBeUndefined();
+    });
+  });
+
+  // ── findDuplicates ──────────────────────────────────────────────────
+
+  describe("findDuplicates", () => {
+    let dedupIndex: DedupIndex;
+
+    afterEach(async () => {
+      if (dedupIndex) {
+        await cleanupIndex(dedupIndex.tempDir);
+      }
+    });
+
+    /** Helper to create a minimal DocumentationPage. */
+    function makePage(
+      topicId: string,
+      content: string,
+      outputPath = "test.md",
+    ): DocumentationPage {
+      return {
+        topicId,
+        title: `Page ${topicId}`,
+        content,
+        outputPath,
+        sections: [],
+        relatedFiles: [],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+      };
+    }
+
+    it("should return empty array when no duplicates exist", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const pages = [
+        makePage("page-a", "## Alpha\n\nUnique content about alpha topic.\n"),
+        makePage("page-b", "## Beta\n\nCompletely different content about beta.\n"),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      // With hash-based vectors, different content should not match at > 0.85
+      expect(duplicates).toEqual([]);
+    });
+
+    it("should detect identical content across different pages", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const sharedContent = "The UserService handles user creation and authentication workflows.";
+      const pages = [
+        makePage(
+          "page-a",
+          `## Overview\n\n${sharedContent}\n`,
+        ),
+        makePage(
+          "page-b",
+          `## Overview\n\n${sharedContent}\n`,
+        ),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      expect(duplicates.length).toBeGreaterThan(0);
+      // Should have sections from both pages
+      const allPageIds = duplicates.flatMap((d) =>
+        d.sections.map((s) => s.pageId),
+      );
+      expect(allPageIds).toContain("page-a");
+      expect(allPageIds).toContain("page-b");
+    });
+
+    it("should not flag sections from the same page as duplicates", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const sharedContent = "The UserService manages all user-related operations.";
+      const pages = [
+        makePage(
+          "page-a",
+          `## Section One\n\n${sharedContent}\n\n## Section Two\n\n${sharedContent}\n`,
+        ),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      // Same-page duplicates should be excluded
+      expect(duplicates).toEqual([]);
+    });
+
+    it("should group duplicates by shared concept", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      // Both sections discuss UserService (PascalCase concept)
+      const pages = [
+        makePage(
+          "page-a",
+          "## Auth\n\nThe UserService handles authentication flows.\n",
+        ),
+        makePage(
+          "page-b",
+          "## Auth\n\nThe UserService handles authentication flows.\n",
+        ),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      expect(duplicates.length).toBeGreaterThan(0);
+      // At least one cluster should reference UserService as a concept
+      const conceptNames = duplicates.map((d) => d.concept);
+      expect(
+        conceptNames.some(
+          (c) => c === "UserService" || c === "auth",
+        ),
+      ).toBe(true);
+    });
+
+    it("should return sections with pageId, sectionId, and content", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const content = "Identical explanation of the DataModel entity.";
+      const pages = [
+        makePage("page-a", `## Model\n\n${content}\n`),
+        makePage("page-b", `## Model\n\n${content}\n`),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      expect(duplicates.length).toBeGreaterThan(0);
+      for (const cluster of duplicates) {
+        for (const section of cluster.sections) {
+          expect(section).toHaveProperty("pageId");
+          expect(section).toHaveProperty("sectionId");
+          expect(section).toHaveProperty("content");
+          expect(typeof section.pageId).toBe("string");
+          expect(typeof section.sectionId).toBe("string");
+          expect(typeof section.content).toBe("string");
+        }
+      }
+    });
+
+    it("should handle pages with no sections (no-op)", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const pages = [
+        makePage("page-a", "# Just a title\n\nNo H2 sections here.\n"),
+        makePage("page-b", "# Another title\n\nAlso no H2 sections.\n"),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      expect(duplicates).toEqual([]);
+    });
+
+    it("should handle empty pages array", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const duplicates = await findDuplicates(dedupIndex, []);
+
+      expect(duplicates).toEqual([]);
+    });
+
+    it("should only include clusters with sections from at least 2 different pages", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const content = "The AuthService validates tokens and sessions.";
+      const pages = [
+        makePage("page-a", `## Auth\n\n${content}\n`),
+        makePage("page-b", `## Auth\n\n${content}\n`),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      for (const cluster of duplicates) {
+        const uniquePages = new Set(cluster.sections.map((s) => s.pageId));
+        expect(uniquePages.size).toBeGreaterThanOrEqual(2);
+      }
+    });
+
+    it("should detect duplicates across three pages with identical sections", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const content = "The ConfigService loads environment variables and parses configuration files.";
+      const pages = [
+        makePage("page-a", `## Config\n\n${content}\n`),
+        makePage("page-b", `## Config\n\n${content}\n`),
+        makePage("page-c", `## Config\n\n${content}\n`),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      expect(duplicates.length).toBeGreaterThan(0);
+      // At least one cluster should have sections from all 3 pages
+      const maxPages = Math.max(
+        ...duplicates.map(
+          (d) => new Set(d.sections.map((s) => s.pageId)).size,
+        ),
+      );
+      expect(maxPages).toBe(3);
+    });
+
+    it("should use section heading as fallback concept when no shared concepts exist", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      // Content with no extractable concepts (no PascalCase, camelCase, backticks, or multi-word capitalised terms)
+      const content = "a simple explanation of how things work in this system with no special terms.";
+      const pages = [
+        makePage("page-a", `## Details\n\n${content}\n`),
+        makePage("page-b", `## Details\n\n${content}\n`),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      expect(duplicates.length).toBeGreaterThan(0);
+      // The concept should be the section id (heading slug) since there are no shared concepts
+      const concepts = duplicates.map((d) => d.concept);
+      expect(concepts).toContain("details");
+    });
+
+    it("should handle mixed pages — some with duplicates, some without", async () => {
+      const tempDir = makeTempDir();
+      dedupIndex = await createDedupIndex(tempDir);
+
+      const sharedContent = "The LoggingService records all application events.";
+      const pages = [
+        makePage("page-a", `## Logging\n\n${sharedContent}\n`),
+        makePage("page-b", `## Logging\n\n${sharedContent}\n`),
+        makePage(
+          "page-c",
+          "## Database\n\nThe database layer uses connection pooling.\n",
+        ),
+      ];
+
+      await embedSections(dedupIndex, pages);
+      const duplicates = await findDuplicates(dedupIndex, pages);
+
+      // Should find duplicates between page-a and page-b
+      expect(duplicates.length).toBeGreaterThan(0);
+      const pagesInClusters = new Set(
+        duplicates.flatMap((d) => d.sections.map((s) => s.pageId)),
+      );
+      expect(pagesInClusters.has("page-a")).toBe(true);
+      expect(pagesInClusters.has("page-b")).toBe(true);
     });
   });
 });

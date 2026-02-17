@@ -343,6 +343,139 @@ export function parseSections(page: DocumentationPage): PageSection[] {
   return sections;
 }
 
+// ── Duplicate Detection ─────────────────────────────────────────────────
+
+/** A cluster of sections that discuss the same concept across different pages. */
+export interface DuplicateCluster {
+  /** The shared concept name. */
+  concept: string;
+  /** All sections that discuss this concept across different pages. */
+  sections: Array<{
+    pageId: string;
+    sectionId: string;
+    content: string;
+  }>;
+}
+
+/**
+ * Detects duplicate concepts across documentation pages by querying the
+ * Vectra index for similar sections.
+ *
+ * For each section across all pages, queries the index for the top 5
+ * similar sections. Matches from the **same** page are discarded, and
+ * only cross-page matches with a similarity score > 0.85 are kept.
+ * Duplicate pairs are then grouped by shared concept: if two similar
+ * sections share at least one concept, they are clustered together under
+ * that concept.
+ *
+ * @param dedupIndex - The dedup index returned by `createDedupIndex()`.
+ * @param pages      - The documentation pages (with sections populated
+ *                     by `embedSections()`).
+ * @returns An array of `DuplicateCluster` objects, one per shared concept.
+ *
+ * Reference: FR-009, plan.md line 281.
+ */
+export async function findDuplicates(
+  dedupIndex: DedupIndex,
+  pages: DocumentationPage[],
+): Promise<DuplicateCluster[]> {
+  /** Minimum cosine similarity to consider two sections as duplicates. */
+  const SIMILARITY_THRESHOLD = 0.85;
+  /** Maximum number of similar results to retrieve per query. */
+  const TOP_K = 5;
+
+  // Build a lookup map: sectionVectorId → { pageId, sectionId, content, concepts }
+  const sectionMap = new Map<
+    string,
+    {
+      pageId: string;
+      sectionId: string;
+      content: string;
+      concepts: string[];
+    }
+  >();
+
+  for (const page of pages) {
+    for (const section of page.sections) {
+      if (section.vectorId) {
+        sectionMap.set(section.vectorId, {
+          pageId: page.topicId,
+          sectionId: section.id,
+          content: section.content,
+          concepts: section.concepts,
+        });
+      }
+    }
+  }
+
+  // Track duplicate pairs per concept to avoid duplicates.
+  // Key: concept name, Value: Set of section vectorIds that discuss it.
+  const conceptSections = new Map<string, Set<string>>();
+
+  // Query each section against the index and collect cross-page matches.
+  for (const [vectorId, sectionInfo] of sectionMap) {
+    const results = await dedupIndex.query(sectionInfo.content, TOP_K);
+
+    for (const result of results) {
+      // Skip self-match
+      if (result.id === vectorId) continue;
+
+      // Skip same-page matches
+      const matchInfo = sectionMap.get(result.id);
+      if (!matchInfo) continue;
+      if (matchInfo.pageId === sectionInfo.pageId) continue;
+
+      // Skip low similarity
+      if (result.score < SIMILARITY_THRESHOLD) continue;
+
+      // Find shared concepts between the two sections
+      const sharedConcepts = sectionInfo.concepts.filter((c) =>
+        matchInfo.concepts.includes(c),
+      );
+
+      // If no shared concepts, use the section heading as the concept name
+      // (the sections are similar but don't share an extracted concept).
+      const conceptKeys =
+        sharedConcepts.length > 0 ? sharedConcepts : [sectionInfo.sectionId];
+
+      for (const concept of conceptKeys) {
+        if (!conceptSections.has(concept)) {
+          conceptSections.set(concept, new Set<string>());
+        }
+        const sectionSet = conceptSections.get(concept)!;
+        sectionSet.add(vectorId);
+        sectionSet.add(result.id);
+      }
+    }
+  }
+
+  // Build the result clusters
+  const clusters: DuplicateCluster[] = [];
+
+  for (const [concept, vectorIds] of conceptSections) {
+    const sections: DuplicateCluster["sections"] = [];
+
+    for (const vid of vectorIds) {
+      const info = sectionMap.get(vid);
+      if (info) {
+        sections.push({
+          pageId: info.pageId,
+          sectionId: info.sectionId,
+          content: info.content,
+        });
+      }
+    }
+
+    // Only include clusters with sections from at least 2 different pages
+    const uniquePages = new Set(sections.map((s) => s.pageId));
+    if (uniquePages.size >= 2) {
+      clusters.push({ concept, sections });
+    }
+  }
+
+  return clusters;
+}
+
 // ── Section Embedding ───────────────────────────────────────────────────
 
 /**
