@@ -1,17 +1,29 @@
 /**
- * Destination directory management for docgen-ai.
+ * Destination directory management and structural document generation
+ * for docgen-ai.
  *
  * Provides utilities for safely creating and resolving output paths
- * within the destination directory. All writes are strictly confined
- * to the destination directory to ensure source files are never
- * modified (US2 safety guarantee).
+ * within the destination directory, plus generators for the navigation
+ * documents that tie all documentation pages into a coherent hierarchy:
+ *   - Table of contents (`index.md`)
+ *   - Architecture overview (`architecture.md`) — see T039
+ *   - Topic index (`topic-index.md`) — see T040
  *
- * Reference: spec.md US2, data-model.md, FR-007.
+ * All writes are strictly confined to the destination directory to
+ * ensure source files are never modified (US2 safety guarantee).
+ *
+ * Reference: spec.md US2 & US6, data-model.md, FR-007, FR-010,
+ *            contracts/cli-interface.md lines 44-63.
  */
 
 import { resolve, join, normalize, relative } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { isPathWithin } from "./discovery.js";
+import type {
+  DocumentationPlan,
+  DocumentationPage,
+  HierarchyNode,
+} from "./types.js";
 
 /**
  * Ensures the destination directory and its standard subdirectories
@@ -93,4 +105,145 @@ export function validateDestinationPath(
         `Destination files will be excluded from scanning.`,
     );
   }
+}
+
+// ── Table of Contents ─────────────────────────────────────────────────
+
+/**
+ * Renders a hierarchy node and its children as a nested Markdown list.
+ *
+ * Each node with an `outputPath` is rendered as a link; nodes without
+ * an `outputPath` are rendered as plain text headings. Failed/missing
+ * pages are annotated with a "(not generated)" note.
+ *
+ * @param node - The hierarchy node to render.
+ * @param pages - All generated documentation pages (for status lookup).
+ * @param indent - Current indentation depth (0 = top level).
+ * @returns Lines of Markdown text for this subtree.
+ */
+function renderHierarchyNode(
+  node: HierarchyNode,
+  pages: DocumentationPage[],
+  indent: number,
+): string[] {
+  const lines: string[] = [];
+  const prefix = "  ".repeat(indent);
+  const page = pages.find((p) => p.outputPath === node.outputPath);
+
+  if (node.outputPath) {
+    const description = page?.title
+      ? ` — ${page.title}`
+      : "";
+    const failedNote =
+      page && page.status === "failed" ? " *(not generated)*" : "";
+    const missingNote =
+      !page && node.outputPath ? " *(not generated)*" : "";
+    lines.push(
+      `${prefix}- [${node.label}](./${node.outputPath})${description}${failedNote}${missingNote}`,
+    );
+  } else {
+    // Non-leaf node with no doc page — render as bold text.
+    lines.push(`${prefix}- **${node.label}**`);
+  }
+
+  for (const child of node.children) {
+    lines.push(...renderHierarchyNode(child, pages, indent + 1));
+  }
+
+  return lines;
+}
+
+/**
+ * Generates the Markdown content for the table of contents (`index.md`).
+ *
+ * Traverses the `HierarchyNode` tree from the `DocumentationPlan` and
+ * produces a navigable index with:
+ *   - H1 title (`{projectName} Documentation`)
+ *   - Brief intro paragraph
+ *   - Link to `architecture.md`
+ *   - Link to `topic-index.md`
+ *   - Nested list structure following the hierarchy tree:
+ *     "Features" section with links to each feature page,
+ *     "Layers" section with links to each layer page
+ *   - Each link includes the page title and a brief one-line description
+ *   - Failed/missing pages are marked with a note
+ *   - All links use relative paths (e.g., `./features/user.md`)
+ *
+ * @param plan - The documentation plan containing the hierarchy tree.
+ * @param pages - All generated documentation pages.
+ * @returns The full Markdown content for `index.md`.
+ *
+ * Reference: FR-010, contracts/cli-interface.md lines 44-63.
+ */
+export function generateTableOfContents(
+  plan: DocumentationPlan,
+  pages: DocumentationPage[],
+): string {
+  const lines: string[] = [];
+
+  // H1 title
+  lines.push(`# ${plan.title} Documentation`);
+  lines.push("");
+
+  // Intro paragraph
+  const successCount = pages.filter(
+    (p) => p.status !== "failed",
+  ).length;
+  lines.push(
+    `This documentation covers ${plan.totalFiles} source files across ${successCount} documentation pages.`,
+  );
+  lines.push("");
+
+  // Navigation links to companion structural documents
+  lines.push("## Quick Navigation");
+  lines.push("");
+  lines.push(
+    "- [Architecture Overview](./architecture.md) — High-level system design and component interactions",
+  );
+  lines.push(
+    "- [Topic Index](./topic-index.md) — Alphabetical index of all concepts and topics",
+  );
+  lines.push("");
+
+  // Hierarchy tree
+  lines.push("## Contents");
+  lines.push("");
+
+  // Render the root node's children (the root itself is just a container)
+  const root = plan.hierarchy;
+  if (root.children.length > 0) {
+    for (const child of root.children) {
+      lines.push(...renderHierarchyNode(child, pages, 0));
+    }
+  } else {
+    // Flat fallback: if the hierarchy is flat, render topics directly
+    for (const topic of plan.groups) {
+      const page = pages.find((p) => p.topicId === topic.id);
+      const failedNote =
+        page && page.status === "failed" ? " *(not generated)*" : "";
+      const missingNote = !page ? " *(not generated)*" : "";
+      lines.push(
+        `- [${topic.title}](./${topic.outputPath})${failedNote}${missingNote}`,
+      );
+    }
+  }
+
+  lines.push("");
+
+  return lines.join("\n");
+}
+
+/**
+ * Writes the table of contents to `{destinationPath}/index.md`.
+ *
+ * @param destinationPath - Path to the destination directory.
+ * @param content - The Markdown content to write.
+ */
+export async function writeTableOfContents(
+  destinationPath: string,
+  content: string,
+): Promise<void> {
+  const absoluteDestination = resolve(destinationPath);
+  const outputPath = join(absoluteDestination, "index.md");
+  await writeFile(outputPath, content, "utf-8");
 }

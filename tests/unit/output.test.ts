@@ -1,14 +1,23 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, rm, stat, readFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import {
   ensureDestinationDir,
   resolveOutputPath,
   validateDestinationPath,
+  generateTableOfContents,
+  writeTableOfContents,
 } from "../../src/output.js";
+import type {
+  DocumentationPlan,
+  DocumentationPage,
+  HierarchyNode,
+  FileGroup,
+  PlannedTopic,
+} from "../../src/types.js";
 
 /*
- * Tests for src/output.ts (T028)
+ * Tests for src/output.ts (T028, T038)
  *
  * Verifies:
  *   - ensureDestinationDir() creates destination + features/ + layers/ subdirs
@@ -19,6 +28,10 @@ import {
  *   - resolveOutputPath() rejects paths with ".." traversal
  *   - validateDestinationPath() logs when destination is inside source
  *   - validateDestinationPath() stays silent when destination is outside source
+ *   - generateTableOfContents() produces correct Markdown structure from hierarchy
+ *   - generateTableOfContents() marks failed/missing pages
+ *   - generateTableOfContents() handles flat hierarchy fallback
+ *   - writeTableOfContents() writes content to index.md in destination
  */
 
 // ── Test fixture paths ───────────────────────────────────────────────────
@@ -274,6 +287,347 @@ describe("output", () => {
       expect(logSpy.mock.calls[0][0]).toContain("inside source");
 
       logSpy.mockRestore();
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // generateTableOfContents
+  // ────────────────────────────────────────────────────────────────────
+  describe("generateTableOfContents", () => {
+    // Shared helpers to build test fixtures
+    function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
+      return {
+        topicId: "topic-1",
+        title: "Test Page",
+        content: "# Test\n\nContent here.",
+        outputPath: "features/test.md",
+        sections: [],
+        relatedFiles: ["src/test.ts"],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+        ...overrides,
+      };
+    }
+
+    function makeGroup(overrides: Partial<PlannedTopic> = {}): PlannedTopic {
+      return {
+        id: "topic-1",
+        title: "Test Page",
+        group: {
+          id: "group-1",
+          label: "Test Group",
+          type: "vertical",
+          files: [],
+          directory: "src",
+        },
+        outputPath: "features/test.md",
+        level: "module",
+        dependsOn: [],
+        ...overrides,
+      };
+    }
+
+    function makePlan(overrides: Partial<DocumentationPlan> = {}): DocumentationPlan {
+      return {
+        title: "MyProject",
+        groups: [makeGroup()],
+        hierarchy: {
+          id: "root",
+          label: "Root",
+          children: [
+            {
+              id: "features",
+              label: "Features",
+              children: [
+                {
+                  id: "topic-1",
+                  label: "Test Page",
+                  children: [],
+                  outputPath: "features/test.md",
+                },
+              ],
+              outputPath: null,
+            },
+          ],
+          outputPath: null,
+        },
+        totalFiles: 3,
+        ...overrides,
+      };
+    }
+
+    it("should include the project title as H1", () => {
+      const plan = makePlan({ title: "Acme Corp" });
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("# Acme Corp Documentation");
+    });
+
+    it("should include an intro paragraph with file and page counts", () => {
+      const plan = makePlan({ totalFiles: 10 });
+      const pages = [
+        makePage({ topicId: "t1", status: "generated" }),
+        makePage({ topicId: "t2", status: "generated" }),
+        makePage({ topicId: "t3", status: "failed" }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      // 2 successful pages out of 3
+      expect(toc).toContain("10 source files");
+      expect(toc).toContain("2 documentation pages");
+    });
+
+    it("should include links to architecture.md and topic-index.md", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("[Architecture Overview](./architecture.md)");
+      expect(toc).toContain("[Topic Index](./topic-index.md)");
+    });
+
+    it("should include a Quick Navigation section", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("## Quick Navigation");
+    });
+
+    it("should include a Contents section", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("## Contents");
+    });
+
+    it("should render hierarchy nodes with relative links", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("[Test Page](./features/test.md)");
+    });
+
+    it("should render non-leaf nodes as bold text without links", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("**Features**");
+    });
+
+    it("should render nested children with indentation", () => {
+      const plan = makePlan({
+        hierarchy: {
+          id: "root",
+          label: "Root",
+          children: [
+            {
+              id: "features",
+              label: "Features",
+              children: [
+                {
+                  id: "topic-1",
+                  label: "User",
+                  children: [],
+                  outputPath: "features/user.md",
+                },
+                {
+                  id: "topic-2",
+                  label: "Order",
+                  children: [],
+                  outputPath: "features/order.md",
+                },
+              ],
+              outputPath: null,
+            },
+          ],
+          outputPath: null,
+        },
+      });
+      const pages = [
+        makePage({ topicId: "topic-1", title: "User Feature", outputPath: "features/user.md" }),
+        makePage({ topicId: "topic-2", title: "Order Feature", outputPath: "features/order.md" }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      // Top-level non-leaf node
+      expect(toc).toContain("- **Features**");
+      // Indented children
+      expect(toc).toContain("  - [User](./features/user.md)");
+      expect(toc).toContain("  - [Order](./features/order.md)");
+    });
+
+    it("should mark failed pages with a not-generated note", () => {
+      const plan = makePlan();
+      const pages = [
+        makePage({ status: "failed", outputPath: "features/test.md" }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("*(not generated)*");
+    });
+
+    it("should mark missing pages (in hierarchy but not in pages array) with a note", () => {
+      const plan = makePlan();
+      // No matching page for the hierarchy node
+      const pages: DocumentationPage[] = [];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("*(not generated)*");
+    });
+
+    it("should handle a flat hierarchy (no children on root) by listing topics directly", () => {
+      const plan = makePlan({
+        hierarchy: {
+          id: "root",
+          label: "Root",
+          children: [],
+          outputPath: null,
+        },
+        groups: [
+          makeGroup({ id: "t1", title: "Page One", outputPath: "features/one.md" }),
+          makeGroup({ id: "t2", title: "Page Two", outputPath: "layers/two.md" }),
+        ],
+      });
+      const pages = [
+        makePage({ topicId: "t1", title: "Page One", outputPath: "features/one.md" }),
+        makePage({ topicId: "t2", title: "Page Two", outputPath: "layers/two.md" }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("[Page One](./features/one.md)");
+      expect(toc).toContain("[Page Two](./layers/two.md)");
+    });
+
+    it("should handle both features and layers sections", () => {
+      const plan = makePlan({
+        hierarchy: {
+          id: "root",
+          label: "Root",
+          children: [
+            {
+              id: "features",
+              label: "Features",
+              children: [
+                { id: "t1", label: "User", children: [], outputPath: "features/user.md" },
+              ],
+              outputPath: null,
+            },
+            {
+              id: "layers",
+              label: "Layers",
+              children: [
+                { id: "t2", label: "Controllers", children: [], outputPath: "layers/controllers.md" },
+              ],
+              outputPath: null,
+            },
+          ],
+          outputPath: null,
+        },
+      });
+      const pages = [
+        makePage({ topicId: "t1", title: "User Feature", outputPath: "features/user.md" }),
+        makePage({ topicId: "t2", title: "Controllers Layer", outputPath: "layers/controllers.md" }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("**Features**");
+      expect(toc).toContain("**Layers**");
+      expect(toc).toContain("[User](./features/user.md)");
+      expect(toc).toContain("[Controllers](./layers/controllers.md)");
+    });
+
+    it("should include the page title as a description after the link", () => {
+      const plan = makePlan();
+      const pages = [
+        makePage({ title: "User Feature Documentation", outputPath: "features/test.md" }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("— User Feature Documentation");
+    });
+
+    it("should use relative paths (starting with ./)", () => {
+      const plan = makePlan();
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      // All doc links should start with ./
+      const linkPattern = /\]\(\.\//g;
+      const matches = toc.match(linkPattern);
+      // At least architecture.md, topic-index.md, and the test page
+      expect(matches).not.toBeNull();
+      expect(matches!.length).toBeGreaterThanOrEqual(3);
+    });
+
+    it("should handle an empty pages array gracefully", () => {
+      const plan = makePlan({ totalFiles: 0 });
+      const pages: DocumentationPage[] = [];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("# MyProject Documentation");
+      expect(toc).toContain("0 documentation pages");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // writeTableOfContents
+  // ────────────────────────────────────────────────────────────────────
+  describe("writeTableOfContents", () => {
+    it("should write content to index.md in the destination directory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-toc-write");
+      await mkdir(destDir, { recursive: true });
+
+      const content = "# Test TOC\n\nSome content.\n";
+      await writeTableOfContents(destDir, content);
+
+      const written = await readFile(join(destDir, "index.md"), "utf-8");
+      expect(written).toBe(content);
+    });
+
+    it("should overwrite existing index.md", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-toc-overwrite");
+      await mkdir(destDir, { recursive: true });
+
+      await writeTableOfContents(destDir, "old content");
+      await writeTableOfContents(destDir, "new content");
+
+      const written = await readFile(join(destDir, "index.md"), "utf-8");
+      expect(written).toBe("new content");
+    });
+
+    it("should resolve relative destination paths", async () => {
+      const relativeDest = join("tests/fixtures/output", "dest-toc-relative");
+      await mkdir(resolve(relativeDest), { recursive: true });
+
+      const content = "# Relative TOC\n";
+      await writeTableOfContents(relativeDest, content);
+
+      const written = await readFile(
+        join(resolve(relativeDest), "index.md"),
+        "utf-8",
+      );
+      expect(written).toBe(content);
     });
   });
 });
