@@ -20,6 +20,7 @@ import {
   validateStoredModel,
   isAuthExpired,
   AuthExpiredError,
+  ZenCatalogError,
   CONFIG_DIR,
   PREFERENCES_PATH,
   ZEN_CATALOG_URL,
@@ -1582,6 +1583,13 @@ describe("auth — fetchFreeModels", () => {
       expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog");
       expect(ZEN_FETCH_ERROR).toContain("npx docgen-ai auth login");
     });
+
+    it("should have multi-line ZEN_FETCH_ERROR matching contract format", () => {
+      // Contract: lines 212-214 of cli-interface.md
+      expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog.\n");
+      expect(ZEN_FETCH_ERROR).toContain("Check your internet connection");
+      expect(ZEN_FETCH_ERROR).toContain("npx docgen-ai auth login\n");
+    });
   });
 
   // ── Free model filtering ────────────────────────────────────────────
@@ -1840,31 +1848,31 @@ describe("auth — fetchFreeModels", () => {
   // ── Error handling ──────────────────────────────────────────────────
 
   describe("error handling", () => {
-    it("should throw ZEN_FETCH_ERROR on network failure", async () => {
+    it("should throw ZenCatalogError on network failure", async () => {
       const mockFetch = vi.fn().mockRejectedValue(new Error("Network error"));
 
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
-        ZEN_FETCH_ERROR,
+        ZenCatalogError,
       );
     });
 
-    it("should throw ZEN_FETCH_ERROR on non-200 response", async () => {
+    it("should throw ZenCatalogError on non-200 response", async () => {
       const mockFetch = createMockFetch({}, false, 500);
 
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
-        ZEN_FETCH_ERROR,
+        ZenCatalogError,
       );
     });
 
-    it("should throw ZEN_FETCH_ERROR on 404 response", async () => {
+    it("should throw ZenCatalogError on 404 response", async () => {
       const mockFetch = createMockFetch({}, false, 404);
 
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
-        ZEN_FETCH_ERROR,
+        ZenCatalogError,
       );
     });
 
-    it("should throw ZEN_FETCH_ERROR on invalid JSON response", async () => {
+    it("should throw ZenCatalogError on invalid JSON response", async () => {
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
         json: async () => {
@@ -1873,7 +1881,7 @@ describe("auth — fetchFreeModels", () => {
       });
 
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
-        ZEN_FETCH_ERROR,
+        ZenCatalogError,
       );
     });
 
@@ -1891,6 +1899,59 @@ describe("auth — fetchFreeModels", () => {
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
         "npx docgen-ai auth login",
       );
+    });
+
+    it("should throw ZenCatalogError with ZEN_FETCH_ERROR as the message", async () => {
+      const mockFetch = vi.fn().mockRejectedValue(new Error("timeout"));
+
+      try {
+        await fetchFreeModels(mockFetch as any);
+        expect.unreachable("should have thrown");
+      } catch (err) {
+        expect(err).toBeInstanceOf(ZenCatalogError);
+        expect((err as ZenCatalogError).message).toBe(ZEN_FETCH_ERROR);
+      }
+    });
+
+    it("should preserve the original error as cause on network failure", async () => {
+      const networkError = new Error("ECONNREFUSED");
+      const mockFetch = vi.fn().mockRejectedValue(networkError);
+
+      try {
+        await fetchFreeModels(mockFetch as any);
+        expect.unreachable("should have thrown");
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(ZenCatalogError);
+        expect(err.cause).toBe(networkError);
+      }
+    });
+
+    it("should preserve the original error as cause on invalid JSON", async () => {
+      const syntaxError = new SyntaxError("Unexpected token");
+      const mockFetch = vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => { throw syntaxError; },
+      });
+
+      try {
+        await fetchFreeModels(mockFetch as any);
+        expect.unreachable("should have thrown");
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(ZenCatalogError);
+        expect(err.cause).toBe(syntaxError);
+      }
+    });
+
+    it("should have no cause on non-200 response", async () => {
+      const mockFetch = createMockFetch({}, false, 500);
+
+      try {
+        await fetchFreeModels(mockFetch as any);
+        expect.unreachable("should have thrown");
+      } catch (err: any) {
+        expect(err).toBeInstanceOf(ZenCatalogError);
+        expect(err.cause).toBeUndefined();
+      }
     });
   });
 
@@ -1998,6 +2059,64 @@ describe("auth — fetchFreeModels", () => {
 
       expect(result).toHaveLength(0);
     });
+  });
+});
+
+/*
+ * Tests for src/auth.ts — ZenCatalogError (T047)
+ *
+ * Verifies that:
+ *   - ZenCatalogError is a proper Error subclass
+ *   - ZenCatalogError has name "ZenCatalogError"
+ *   - ZenCatalogError message is ZEN_FETCH_ERROR
+ *   - ZenCatalogError preserves cause when provided
+ *   - ZenCatalogError has no cause when none provided
+ *   - ZenCatalogError is identifiable via instanceof
+ */
+
+describe("auth — ZenCatalogError", () => {
+  it("should be an instance of Error", () => {
+    const err = new ZenCatalogError();
+    expect(err).toBeInstanceOf(Error);
+  });
+
+  it("should have name 'ZenCatalogError'", () => {
+    const err = new ZenCatalogError();
+    expect(err.name).toBe("ZenCatalogError");
+  });
+
+  it("should have ZEN_FETCH_ERROR as the message", () => {
+    const err = new ZenCatalogError();
+    expect(err.message).toBe(ZEN_FETCH_ERROR);
+  });
+
+  it("should preserve cause when provided", () => {
+    const cause = new Error("ECONNREFUSED");
+    const err = new ZenCatalogError(cause);
+    expect((err as any).cause).toBe(cause);
+  });
+
+  it("should have no cause when none provided", () => {
+    const err = new ZenCatalogError();
+    expect((err as any).cause).toBeUndefined();
+  });
+
+  it("should be distinguishable from generic Error via instanceof", () => {
+    const zenErr = new ZenCatalogError();
+    const genericErr = new Error(ZEN_FETCH_ERROR);
+
+    expect(zenErr).toBeInstanceOf(ZenCatalogError);
+    expect(genericErr).not.toBeInstanceOf(ZenCatalogError);
+  });
+
+  it("should include multi-line error message for terminal display", () => {
+    const err = new ZenCatalogError();
+    const lines = err.message.split("\n");
+    // Should have at least 3 meaningful lines + trailing newline
+    expect(lines.length).toBeGreaterThanOrEqual(3);
+    expect(lines[0]).toContain("Could not reach OpenCode Zen model catalog.");
+    expect(lines[1]).toContain("Check your internet connection");
+    expect(lines[2]).toContain("npx docgen-ai auth login");
   });
 });
 

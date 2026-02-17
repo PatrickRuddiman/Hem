@@ -105,7 +105,28 @@ export const ZEN_CATALOG_URL = "https://opencode.ai/zen/v1/models";
 
 /** Error message when the Zen catalog is unreachable. */
 export const ZEN_FETCH_ERROR =
-  "Could not reach OpenCode Zen model catalog. Check your internet connection, or log in with an existing provider: npx docgen-ai auth login";
+  "Could not reach OpenCode Zen model catalog.\n" +
+  "  Check your internet connection, or log in with an existing provider:\n" +
+  "  npx docgen-ai auth login\n";
+
+/**
+ * Custom error class thrown when the OpenCode Zen model catalog cannot be
+ * reached (network error, timeout, non-200 status, invalid JSON).
+ *
+ * Used to distinguish catalog connectivity failures from other errors so
+ * callers (e.g., `handleGenerate`) can present a clear, actionable message.
+ *
+ * Reference: spec.md line 122, contracts/cli-interface.md lines 212-214.
+ */
+export class ZenCatalogError extends Error {
+  constructor(cause?: unknown) {
+    super(ZEN_FETCH_ERROR);
+    this.name = "ZenCatalogError";
+    if (cause !== undefined) {
+      this.cause = cause;
+    }
+  }
+}
 
 /**
  * Classify a model's data retention policy from its privacy metadata.
@@ -176,19 +197,19 @@ export async function fetchFreeModels(
   let response: Response;
   try {
     response = await fetchFn(ZEN_CATALOG_URL);
-  } catch {
-    throw new Error(ZEN_FETCH_ERROR);
+  } catch (err) {
+    throw new ZenCatalogError(err);
   }
 
   if (!response.ok) {
-    throw new Error(ZEN_FETCH_ERROR);
+    throw new ZenCatalogError();
   }
 
   let data: any;
   try {
     data = await response.json();
-  } catch {
-    throw new Error(ZEN_FETCH_ERROR);
+  } catch (err) {
+    throw new ZenCatalogError(err);
   }
 
   // The API may return models at the top level as an array, or nested under a key.

@@ -20,7 +20,7 @@ import type {
 } from "../../src/types.js";
 import type { DedupIndex, DuplicateCluster } from "../../src/dedup.js";
 import { INVALID_MODEL_WARNING } from "../../src/auth.js";
-import { AuthExpiredError } from "../../src/auth.js";
+import { AuthExpiredError, ZenCatalogError } from "../../src/auth.js";
 
 /*
  * Tests for src/index.ts — CLI entry point (T010, T017)
@@ -3667,5 +3667,187 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.writeArchitectureOverview).toBe("function");
     expect(typeof defaultDeps.generateTopicIndex).toBe("function");
     expect(typeof defaultDeps.writeTopicIndex).toBe("function");
+  });
+});
+
+// ── T047: Zen catalog unreachable ─────────────────────────────────────
+
+/*
+ * Tests for src/index.ts — T047 ZenCatalogError handling
+ *
+ * Verifies that:
+ *   - exitCode=2 when ZenCatalogError is thrown during first-run flow
+ *   - Correct error message is written to stderr
+ *   - Pipeline does not continue (no discovery, grouping, planning, etc.)
+ *   - No dashboard is rendered (error occurs before dashboard start)
+ *   - Auth server is cleaned up
+ *   - Normal flow works when handleFirstRun succeeds
+ *   - Non-ZenCatalogError errors propagate normally
+ */
+
+describe("CLI entry point — T047 Zen catalog unreachable", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    process.exitCode = undefined;
+    stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    process.exitCode = undefined;
+  });
+
+  const baseOpts = {
+    source: "./src",
+    destination: "./docs",
+    files: "**/*",
+    concurrency: 5,
+  };
+
+  it("should set exitCode=2 when ZenCatalogError is thrown during first-run", async () => {
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+      handleFirstRun: vi.fn().mockRejectedValue(new ZenCatalogError()),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should write the Zen catalog error message to stderr", async () => {
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+      handleFirstRun: vi.fn().mockRejectedValue(new ZenCatalogError()),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    const stderrCall = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Could not reach OpenCode Zen model catalog"),
+    );
+    expect(stderrCall).toBeDefined();
+    expect(stderrCall![0]).toContain("Check your internet connection");
+    expect(stderrCall![0]).toContain("npx docgen-ai auth login");
+  });
+
+  it("should not proceed to discovery phase after ZenCatalogError", async () => {
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+      handleFirstRun: vi.fn().mockRejectedValue(new ZenCatalogError()),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    expect(deps.discoverFiles).not.toHaveBeenCalled();
+    expect(deps.groupFiles).not.toHaveBeenCalled();
+    expect(deps.createPlan).not.toHaveBeenCalled();
+    expect(deps.createOrchestrator).not.toHaveBeenCalled();
+    expect(deps.generateDocumentation).not.toHaveBeenCalled();
+  });
+
+  it("should not render dashboard after ZenCatalogError", async () => {
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+      handleFirstRun: vi.fn().mockRejectedValue(new ZenCatalogError()),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Dashboard should not be rendered since error occurs before step 9
+    expect(deps.renderDashboard).not.toHaveBeenCalled();
+  });
+
+  it("should clean up auth server after ZenCatalogError", async () => {
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+      handleFirstRun: vi.fn().mockRejectedValue(new ZenCatalogError()),
+    });
+
+    await handleGenerate(baseOpts, deps);
+
+    // Auth server.close should be called (via finally block)
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalled();
+  });
+
+  it("should not trigger for users with existing credentials", async () => {
+    // When user has credentials, first-run is not triggered, so ZenCatalogError
+    // cannot occur in that path
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: true,
+        connectedProviders: [{ id: "anthropic", name: "Anthropic", authMethod: "api-key" as const }],
+        activeModel: undefined,
+        isFirstRun: false,
+      } satisfies AuthState),
+      loadPreferences: vi.fn().mockResolvedValue({
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: new Date().toISOString(),
+      } satisfies UserPreferences),
+    });
+
+    const result = await handleGenerate(baseOpts, deps);
+
+    // Should complete normally (not null from ZenCatalogError)
+    expect(result).not.toBeNull();
+    expect(process.exitCode).not.toBe(2);
+  });
+
+  it("should handle non-ZenCatalogError from handleFirstRun with exitCode 2", async () => {
+    const otherError = new Error("Something else went wrong");
+    const deps = createMockDeps({
+      detectAuthState: vi.fn().mockResolvedValue({
+        hasCredentials: false,
+        connectedProviders: [],
+        activeModel: undefined,
+        isFirstRun: true,
+      } satisfies AuthState),
+      handleFirstRun: vi.fn().mockRejectedValue(otherError),
+    });
+
+    // Non-ZenCatalogError should be caught and exit with code 2
+    const result = await handleGenerate(baseOpts, deps);
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+    // Should NOT contain Zen catalog error message
+    const zenCall = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Zen model catalog"),
+    );
+    expect(zenCall).toBeUndefined();
+    // Should contain the actual error message
+    const errorCall = stderrSpy.mock.calls.find(
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Something else went wrong"),
+    );
+    expect(errorCall).toBeDefined();
   });
 });

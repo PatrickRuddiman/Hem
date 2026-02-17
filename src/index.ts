@@ -43,6 +43,7 @@ import {
   validateStoredModel,
   INVALID_MODEL_WARNING,
   AuthExpiredError,
+  ZenCatalogError,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { discoverFiles } from "./discovery.js";
@@ -256,7 +257,22 @@ export async function handleGenerate(
     //   (b) The stored model was invalidated (T045 — fall back to re-select)
     if ((!authState.hasCredentials && !resolvedModel) ||
         (modelFromPreferences && !resolvedModel)) {
-      const firstRunResult = await deps.handleFirstRun(client as any);
+      let firstRunResult: ModelSelection | null;
+      try {
+        firstRunResult = await deps.handleFirstRun(client as any);
+      } catch (firstRunError: unknown) {
+        // T047: Zen catalog unreachable — show clear message and exit.
+        if (firstRunError instanceof ZenCatalogError) {
+          process.stderr.write(firstRunError.message);
+        } else {
+          const errorMsg = firstRunError instanceof Error
+            ? firstRunError.message
+            : String(firstRunError);
+          process.stderr.write(errorMsg + "\n");
+        }
+        process.exitCode = 2;
+        return null;
+      }
       if (firstRunResult === null) {
         // User chose "exit" — clean shutdown.
         process.exitCode = 0;
