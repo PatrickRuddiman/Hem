@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { discoverFiles } from "../../src/discovery.js";
+import { discoverFiles, isPathWithin } from "../../src/discovery.js";
 
 /*
  * Tests for src/discovery.ts
@@ -333,6 +333,92 @@ describe("discovery", () => {
       }
 
       await rm(tempDir, { recursive: true, force: true });
+    });
+
+    // ── Destination exclusion edge cases (T029) ───────────────────
+
+    it("should exclude files when destination equals source", async () => {
+      // When destination IS the source, every file is inside destination
+      const files = await discoverFiles(SOURCE_DIR, "**/*", SOURCE_DIR);
+      expect(files).toEqual([]);
+    });
+
+    it("should not exclude sibling directories with similar prefixes", async () => {
+      // Ensure /foo/bar does not accidentally exclude /foo/barbaz
+      const siblingDir = join(FIXTURES_ROOT, "srcExtra");
+      const innerDir = join(FIXTURES_ROOT, "src");
+      await mkdir(siblingDir, { recursive: true });
+      await writeFile(join(siblingDir, "extra.ts"), "export const x = 1;");
+
+      // Scan siblingDir with destination = innerDir (which is a prefix
+      // of siblingDir's name but not its parent)
+      const files = await discoverFiles(siblingDir, "**/*", innerDir);
+      const paths = files.map((f) => f.path);
+      expect(paths).toContain("extra.ts");
+
+      await rm(siblingDir, { recursive: true, force: true });
+    });
+
+    it("should exclude deeply nested destination inside source", async () => {
+      const deepDest = join(SOURCE_DIR, "nested/deep/docs");
+      await mkdir(deepDest, { recursive: true });
+      await writeFile(join(deepDest, "page.md"), "# Page");
+
+      const files = await discoverFiles(SOURCE_DIR, "**/*", deepDest);
+      const paths = files.map((f) => f.path);
+      expect(paths).not.toContain("nested/deep/docs/page.md");
+      // Other files should still be present
+      expect(paths).toContain("index.ts");
+
+      await rm(join(SOURCE_DIR, "nested"), { recursive: true, force: true });
+    });
+  });
+
+  // ── isPathWithin ─────────────────────────────────────────────────
+
+  describe("isPathWithin", () => {
+    it("should return true when child is inside parent", () => {
+      expect(isPathWithin("/foo/bar/baz", "/foo/bar")).toBe(true);
+    });
+
+    it("should return true when child equals parent", () => {
+      expect(isPathWithin("/foo/bar", "/foo/bar")).toBe(true);
+    });
+
+    it("should return false when child is outside parent", () => {
+      expect(isPathWithin("/other/path", "/foo/bar")).toBe(false);
+    });
+
+    it("should return false for sibling with similar prefix", () => {
+      // /foo/barbaz should NOT be considered within /foo/bar
+      expect(isPathWithin("/foo/barbaz", "/foo/bar")).toBe(false);
+    });
+
+    it("should return true for deeply nested child", () => {
+      expect(isPathWithin("/a/b/c/d/e", "/a/b")).toBe(true);
+    });
+
+    it("should handle relative paths by resolving them", () => {
+      // Both paths will be resolved relative to cwd
+      const cwd = process.cwd();
+      expect(isPathWithin("src/foo", "src")).toBe(true);
+      expect(isPathWithin("src/foo", resolve(cwd, "src"))).toBe(true);
+    });
+
+    it("should return false when parent is inside child", () => {
+      expect(isPathWithin("/foo", "/foo/bar")).toBe(false);
+    });
+
+    it("should handle trailing slashes on parent", () => {
+      expect(isPathWithin("/foo/bar/baz", "/foo/bar/")).toBe(true);
+    });
+
+    it("should return false for completely unrelated paths", () => {
+      expect(isPathWithin("/usr/local/bin", "/home/user")).toBe(false);
+    });
+
+    it("should return true when child is direct child of parent", () => {
+      expect(isPathWithin("/foo/bar/file.txt", "/foo/bar")).toBe(true);
     });
   });
 });

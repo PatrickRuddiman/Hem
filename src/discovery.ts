@@ -13,6 +13,32 @@ import fg from "fast-glob";
 import type { FileInfo } from "./types.js";
 
 /**
+ * Checks whether `child` is within (or equal to) `parent` after
+ * resolving both to absolute paths.
+ *
+ * Uses a trailing-separator prefix check to prevent false positives
+ * where `/foo/bar` would incorrectly match `/foo/barbaz`.
+ *
+ * @param child - The path to test.
+ * @param parent - The potential ancestor path.
+ * @returns `true` if `child` is the same as or a descendant of `parent`.
+ */
+export function isPathWithin(child: string, parent: string): boolean {
+  const absoluteChild = resolve(child);
+  const absoluteParent = resolve(parent);
+
+  if (absoluteChild === absoluteParent) {
+    return true;
+  }
+
+  const parentPrefix = absoluteParent.endsWith("/")
+    ? absoluteParent
+    : absoluteParent + "/";
+
+  return absoluteChild.startsWith(parentPrefix);
+}
+
+/**
  * Known binary file extensions.
  *
  * Files with any of these extensions are classified as binary without
@@ -130,11 +156,17 @@ export async function discoverFiles(
   const absoluteSource = resolve(sourcePath);
   const absoluteDestination = resolve(destinationPath);
 
-  // Normalise for comparison — ensure trailing separator so that
-  // `/foo/bar` does not accidentally match `/foo/barbaz`.
-  const destPrefix = absoluteDestination.endsWith("/")
-    ? absoluteDestination
-    : absoluteDestination + "/";
+  // FR-015: When the destination directory overlaps with or is inside
+  // the source directory, add it as an ignore pattern so fast-glob
+  // skips those files entirely (better performance than post-hoc
+  // filtering for large trees). We also keep a post-hoc safety check
+  // below as a defence-in-depth measure.
+  const ignorePatterns: string[] = [];
+  if (isPathWithin(absoluteDestination, absoluteSource)) {
+    const relDest = relative(absoluteSource, absoluteDestination);
+    // fast-glob ignore patterns are relative to cwd.
+    ignorePatterns.push(relDest === "" ? "**/*" : `${relDest}/**`);
+  }
 
   // Use fast-glob to discover files. The `cwd` option makes the
   // pattern relative to the source directory. `dot: true` includes
@@ -144,16 +176,17 @@ export async function discoverFiles(
     onlyFiles: true,
     dot: true,
     absolute: true,
+    ignore: ignorePatterns,
   });
 
   const results: FileInfo[] = [];
 
   for (const absolutePath of matches) {
-    // FR-015: exclude files inside the destination directory.
-    if (
-      absolutePath === absoluteDestination ||
-      absolutePath.startsWith(destPrefix)
-    ) {
+    // Defence-in-depth: exclude files inside the destination directory
+    // even if fast-glob's ignore didn't catch them (e.g., symlinks,
+    // race conditions, or destination outside source that somehow
+    // appeared in results).
+    if (isPathWithin(absolutePath, absoluteDestination)) {
       continue;
     }
 

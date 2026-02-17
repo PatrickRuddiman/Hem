@@ -11,6 +11,7 @@
 
 import { resolve, join, normalize, relative } from "node:path";
 import { mkdir } from "node:fs/promises";
+import { isPathWithin } from "./discovery.js";
 
 /**
  * Ensures the destination directory and its standard subdirectories
@@ -86,15 +87,7 @@ export function validateDestinationPath(
   const absoluteDestination = resolve(destinationPath);
   const absoluteSource = resolve(sourcePath);
 
-  // Check if destination is inside source.
-  const sourcePrefix = absoluteSource.endsWith("/")
-    ? absoluteSource
-    : absoluteSource + "/";
-
-  if (
-    absoluteDestination === absoluteSource ||
-    absoluteDestination.startsWith(sourcePrefix)
-  ) {
+  if (isPathWithin(absoluteDestination, absoluteSource)) {
     console.log(
       `Note: Destination "${absoluteDestination}" is inside source "${absoluteSource}". ` +
         `Destination files will be excluded from scanning.`,
