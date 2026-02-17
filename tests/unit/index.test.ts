@@ -238,6 +238,12 @@ function createMockDeps(overrides?: Partial<Dependencies>): Dependencies {
       async (_client: any, pages: DocumentationPage[]) => pages,
     ),
     cleanupIndex: vi.fn().mockResolvedValue(undefined),
+    generateTableOfContents: vi.fn().mockReturnValue("# TOC\n"),
+    writeTableOfContents: vi.fn().mockResolvedValue(undefined),
+    generateArchitectureOverview: vi.fn().mockResolvedValue("# Architecture\n"),
+    writeArchitectureOverview: vi.fn().mockResolvedValue(undefined),
+    generateTopicIndex: vi.fn().mockReturnValue("# Topic Index\n"),
+    writeTopicIndex: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 
@@ -1386,7 +1392,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   // ── Pipeline call order ───────────────────────────────────────────
 
   describe("pipeline call order", () => {
-    it("should call pipeline stages in order: discover → group → plan → generate → dedup", async () => {
+    it("should call pipeline stages in order: discover → group → plan → generate → dedup → indexing", async () => {
       const callOrder: string[] = [];
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
@@ -1425,6 +1431,27 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         cleanupIndex: vi.fn().mockImplementation(async () => {
           callOrder.push("cleanupIndex");
         }),
+        generateTableOfContents: vi.fn().mockImplementation(() => {
+          callOrder.push("generateTableOfContents");
+          return "# TOC\n";
+        }),
+        writeTableOfContents: vi.fn().mockImplementation(async () => {
+          callOrder.push("writeTableOfContents");
+        }),
+        generateArchitectureOverview: vi.fn().mockImplementation(async () => {
+          callOrder.push("generateArchitectureOverview");
+          return "# Architecture\n";
+        }),
+        writeArchitectureOverview: vi.fn().mockImplementation(async () => {
+          callOrder.push("writeArchitectureOverview");
+        }),
+        generateTopicIndex: vi.fn().mockImplementation(() => {
+          callOrder.push("generateTopicIndex");
+          return "# Topic Index\n";
+        }),
+        writeTopicIndex: vi.fn().mockImplementation(async () => {
+          callOrder.push("writeTopicIndex");
+        }),
       });
 
       await handleGenerate(
@@ -1442,6 +1469,12 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "embedSections",
         "findDuplicates",
         "cleanupIndex",
+        "generateTableOfContents",
+        "writeTableOfContents",
+        "generateArchitectureOverview",
+        "writeArchitectureOverview",
+        "generateTopicIndex",
+        "writeTopicIndex",
       ]);
     });
 
@@ -2254,6 +2287,477 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
   });
 });
 
+// ── Indexing pipeline wiring tests (T041) ──────────────────────────────
+
+describe("CLI entry point — indexing pipeline wiring (T041)", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+  let consoleSpy: ReturnType<typeof vi.spyOn>;
+  let originalExitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    consoleSpy.mockRestore();
+    process.exitCode = originalExitCode;
+  });
+
+  // ── Phase update ──────────────────────────────────────────────────
+
+  describe("indexing phase update", () => {
+    it("should update progress to indexing phase after dedup", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const indexingCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "indexing",
+      );
+      expect(indexingCall).toBeDefined();
+    });
+
+    it("should call indexing phase after dedup and before complete", async () => {
+      const phaseOrder: string[] = [];
+      const mockDashboard = {
+        updateState: vi.fn().mockImplementation((partial: Partial<ProgressState>) => {
+          if (partial.phase) {
+            phaseOrder.push(partial.phase);
+          }
+        }),
+        waitUntilExit: vi.fn().mockResolvedValue(undefined),
+      };
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const dedupIdx = phaseOrder.indexOf("dedup");
+      const indexingIdx = phaseOrder.indexOf("indexing");
+      const completeIdx = phaseOrder.indexOf("complete");
+      expect(indexingIdx).toBeGreaterThan(dedupIdx);
+      expect(completeIdx).toBeGreaterThan(indexingIdx);
+    });
+  });
+
+  // ── Table of contents ─────────────────────────────────────────────
+
+  describe("table of contents generation", () => {
+    it("should call generateTableOfContents with plan and pages", async () => {
+      const mockPages = createMockPages();
+      const deps = createMockDeps({
+        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
+      const args = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      // First arg should be the plan
+      expect(args[0]).toHaveProperty("title");
+      expect(args[0]).toHaveProperty("hierarchy");
+      // Second arg should be the pages
+      expect(args[1]).toBe(mockPages);
+    });
+
+    it("should call writeTableOfContents with the absolute destination and generated content", async () => {
+      const { resolve } = await import("node:path");
+      const deps = createMockDeps({
+        generateTableOfContents: vi.fn().mockReturnValue("# My TOC Content\n"),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.writeTableOfContents).toHaveBeenCalledTimes(1);
+      const args = (deps.writeTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(args[0]).toBe(resolve("./docs"));
+      expect(args[1]).toBe("# My TOC Content\n");
+    });
+  });
+
+  // ── Architecture overview ─────────────────────────────────────────
+
+  describe("architecture overview generation", () => {
+    it("should call generateArchitectureOverview with orchestrator client, plan, and pages", async () => {
+      const mockOrchestrator = createMockOrchestrator();
+      const mockPages = createMockPages();
+      const deps = createMockDeps({
+        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.generateArchitectureOverview).toHaveBeenCalledTimes(1);
+      const args = (deps.generateArchitectureOverview as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      // First arg should be the orchestrator client
+      expect(args[0]).toBe(mockOrchestrator.client);
+      // Second arg should be the plan
+      expect(args[1]).toHaveProperty("title");
+      // Third arg should be the pages
+      expect(args[2]).toBe(mockPages);
+    });
+
+    it("should call writeArchitectureOverview with the absolute destination and generated content", async () => {
+      const { resolve } = await import("node:path");
+      const deps = createMockDeps({
+        generateArchitectureOverview: vi.fn().mockResolvedValue("# Arch Content\n"),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.writeArchitectureOverview).toHaveBeenCalledTimes(1);
+      const args = (deps.writeArchitectureOverview as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(args[0]).toBe(resolve("./docs"));
+      expect(args[1]).toBe("# Arch Content\n");
+    });
+  });
+
+  // ── Topic index ───────────────────────────────────────────────────
+
+  describe("topic index generation", () => {
+    it("should call generateTopicIndex with pages", async () => {
+      const mockPages = createMockPages();
+      const deps = createMockDeps({
+        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.generateTopicIndex).toHaveBeenCalledTimes(1);
+      const args = (deps.generateTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(args[0]).toBe(mockPages);
+    });
+
+    it("should call writeTopicIndex with the absolute destination and generated content", async () => {
+      const { resolve } = await import("node:path");
+      const deps = createMockDeps({
+        generateTopicIndex: vi.fn().mockReturnValue("# Topic Index Content\n"),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.writeTopicIndex).toHaveBeenCalledTimes(1);
+      const args = (deps.writeTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(args[0]).toBe(resolve("./docs"));
+      expect(args[1]).toBe("# Topic Index Content\n");
+    });
+  });
+
+  // ── Index files in progress state ─────────────────────────────────
+
+  describe("indexFiles in progress state", () => {
+    it("should update progress with indexFiles after successful indexing", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const indexFilesCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) =>
+          call[0].indexFiles !== undefined && call[0].indexFiles.length > 0,
+      );
+      expect(indexFilesCall).toBeDefined();
+      expect(indexFilesCall![0].indexFiles).toEqual([
+        "index.md",
+        "architecture.md",
+        "topic-index.md",
+      ]);
+    });
+  });
+
+  // ── Error handling ────────────────────────────────────────────────
+
+  describe("indexing error handling", () => {
+    it("should not fail the pipeline when generateTableOfContents throws", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        generateTableOfContents: vi.fn().mockImplementation(() => {
+          throw new Error("TOC generation failed");
+        }),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      // Pipeline should still complete successfully
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should not fail the pipeline when generateArchitectureOverview throws", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        generateArchitectureOverview: vi.fn().mockRejectedValue(
+          new Error("Architecture generation failed"),
+        ),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should not fail the pipeline when generateTopicIndex throws", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        generateTopicIndex: vi.fn().mockImplementation(() => {
+          throw new Error("Topic index failed");
+        }),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should not fail the pipeline when writeTableOfContents throws", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        writeTableOfContents: vi.fn().mockRejectedValue(new Error("write failed")),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should include indexing failure warning in progress state", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        generateArchitectureOverview: vi.fn().mockRejectedValue(
+          new Error("LLM session crashed"),
+        ),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const warningCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) =>
+          call[0].warnings &&
+          call[0].warnings.some((w: string) => w.includes("Indexing phase failed")),
+      );
+      expect(warningCall).toBeDefined();
+      expect(warningCall![0].warnings[0]).toContain("LLM session crashed");
+    });
+
+    it("should still return CLIOptions when indexing fails", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        generateTableOfContents: vi.fn().mockImplementation(() => {
+          throw new Error("TOC boom");
+        }),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      const result = await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(result).not.toBeNull();
+    });
+  });
+
+  // ── Indexing and orchestrator lifecycle ────────────────────────────
+
+  describe("indexing and orchestrator lifecycle", () => {
+    it("should call indexing before orchestrator shutdown", async () => {
+      const callOrder: string[] = [];
+      const mockOrchestrator = {
+        client: createMockClient(),
+        shutdown: vi.fn().mockImplementation(async () => {
+          callOrder.push("shutdown");
+        }),
+      };
+      const deps = createMockDeps({
+        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        generateTableOfContents: vi.fn().mockImplementation(() => {
+          callOrder.push("generateTableOfContents");
+          return "# TOC\n";
+        }),
+        writeTableOfContents: vi.fn().mockImplementation(async () => {
+          callOrder.push("writeTableOfContents");
+        }),
+        generateArchitectureOverview: vi.fn().mockImplementation(async () => {
+          callOrder.push("generateArchitectureOverview");
+          return "# Architecture\n";
+        }),
+        writeArchitectureOverview: vi.fn().mockImplementation(async () => {
+          callOrder.push("writeArchitectureOverview");
+        }),
+        generateTopicIndex: vi.fn().mockImplementation(() => {
+          callOrder.push("generateTopicIndex");
+          return "# Topic Index\n";
+        }),
+        writeTopicIndex: vi.fn().mockImplementation(async () => {
+          callOrder.push("writeTopicIndex");
+        }),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const shutdownIdx = callOrder.indexOf("shutdown");
+      expect(callOrder.indexOf("generateTableOfContents")).toBeLessThan(shutdownIdx);
+      expect(callOrder.indexOf("writeTableOfContents")).toBeLessThan(shutdownIdx);
+      expect(callOrder.indexOf("generateArchitectureOverview")).toBeLessThan(shutdownIdx);
+      expect(callOrder.indexOf("writeArchitectureOverview")).toBeLessThan(shutdownIdx);
+      expect(callOrder.indexOf("generateTopicIndex")).toBeLessThan(shutdownIdx);
+      expect(callOrder.indexOf("writeTopicIndex")).toBeLessThan(shutdownIdx);
+    });
+
+    it("should still shutdown orchestrator when indexing fails", async () => {
+      const mockOrchestrator = createMockOrchestrator();
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        generateTableOfContents: vi.fn().mockImplementation(() => {
+          throw new Error("indexing fail");
+        }),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(mockOrchestrator.shutdown).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── Dedup pages used for indexing ─────────────────────────────────
+
+  describe("uses deduped pages for indexing", () => {
+    it("should pass deduped pages (not original) to indexing functions", async () => {
+      const dedupedPages: DocumentationPage[] = [
+        {
+          topicId: "other",
+          title: "Other (deduped)",
+          content: "# Other\n\nDeduped content...",
+          outputPath: "features/other.md",
+          sections: [],
+          relatedFiles: ["index.ts"],
+          crossReferences: [],
+          status: "deduped",
+          error: undefined,
+        },
+      ];
+      const mockDuplicates: DuplicateCluster[] = [
+        {
+          concept: "TestConcept",
+          sections: [
+            { pageId: "p-a", sectionId: "test", content: "test..." },
+            { pageId: "p-b", sectionId: "test", content: "test..." },
+          ],
+        },
+      ];
+      const deps = createMockDeps({
+        findDuplicates: vi.fn().mockResolvedValue(mockDuplicates),
+        consolidateDuplicates: vi.fn().mockResolvedValue(dedupedPages),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      // generateTableOfContents should receive deduped pages, not original
+      const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(tocArgs[1]).toBe(dedupedPages);
+
+      // generateTopicIndex should receive deduped pages
+      const topicArgs = (deps.generateTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(topicArgs[0]).toBe(dedupedPages);
+
+      // generateArchitectureOverview should receive deduped pages
+      const archArgs = (deps.generateArchitectureOverview as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(archArgs[2]).toBe(dedupedPages);
+    });
+  });
+});
+
 // ── defaultDeps export tests ───────────────────────────────────────────
 
 describe("CLI entry point — defaultDeps", () => {
@@ -2278,5 +2782,11 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.findDuplicates).toBe("function");
     expect(typeof defaultDeps.consolidateDuplicates).toBe("function");
     expect(typeof defaultDeps.cleanupIndex).toBe("function");
+    expect(typeof defaultDeps.generateTableOfContents).toBe("function");
+    expect(typeof defaultDeps.writeTableOfContents).toBe("function");
+    expect(typeof defaultDeps.generateArchitectureOverview).toBe("function");
+    expect(typeof defaultDeps.writeArchitectureOverview).toBe("function");
+    expect(typeof defaultDeps.generateTopicIndex).toBe("function");
+    expect(typeof defaultDeps.writeTopicIndex).toBe("function");
   });
 });

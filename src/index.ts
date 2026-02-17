@@ -16,7 +16,7 @@
  *   7. If --api-key → inject via injectApiKey()
  *   8. detectAuthState()
  *   9. If no credentials and no model override → handleFirstRun()
- *  10. Pipeline: discovery → grouping → planning → generation → dedup → complete
+ *  10. Pipeline: discovery → grouping → planning → generation → dedup → indexing → complete
  *
  * Reference: FR-001, FR-022a, contracts/cli-interface.md lines 7-33, 36-41,
  *            193-215, plan.md lines 93-134, 141-152.
@@ -57,6 +57,14 @@ import {
   cleanupIndex,
 } from "./dedup.js";
 import type { DedupIndex, DuplicateCluster } from "./dedup.js";
+import {
+  generateTableOfContents,
+  writeTableOfContents,
+  generateArchitectureOverview,
+  writeArchitectureOverview,
+  generateTopicIndex,
+  writeTopicIndex,
+} from "./output.js";
 
 // ── Version ────────────────────────────────────────────────────────────
 
@@ -89,6 +97,12 @@ export interface Dependencies {
   findDuplicates: typeof findDuplicates;
   consolidateDuplicates: typeof consolidateDuplicates;
   cleanupIndex: typeof cleanupIndex;
+  generateTableOfContents: typeof generateTableOfContents;
+  writeTableOfContents: typeof writeTableOfContents;
+  generateArchitectureOverview: typeof generateArchitectureOverview;
+  writeArchitectureOverview: typeof writeArchitectureOverview;
+  generateTopicIndex: typeof generateTopicIndex;
+  writeTopicIndex: typeof writeTopicIndex;
 }
 
 /** Default (production) dependency bag. */
@@ -112,6 +126,12 @@ export const defaultDeps: Dependencies = {
   findDuplicates,
   consolidateDuplicates,
   cleanupIndex,
+  generateTableOfContents,
+  writeTableOfContents,
+  generateArchitectureOverview,
+  writeArchitectureOverview,
+  generateTopicIndex,
+  writeTopicIndex,
 };
 
 // ── Handlers ───────────────────────────────────────────────────────────
@@ -351,11 +371,49 @@ export async function handleGenerate(
             warnings: [`Dedup phase failed: ${dedupMessage}`],
           });
         }
+
+        // ── Step 10f: Indexing phase ──────────────────────────────────────
+        // Generate structural navigation documents: index.md, architecture.md,
+        // topic-index.md. These tie all generated pages into a coherent hierarchy.
+        // If indexing fails, log a warning but still report success for the
+        // documentation pages that were generated.
+        try {
+          updateState({ phase: "indexing" });
+
+          // Table of contents
+          const tocContent = deps.generateTableOfContents(plan, pages);
+          await deps.writeTableOfContents(absoluteDestination, tocContent);
+
+          // Architecture overview (requires LLM session via orchestrator client)
+          const archContent = await deps.generateArchitectureOverview(
+            orchestrator.client as any,
+            plan,
+            pages,
+          );
+          await deps.writeArchitectureOverview(absoluteDestination, archContent);
+
+          // Topic index
+          const topicContent = deps.generateTopicIndex(pages);
+          await deps.writeTopicIndex(absoluteDestination, topicContent);
+
+          updateState({
+            indexFiles: ["index.md", "architecture.md", "topic-index.md"],
+          });
+        } catch (indexError: unknown) {
+          // Indexing is best-effort — log a warning but don't fail the run.
+          const indexMessage =
+            indexError instanceof Error
+              ? indexError.message
+              : String(indexError);
+          updateState({
+            warnings: [`Indexing phase failed: ${indexMessage}`],
+          });
+        }
       } finally {
         await orchestrator.shutdown();
       }
 
-      // ── Step 10f: Complete phase ───────────────────────────────────────
+      // ── Step 10g: Complete phase ───────────────────────────────────────
       const completedAt = Date.now();
       const failedPages = pages.filter((p) => p.status === "failed");
       const warnings = failedPages.map(
