@@ -32,5 +32,5 @@ This phase implements the core value proposition of docgen-ai: scanning source f
 
 ## Completion
 
-- [ ] Verify `npx tsc` compiles without errors
-- [ ] Verify the full pipeline can be traced through the code: index.ts → auth → discovery → grouping → planning → generation → progress display
+- [x] Verify `npx tsc` compiles without errors *(Completed: `npx tsc --noEmit` runs clean with zero errors. All 624 tests pass across 10 test files.)*
+- [x] Verify the full pipeline can be traced through the code: index.ts → auth → discovery → grouping → planning → generation → progress display *(Completed: full pipeline trace verified — `index.ts:handleGenerate()` → auth steps 2-7 (loadPreferences, createOpencode, injectApiKey, detectAuthState, handleFirstRun) → `discoverFiles()` from discovery.ts → `groupFiles()` from grouping.ts → `createPlan()` from planner.ts → `createOrchestrator()` + `generateDocumentation()` from orchestrator.ts (calling `generateDocForGroup()` from session.ts per topic) → `renderDashboard()` from progress.tsx with `updateState` callback threaded through all phases.)*
