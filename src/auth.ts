@@ -6,11 +6,17 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import React from "react";
+import { render } from "ink";
 import type {
   AuthState,
   ConnectedProvider,
+  FreeModelInfo,
+  ModelSelection,
   UserPreferences,
 } from "./types.js";
+import type { AuthChoice } from "./progress.js";
+import { AuthPrompt, ApiKeyInput, FreeModelPicker } from "./progress.js";
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -206,4 +212,222 @@ export async function detectAuthState(
     activeModel,
     isFirstRun,
   };
+}
+
+// ── First-Run Flow ─────────────────────────────────────────────────────
+
+/**
+ * Render an Ink component and wait for a result via a callback.
+ *
+ * Wraps Ink's `render()` in a Promise that resolves when the component
+ * invokes the callback. The Ink instance is cleaned up automatically.
+ *
+ * @param createComponent — A function that receives a `resolve` callback
+ *   and returns a React element to render.
+ * @returns The value passed to the callback by the component.
+ *
+ * @internal
+ */
+export function renderAndWait<T>(
+  createComponent: (resolve: (value: T) => void) => React.ReactElement,
+): Promise<T> {
+  return new Promise<T>((resolve) => {
+    let instance: ReturnType<typeof render> | undefined;
+
+    const handleResolve = (value: T): void => {
+      // Unmount Ink once we have a result.
+      instance?.unmount();
+      resolve(value);
+    };
+
+    instance = render(createComponent(handleResolve));
+  });
+}
+
+/**
+ * Handle the "api-key" sub-flow of the first-run prompt.
+ *
+ * Renders the `ApiKeyInput` component to collect a provider ID and API key,
+ * then injects the key into the OpenCode SDK via `client.auth.set()`.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @returns A `ModelSelection` with the chosen provider and a placeholder model ID.
+ *
+ * @internal
+ */
+export async function handleApiKeyFlow(
+  client: any,
+): Promise<ModelSelection> {
+  // Get the list of available providers for the selection menu.
+  const result = await client.config.providers();
+  const sdkProviders: any[] = result.providers ?? [];
+  const providerIds: string[] = sdkProviders.map(
+    (p: any) => p.id as string,
+  );
+
+  // If no providers are available, fall back to a default set.
+  const availableProviders =
+    providerIds.length > 0
+      ? providerIds
+      : ["anthropic", "openai", "google"];
+
+  // Render the ApiKeyInput component and wait for user submission.
+  const { providerId, key } = await renderAndWait<{
+    providerId: string;
+    key: string;
+  }>((resolve) =>
+    React.createElement(ApiKeyInput, {
+      providers: availableProviders,
+      onSubmit: (providerId: string, key: string) =>
+        resolve({ providerId, key }),
+    }),
+  );
+
+  // Inject the API key into the SDK.
+  await client.auth.set({
+    path: { id: providerId },
+    body: { type: "api", key },
+  });
+
+  return {
+    providerID: providerId,
+    modelID: "default",
+  };
+}
+
+/**
+ * Handle the OAuth sub-flow of the first-run prompt.
+ *
+ * Placeholder implementation — the full OAuth browser flow will be
+ * implemented in T015. For now, this function queries available providers,
+ * lets the user pick one, and returns a `ModelSelection` with
+ * the provider's default model.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @returns A `ModelSelection` with the provider's default model.
+ *
+ * Reference: FR-018, plan.md lines 176-178.
+ */
+export async function handleOAuthFlow(
+  client: any,
+): Promise<ModelSelection> {
+  // Full OAuth implementation will be added in T015.
+  // For now, get providers and return the first one's default.
+  const result = await client.config.providers();
+  const sdkProviders: any[] = result.providers ?? [];
+
+  if (sdkProviders.length === 0) {
+    throw new Error("No OAuth providers available. Use an API key or free models instead.");
+  }
+
+  // Return first provider as a placeholder — T015 will add interactive selection + OAuth flow.
+  const provider = sdkProviders[0];
+  return {
+    providerID: provider.id as string,
+    modelID: "default",
+  };
+}
+
+/**
+ * Handle the "free models" sub-flow of the first-run prompt.
+ *
+ * Placeholder implementation — the full free model fetching will be
+ * implemented in T014 (`fetchFreeModels()`). For now, this renders the
+ * `FreeModelPicker` with a provided list of models and returns the
+ * user's selection as a `ModelSelection`.
+ *
+ * @param client — OpenCode SDK client instance (unused for now; T014 will
+ *   use it to fetch models from the Zen catalog).
+ * @param models — Optional list of free models (used for testing; T014 will
+ *   provide dynamic fetching).
+ * @returns A `ModelSelection` with the chosen free model.
+ *
+ * Reference: FR-024, FR-025, plan.md lines 180-195.
+ */
+export async function handleFreeModelSelection(
+  _client: any,
+  models?: FreeModelInfo[],
+): Promise<ModelSelection> {
+  // When fetchFreeModels() is implemented in T014, this will call it.
+  // For now, use the provided models or a hardcoded fallback.
+  const availableModels: FreeModelInfo[] = models ?? [
+    {
+      id: "gpt-5-nano",
+      name: "GPT-5 Nano",
+      providerID: "opencode",
+      dataRetention: "zero-retention",
+      retentionNote: "Zero data retention policy.",
+    },
+  ];
+
+  const selectedModel = await renderAndWait<FreeModelInfo>((resolve) =>
+    React.createElement(FreeModelPicker, {
+      models: availableModels,
+      onSelect: resolve,
+    }),
+  );
+
+  return {
+    providerID: selectedModel.providerID,
+    modelID: selectedModel.id,
+  };
+}
+
+/**
+ * Orchestrate the first-run authentication flow.
+ *
+ * Renders the `AuthPrompt` component, waits for the user's choice, and
+ * dispatches to the appropriate sub-flow:
+ *   - "oauth"   → `handleOAuthFlow(client)`
+ *   - "api-key" → renders `ApiKeyInput` and calls `client.auth.set()`
+ *   - "free"    → `handleFreeModelSelection(client)`
+ *   - "exit"    → returns null
+ *
+ * After successful authentication, saves the chosen model to preferences
+ * via `savePreferences()`.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param configDir — Override for the config directory (used in tests).
+ * @returns The chosen `ModelSelection`, or `null` if the user chose to exit.
+ *
+ * Reference: FR-018, FR-020, plan.md lines 140-196.
+ */
+export async function handleFirstRun(
+  client: any,
+  configDir?: string,
+): Promise<ModelSelection | null> {
+  // Step 1: Show the auth prompt and get the user's choice.
+  const choice = await renderAndWait<AuthChoice>((resolve) =>
+    React.createElement(AuthPrompt, { onSelect: resolve }),
+  );
+
+  // Step 2: Dispatch based on choice.
+  let modelSelection: ModelSelection | null = null;
+
+  switch (choice) {
+    case "oauth":
+      modelSelection = await handleOAuthFlow(client);
+      break;
+    case "api-key":
+      modelSelection = await handleApiKeyFlow(client);
+      break;
+    case "free":
+      modelSelection = await handleFreeModelSelection(client);
+      break;
+    case "exit":
+      return null;
+  }
+
+  // Step 3: Save preferences with the chosen model.
+  if (modelSelection !== null) {
+    const prefs: UserPreferences = {
+      model: modelSelection,
+      agreedToFreeModelTerms: choice === "free",
+      lastUsedAt: new Date().toISOString(),
+    };
+    await savePreferences(prefs, configDir);
+  }
+
+  // Step 4: Return the model selection.
+  return modelSelection;
 }
