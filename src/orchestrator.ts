@@ -1,18 +1,33 @@
 /**
- * OpenCode server lifecycle management for docgen-ai.
+ * OpenCode server lifecycle management and documentation generation for docgen-ai.
  *
  * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
- * configures model and permission settings, and provides a clean shutdown
- * mechanism.
+ * configures model and permission settings, provides a clean shutdown
+ * mechanism, and orchestrates serial documentation generation across all
+ * planned topics.
  *
  * The permission configuration restricts edits to the destination directory
  * only (per FR-007) using the available SDK permission fields.
  *
- * Reference: FR-005, FR-007, plan.md lines 249-271.
+ * Reference: FR-005, FR-007, plan.md lines 249-271, lines 96-119.
  */
 
-import type { ModelSelection } from "./types.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, basename, resolve, join } from "node:path";
+import type {
+  ModelSelection,
+  CLIOptions,
+  DocumentationPlan,
+  DocumentationPage,
+  GenerationContext,
+  GenerationSession,
+  ProgressState,
+  GroupStatus,
+} from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
+import { generateDocForGroup } from "./session.js";
+import type { SessionClient } from "./session.js";
+import { getPageTemplate } from "./templates.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -84,4 +99,159 @@ export async function createOrchestrator(
         `This may be a Node.js version issue (requires 20+) or a network problem.`,
     );
   }
+}
+
+// ── Serial Documentation Generation ────────────────────────────────────
+
+/**
+ * Generates documentation for all topics in a plan serially.
+ *
+ * For each topic in `plan.groups`:
+ *   1. Updates progress via `onProgress` with status "generating".
+ *   2. Calls `generateDocForGroup()` to generate documentation.
+ *   3. Writes the output Markdown to the destination path, creating
+ *      subdirectories as needed.
+ *   4. Adds the completed page to the generation context.
+ *   5. Updates progress with status "completed".
+ *
+ * Tracks `GenerationSession` status for each group and returns all
+ * generated `DocumentationPage[]` results.
+ *
+ * @param client      - The OpenCode SDK client (or compatible mock).
+ * @param plan        - The documentation plan with all topics.
+ * @param options     - CLI options including source/destination paths.
+ * @param onProgress  - Callback to update progress state.
+ * @param sessionFn   - Optional override for `generateDocForGroup` (for testing).
+ * @returns All `DocumentationPage[]` results (including any that failed).
+ *
+ * Reference: FR-005, plan.md lines 96-119.
+ */
+export async function generateDocumentation(
+  client: SessionClient,
+  plan: DocumentationPlan,
+  options: CLIOptions,
+  onProgress: (state: Partial<ProgressState>) => void,
+  sessionFn: typeof generateDocForGroup = generateDocForGroup,
+): Promise<DocumentationPage[]> {
+  const destinationPath = resolve(options.destination);
+  const projectName = basename(resolve(options.source));
+
+  // Build the shared generation context
+  const context: GenerationContext = {
+    projectName,
+    allGroups: plan.groups.map((topic) => ({
+      id: topic.id,
+      label: topic.title,
+      files: topic.group.files.map((f) => f.path),
+    })),
+    completedPages: [],
+    template: getPageTemplate(),
+  };
+
+  // Initialize per-group session tracking
+  const sessions: GenerationSession[] = plan.groups.map((topic) => ({
+    sessionId: "",
+    topicId: topic.id,
+    status: "pending" as const,
+    startedAt: undefined,
+    completedAt: undefined,
+    retryCount: 0,
+    error: undefined,
+  }));
+
+  // Initialize per-group status for the dashboard
+  const groupStatuses: GroupStatus[] = plan.groups.map((topic) => ({
+    topicId: topic.id,
+    outputPath: topic.outputPath,
+    label: topic.title,
+    status: "queued" as const,
+  }));
+
+  const pages: DocumentationPage[] = [];
+  let completedSessions = 0;
+  let failedSessions = 0;
+
+  // Report initial generation state
+  onProgress({
+    phase: "generation",
+    groupStatuses: [...groupStatuses],
+    completedSessions: 0,
+    failedSessions: 0,
+  });
+
+  // Iterate through topics serially
+  for (let i = 0; i < plan.groups.length; i++) {
+    const topic = plan.groups[i]!;
+    const session = sessions[i]!;
+
+    // Mark as active
+    session.status = "active";
+    session.startedAt = Date.now();
+    groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+
+    onProgress({
+      groupStatuses: [...groupStatuses],
+    });
+
+    try {
+      // Generate documentation for this group
+      const page = await sessionFn(client, topic, context);
+
+      // Write output file to destination
+      const outputFilePath = join(destinationPath, topic.outputPath);
+      await mkdir(dirname(outputFilePath), { recursive: true });
+      await writeFile(outputFilePath, page.content, "utf-8");
+
+      // Update session tracking
+      session.status = "completed";
+      session.completedAt = Date.now();
+      completedSessions++;
+
+      // Add to completed pages context for subsequent sessions
+      context.completedPages.push({
+        id: topic.id,
+        title: topic.title,
+        path: topic.outputPath,
+      });
+
+      // Update group status
+      groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+      pages.push(page);
+    } catch (error: unknown) {
+      // Mark as failed
+      const message =
+        error instanceof Error ? error.message : String(error);
+
+      session.status = "failed";
+      session.completedAt = Date.now();
+      session.error = message;
+      failedSessions++;
+
+      groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+
+      // Create a failed page entry
+      const failedPage: DocumentationPage = {
+        topicId: topic.id,
+        title: topic.title,
+        content: "",
+        outputPath: topic.outputPath,
+        sections: [],
+        relatedFiles: [],
+        crossReferences: [],
+        status: "failed",
+        error: message,
+      };
+      pages.push(failedPage);
+    }
+
+    // Update progress after each group
+    onProgress({
+      groupStatuses: [...groupStatuses],
+      completedSessions,
+      failedSessions,
+    });
+  }
+
+  return pages;
 }
