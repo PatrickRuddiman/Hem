@@ -252,12 +252,22 @@ export async function generateDocForGroup(
   client: SessionClient,
   topic: PlannedTopic,
   context: GenerationContext,
+  verbose?: (msg: string) => void,
 ): Promise<DocumentationPage> {
+  const tag = `session:${topic.outputPath}`;
+
   // 1. Read file contents
   const fileContents = await readGroupFiles(topic);
+  if (verbose) {
+    const totalBytes = fileContents.reduce((sum, f) => sum + f.content.length, 0);
+    verbose(`[${tag}] Read ${fileContents.length} files (${totalBytes.toLocaleString()} bytes) for "${topic.title}"`);
+  }
 
   // 2. Build prompt
   const prompt = buildPrompt(topic, context, fileContents);
+  if (verbose) {
+    verbose(`[${tag}] Prompt: ${prompt.length.toLocaleString()} chars`);
+  }
 
   // 3. Create a new session
   let createResult: Awaited<ReturnType<typeof client.session.create>>;
@@ -284,6 +294,9 @@ export async function generateDocForGroup(
   }
 
   const sessionId = createResult.data.id;
+  if (verbose) {
+    verbose(`[${tag}] Session created: ${sessionId}`);
+  }
 
   // 4. Send prompt
   let promptResult: Awaited<ReturnType<typeof client.session.prompt>>;
@@ -314,6 +327,13 @@ export async function generateDocForGroup(
 
   // 5. Extract Markdown from response
   const content = extractMarkdown(promptResult.data.parts);
+
+  if (verbose) {
+    verbose(`[${tag}] Response: ${content.length.toLocaleString()} chars`);
+    verbose(`[${tag}] --- LLM output ---`);
+    verbose(content);
+    verbose(`[${tag}] --- end ---`);
+  }
 
   if (content.length === 0) {
     throw new Error(

@@ -102,7 +102,7 @@ export interface Dependencies {
   createPlan: typeof createPlan;
   createOrchestrator: typeof createOrchestrator;
   generateDocumentation: typeof generateDocumentation;
-  renderDashboard: typeof renderDashboard;
+  renderDashboard: (initialState: ProgressState, verbose?: boolean) => ReturnType<typeof renderDashboard>;
   createDedupIndex: typeof createDedupIndex;
   embedSections: typeof embedSections;
   findDuplicates: typeof findDuplicates;
@@ -178,6 +178,7 @@ export async function handleGenerate(
     concurrency: number;
     model?: string;
     apiKey?: string;
+    verbose?: boolean;
   },
   deps: Dependencies = defaultDeps,
 ): Promise<CLIOptions | null> {
@@ -198,6 +199,7 @@ export async function handleGenerate(
     concurrency: opts.concurrency,
     model: opts.model,
     apiKey: opts.apiKey,
+    verbose: opts.verbose ?? false,
     command: "generate",
     authAction: undefined,
     authTarget: undefined,
@@ -237,6 +239,17 @@ export async function handleGenerate(
 
     // ── Step 6: Detect auth state ──────────────────────────────────────
     const authState = await deps.detectAuthState(client as any);
+
+    // Verbose: log auth state
+    if (cliOptions.verbose) {
+      const providers = authState.connectedProviders.length > 0
+        ? authState.connectedProviders.map(
+            (p) => `${p.id} (${p.authMethod})`,
+          ).join(", ")
+        : "none";
+      process.stderr.write(`[auth] Detected providers: ${providers}\n`);
+      process.stderr.write(`[auth] Has credentials: ${authState.hasCredentials}\n`);
+    }
 
     // ── T045: Edge case — stored model no longer available ─────────────
     // If the resolved model came from preferences (not --model flag),
@@ -283,6 +296,11 @@ export async function handleGenerate(
       resolvedModel = firstRunResult;
     }
 
+    // Verbose: log resolved model
+    if (cliOptions.verbose && resolvedModel) {
+      process.stderr.write(`[auth] Using model: ${resolvedModel.providerID}/${resolvedModel.modelID}\n`);
+    }
+
     // ── Step 8: Resolve absolute paths ─────────────────────────────────
     const absoluteSource = resolve(cliOptions.source);
     const absoluteDestination = resolve(cliOptions.destination);
@@ -325,7 +343,7 @@ export async function handleGenerate(
       warnings: [],
     };
 
-    const { updateState, waitUntilExit } = deps.renderDashboard(initialState);
+    const { updateState, waitUntilExit } = deps.renderDashboard(initialState, cliOptions.verbose);
 
     try {
       // ── Step 10a: Discovery phase ──────────────────────────────────────
@@ -348,6 +366,10 @@ export async function handleGenerate(
         return null;
       }
 
+      if (cliOptions.verbose) {
+        process.stderr.write(`[discovery] Found ${allFiles.length} files (${binaryCount} binary skipped)\n`);
+      }
+
       updateState({
         phase: "grouping",
         totalFiles: allFiles.length,
@@ -359,6 +381,10 @@ export async function handleGenerate(
       const featureGroups = groups.filter((g) => g.type === "vertical").length;
       const layerGroups = groups.filter((g) => g.type === "horizontal").length;
 
+      if (cliOptions.verbose) {
+        process.stderr.write(`[grouping] ${groups.length} groups (${featureGroups} feature, ${layerGroups} layer)\n`);
+      }
+
       updateState({
         phase: "planning",
         totalGroups: groups.length,
@@ -368,6 +394,10 @@ export async function handleGenerate(
 
       // ── Step 10c: Planning phase ───────────────────────────────────────
       const plan = deps.createPlan(groups, projectName);
+
+      if (cliOptions.verbose) {
+        process.stderr.write(`[planning] ${plan.groups.length} documentation pages planned\n`);
+      }
 
       updateState({
         phase: "generation",
@@ -426,8 +456,17 @@ export async function handleGenerate(
           const dedupIndex = await deps.createDedupIndex();
 
           try {
+            if (cliOptions.verbose) {
+              const sectionCount = pages.reduce((sum, p) => sum + p.sections.length, 0);
+              process.stderr.write(`[dedup] Embedding ${sectionCount} sections...\n`);
+            }
+
             await deps.embedSections(dedupIndex, pages);
             const duplicates = await deps.findDuplicates(dedupIndex, pages);
+
+            if (cliOptions.verbose) {
+              process.stderr.write(`[dedup] Found ${duplicates.length} duplicate clusters\n`);
+            }
 
             if (duplicates.length > 0) {
               pages = await deps.consolidateDuplicates(
@@ -605,6 +644,7 @@ export async function handleAuth(
     concurrency: 5,
     model: undefined,
     apiKey: undefined,
+    verbose: false,
     command: "auth",
     authAction: (action as CLIOptions["authAction"]) ?? undefined,
     authTarget: target,
@@ -687,6 +727,11 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     .option(
       "-k, --api-key <key>",
       "API key for the provider specified in --model. Bypasses OAuth and interactive prompts.",
+    )
+    .option(
+      "-v, --verbose",
+      "Show detailed logs and LLM output on stderr",
+      false,
     )
     .action(async (opts) => {
       await handleGenerate(opts, deps);

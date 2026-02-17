@@ -252,7 +252,7 @@ describe("orchestrator", () => {
         ).rejects.toThrow("network problem");
       });
 
-      it("includes DEBUG=1 guidance in the error message (T044)", async () => {
+      it("includes --verbose guidance in the error message (T044)", async () => {
         const factory = makeMockFactory({
           shouldThrow: new Error("connection reset"),
         });
@@ -261,7 +261,7 @@ describe("orchestrator", () => {
 
         await expect(
           createOrchestrator(model, options, factory),
-        ).rejects.toThrow("Run with DEBUG=1 for detailed logs.");
+        ).rejects.toThrow("Run with --verbose for detailed logs.");
       });
 
       it("formats error message on multiple lines matching contract (T044)", async () => {
@@ -285,7 +285,7 @@ describe("orchestrator", () => {
         // Second line (indented): troubleshooting hint
         expect(msg).toContain("\n  This may be a Node.js version issue (requires 20+) or a network problem.");
         // Third line (indented): debug hint
-        expect(msg).toContain("\n  Run with DEBUG=1 for detailed logs.");
+        expect(msg).toContain("\n  Run with --verbose for detailed logs.");
       });
 
       it("handles non-Error thrown values", async () => {
@@ -388,6 +388,7 @@ describe("orchestrator", () => {
         concurrency: 5,
         model: undefined,
         apiKey: undefined,
+        verbose: false,
         command: "generate",
         authAction: undefined,
         authTarget: undefined,

@@ -918,6 +918,9 @@ export class LogDashboard {
   /** Logger function — defaults to `console.log`, injectable for testing. */
   private log: (message: string) => void;
 
+  /** When true, suppress phase transition logs (handled by index.ts verbose). */
+  private verbose: boolean;
+
   /** Track which generation groups we've already logged as started/completed/failed. */
   private loggedGroupStarts = new Set<string>();
   private loggedGroupCompletions = new Set<string>();
@@ -925,9 +928,11 @@ export class LogDashboard {
   constructor(
     initialState: ProgressState,
     log: (message: string) => void = console.log,
+    verbose: boolean = false,
   ) {
     this.state = { ...initialState };
     this.log = log;
+    this.verbose = verbose;
   }
 
   /**
@@ -956,40 +961,45 @@ export class LogDashboard {
   private logPhaseTransition(prevPhase: ProgressState["phase"]): void {
     const s = this.state;
 
-    switch (prevPhase) {
-      case "discovery":
-        this.log(
-          `[discovery] Found ${s.totalFiles} files` +
-            (s.binaryFilesSkipped > 0
-              ? ` (${s.binaryFilesSkipped} binary skipped)`
-              : ""),
-        );
-        break;
-      case "grouping":
-        this.log(
-          `[grouping] ${s.totalGroups} groups (${s.featureGroups} feature, ${s.layerGroups} layer)`,
-        );
-        break;
-      case "planning":
-        this.log(`[planning] ${s.totalPages} documentation pages planned`);
-        break;
-      case "dedup":
-        if (s.dedupResult) {
+    // When verbose mode is active, index.ts emits richer phase logs to
+    // stderr. Skip the per-phase logs here to avoid duplicates.
+    if (!this.verbose) {
+      switch (prevPhase) {
+        case "discovery":
           this.log(
-            `[dedup] ${s.dedupResult.duplicatesFound} duplicate concepts consolidated`,
+            `[discovery] Found ${s.totalFiles} files` +
+              (s.binaryFilesSkipped > 0
+                ? ` (${s.binaryFilesSkipped} binary skipped)`
+                : ""),
           );
-        }
-        break;
-      case "indexing":
-        if (s.indexFiles.length > 0) {
-          this.log(`[indexing] Generated ${s.indexFiles.join(", ")}`);
-        }
-        break;
-      // generation → dedup transition is handled when we see the
-      // phase change; individual group logs happen via logGroupChanges.
+          break;
+        case "grouping":
+          this.log(
+            `[grouping] ${s.totalGroups} groups (${s.featureGroups} feature, ${s.layerGroups} layer)`,
+          );
+          break;
+        case "planning":
+          this.log(`[planning] ${s.totalPages} documentation pages planned`);
+          break;
+        case "dedup":
+          if (s.dedupResult) {
+            this.log(
+              `[dedup] ${s.dedupResult.duplicatesFound} duplicate concepts consolidated`,
+            );
+          }
+          break;
+        case "indexing":
+          if (s.indexFiles.length > 0) {
+            this.log(`[indexing] Generated ${s.indexFiles.join(", ")}`);
+          }
+          break;
+        // generation → dedup transition is handled when we see the
+        // phase change; individual group logs happen via logGroupChanges.
+      }
     }
 
     // ── Terminal phase logging ─────────────────────────────────────
+    // Always emit the final summary — nothing else produces this.
     if (s.phase === "complete" || s.phase === "error") {
       const elapsed = s.completedAt
         ? formatElapsed(s.startedAt, s.completedAt)
@@ -1062,10 +1072,12 @@ export interface DashboardHandle {
  *
  * Reference: FR-012, plan.md lines 310-351.
  */
-export function renderDashboard(initialState: ProgressState): DashboardHandle {
-  // TTY detection: fall back to log-style output when piped or in CI.
-  if (!process.stdout.isTTY) {
-    const logDashboard = new LogDashboard(initialState);
+export function renderDashboard(initialState: ProgressState, verbose?: boolean): DashboardHandle {
+  // When verbose is enabled, always use LogDashboard so log output isn't
+  // clobbered by the interactive Ink dashboard. Also use LogDashboard for
+  // non-TTY environments (piped output, CI).
+  if (verbose || !process.stdout.isTTY) {
+    const logDashboard = new LogDashboard(initialState, console.log, verbose ?? false);
     return {
       updateState: (partial) => logDashboard.updateState(partial),
       waitUntilExit: () => logDashboard.waitUntilExit(),

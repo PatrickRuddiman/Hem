@@ -132,7 +132,7 @@ export async function createOrchestrator(
     throw new Error(
       `Failed to start OpenCode server: ${message}\n` +
         `  This may be a Node.js version issue (requires 20+) or a network problem.\n` +
-        `  Run with DEBUG=1 for detailed logs.`,
+        `  Run with --verbose for detailed logs.`,
     );
   }
 }
@@ -160,14 +160,19 @@ export async function generateAndWriteDoc(
   context: GenerationContext,
   destinationPath: string,
   sessionFn: typeof generateDocForGroup,
+  verbose?: (msg: string) => void,
 ): Promise<DocumentationPage> {
   // Generate documentation for this group
-  const page = await sessionFn(client, topic, context);
+  const page = await sessionFn(client, topic, context, verbose);
 
   // Write output file to destination
   const outputFilePath = join(destinationPath, topic.outputPath);
   await mkdir(dirname(outputFilePath), { recursive: true });
   await writeFile(outputFilePath, page.content, "utf-8");
+
+  if (verbose) {
+    verbose(`[orchestrator] Wrote ${topic.outputPath} (${page.content.length.toLocaleString()} chars)`);
+  }
 
   return page;
 }
@@ -208,6 +213,15 @@ export async function generateDocumentation(
 ): Promise<DocumentationPage[]> {
   const destinationPath = resolve(options.destination);
   const projectName = basename(resolve(options.source));
+
+  // Build verbose logger from CLI options — writes to stderr.
+  const verbose = options.verbose
+    ? (msg: string) => process.stderr.write(msg + "\n")
+    : undefined;
+
+  if (verbose) {
+    verbose(`[orchestrator] Starting generation: ${plan.groups.length} topics, concurrency=${options.concurrency}`);
+  }
 
   // Build the shared generation context
   const context: GenerationContext = {
@@ -278,6 +292,7 @@ export async function generateDocumentation(
             context,
             destinationPath,
             sessionFn,
+            verbose,
           );
 
           // Update session tracking
@@ -313,6 +328,9 @@ export async function generateDocumentation(
           // First attempt failed — retry once (FR-013)
           session.status = "retrying";
           session.retryCount = 1;
+          if (verbose) {
+            verbose(`[orchestrator] Retrying ${topic.outputPath} (attempt 2)...`);
+          }
 
           // Update dashboard to show retrying status
           groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
@@ -328,6 +346,7 @@ export async function generateDocumentation(
               context,
               destinationPath,
               sessionFn,
+              verbose,
             );
 
             // Retry succeeded

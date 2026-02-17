@@ -2426,4 +2426,82 @@ describe("progress — LogDashboard (T049)", () => {
 
     expect(log).toHaveBeenCalledWith("Done: 5 pages generated in ...");
   });
+
+  // ── Verbose mode tests ──────────────────────────────────────────────
+
+  it("suppresses phase transition logs when verbose is true", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "discovery", totalFiles: 0 }),
+      log,
+      true, // verbose
+    );
+
+    dashboard.updateState({
+      phase: "grouping",
+      totalFiles: 47,
+      binaryFilesSkipped: 3,
+    });
+
+    dashboard.updateState({
+      phase: "planning",
+      totalGroups: 12,
+      featureGroups: 8,
+      layerGroups: 4,
+    });
+
+    dashboard.updateState({
+      phase: "generation",
+      totalPages: 12,
+    });
+
+    // No phase transition logs should have been emitted
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("still emits terminal summary when verbose is true", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "generation",
+        totalPages: 5,
+        failedSessions: 0,
+        startedAt: 1000000,
+      }),
+      log,
+      true, // verbose
+    );
+
+    dashboard.updateState({
+      phase: "complete",
+      completedAt: 1060000,
+    });
+
+    expect(log).toHaveBeenCalledWith("Done: 5 pages generated in 1m 0s");
+  });
+
+  it("still emits group status changes when verbose is true", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "generation", totalPages: 1 }),
+      log,
+      true, // verbose
+    );
+
+    dashboard.updateState({
+      groupStatuses: [
+        { topicId: "user", outputPath: "features/user.md", label: "User", status: "generating" },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[generation] Starting features/user.md...");
+
+    dashboard.updateState({
+      groupStatuses: [
+        { topicId: "user", outputPath: "features/user.md", label: "User", status: "completed" },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[generation] Completed features/user.md");
+  });
 });

@@ -293,4 +293,6 @@ export interface CLIOptions {
   authAction: "login" | "list" | "logout" | undefined;
   /** Provider ID for `auth logout <id>`. */
   authTarget: string | undefined;
+  /** Enable verbose logging to stderr. */
+  verbose: boolean;
 }
