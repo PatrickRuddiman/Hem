@@ -1,19 +1,25 @@
 /**
  * Ink React components for terminal UI — auth prompts, dashboard, phase display.
- * Implements the interactive authentication prompt components for US3.
  *
  * Components:
- *   - AuthPrompt      — First-run 4-option select menu
- *   - ApiKeyInput     — Provider select + API key text entry
- *   - FreeModelPicker — Free model list with data security annotations
+ *   - AuthPrompt           — First-run 4-option select menu
+ *   - ApiKeyInput          — Provider select + API key text entry
+ *   - FreeModelPicker      — Free model list with data security annotations
+ *   - App                  — Root dashboard component holding ProgressState
+ *   - Header               — Version + model display
+ *   - PhaseRow             — Single pipeline phase with status indicator
+ *   - GenerationDashboard  — Multi-line group status during generation phase
+ *   - GroupRow             — Single file group with spinner/status/label
+ *   - Summary              — Final success/failure report with timing
  *
  * Reference: plan.md lines 310-351 (Terminal UI Architecture),
- *            contracts/cli-interface.md lines 93-127.
+ *            contracts/cli-interface.md lines 93-127, 148-189.
  */
 
-import React, { useState } from "react";
-import { Box, Text, useInput } from "ink";
-import type { FreeModelInfo } from "./types.js";
+import React, { useState, useCallback } from "react";
+import { render as inkRender, Box, Text, useInput } from "ink";
+import Spinner from "ink-spinner";
+import type { FreeModelInfo, ProgressState, GroupStatus } from "./types.js";
 
 // ── AuthPrompt ─────────────────────────────────────────────────────────
 
@@ -472,4 +478,459 @@ export function FreeModelPicker({
       </Box>
     </Box>
   );
+}
+
+// ── Pipeline Dashboard Components ─────────────────────────────────────
+
+/**
+ * Pipeline phase definitions for display ordering.
+ * @internal
+ */
+interface PhaseInfo {
+  /** Internal phase key matching ProgressState.phase. */
+  key: ProgressState["phase"];
+  /** Display label shown in brackets. */
+  label: string;
+  /** Function to produce the description text for this phase. */
+  description: (state: ProgressState) => string;
+}
+
+/** Ordered pipeline phases for display. */
+const PIPELINE_PHASES: PhaseInfo[] = [
+  {
+    key: "discovery",
+    label: "discovery",
+    description: (s) =>
+      `Found ${s.totalFiles} files${s.binaryFilesSkipped > 0 ? ` (${s.binaryFilesSkipped} binary skipped)` : ""}`,
+  },
+  {
+    key: "grouping",
+    label: "grouping",
+    description: (s) =>
+      `${s.totalGroups} groups (${s.featureGroups} feature, ${s.layerGroups} layer)`,
+  },
+  {
+    key: "planning",
+    label: "planning",
+    description: (s) => `${s.totalPages} documentation pages planned`,
+  },
+  {
+    key: "generation",
+    label: "generation",
+    description: (s) => `${s.completedSessions}/${s.totalPages} complete`,
+  },
+  {
+    key: "dedup",
+    label: "dedup",
+    description: (s) =>
+      s.dedupResult
+        ? `${s.dedupResult.duplicatesFound} duplicate concepts consolidated`
+        : "Pending",
+  },
+  {
+    key: "indexing",
+    label: "indexing",
+    description: (s) =>
+      s.indexFiles.length > 0 ? s.indexFiles.join(", ") : "Pending",
+  },
+];
+
+/** The ordered phase keys for comparison. */
+const PHASE_ORDER: ProgressState["phase"][] = PIPELINE_PHASES.map((p) => p.key);
+
+/**
+ * Get the numeric index of a phase in the pipeline order.
+ * @internal
+ */
+function phaseIndex(phase: ProgressState["phase"]): number {
+  const idx = PHASE_ORDER.indexOf(phase);
+  return idx >= 0 ? idx : PHASE_ORDER.length;
+}
+
+// ── Header ────────────────────────────────────────────────────────────
+
+/** Props for the Header component. */
+export interface HeaderProps {
+  /** Display label for the active model (e.g., `anthropic/claude-sonnet-4`). */
+  modelLabel: string;
+}
+
+/**
+ * Header component.
+ *
+ * Renders `"docgen-ai v1.0.0 · {modelLabel}"` as the first line of the dashboard.
+ *
+ * Reference: contracts/cli-interface.md lines 151, 176.
+ */
+export function Header({ modelLabel }: HeaderProps): React.ReactElement {
+  return (
+    <Box marginBottom={1}>
+      <Text bold>
+        docgen-ai v1.0.0 {"\u00B7"} {modelLabel}
+      </Text>
+    </Box>
+  );
+}
+
+// ── PhaseRow ──────────────────────────────────────────────────────────
+
+/** Props for the PhaseRow component. */
+export interface PhaseRowProps {
+  /** Display label shown in brackets (e.g., "discovery"). */
+  label: string;
+  /** Description text shown after the label. */
+  description: string;
+  /** Status of this phase. */
+  status: "pending" | "active" | "done";
+}
+
+/**
+ * Renders a single pipeline phase row with status indicator.
+ *
+ * Format: `[label]  description  status`
+ *   - Spinner while active
+ *   - Checkmark (✓) when done
+ *   - "Pending" text when waiting
+ *
+ * Reference: contracts/cli-interface.md lines 153-156, 177-183.
+ */
+export function PhaseRow({
+  label,
+  description,
+  status,
+}: PhaseRowProps): React.ReactElement {
+  return (
+    <Box>
+      <Text>
+        <Text color={status === "active" ? "cyan" : status === "done" ? "green" : undefined}>
+          [{label}]
+        </Text>
+        {"  "}
+        {description}
+        {"  "}
+      </Text>
+      {status === "active" && (
+        <Text color="cyan">
+          <Spinner type="dots" />
+        </Text>
+      )}
+      {status === "done" && <Text color="green">{"\u2713"}</Text>}
+      {status === "pending" && <Text dimColor>Pending</Text>}
+    </Box>
+  );
+}
+
+// ── GroupRow ──────────────────────────────────────────────────────────
+
+/** Props for the GroupRow component. */
+export interface GroupRowProps {
+  /** The group status to render. */
+  group: GroupStatus;
+}
+
+/**
+ * Renders a single file group row within the generation dashboard.
+ *
+ *   - Spinner + "Generating..." while active
+ *   - Checkmark + output path when complete
+ *   - Cross (✗) on failure
+ *   - Dot (·) + "Queued" when pending
+ *
+ * Reference: contracts/cli-interface.md lines 159-168, 189.
+ */
+export function GroupRow({ group }: GroupRowProps): React.ReactElement {
+  switch (group.status) {
+    case "generating":
+      return (
+        <Box marginLeft={2}>
+          <Text>
+            <Text color="cyan">
+              <Spinner type="dots" />
+            </Text>
+            {" "}
+            <Text>{group.outputPath}</Text>
+            {"  "}
+            <Text dimColor>Generating...</Text>
+          </Text>
+        </Box>
+      );
+    case "completed":
+      return (
+        <Box marginLeft={2}>
+          <Text>
+            <Text color="green">{"\u2713"}</Text>
+            {" "}
+            <Text>{group.outputPath}</Text>
+            {"  "}
+            <Text dimColor>{group.label}</Text>
+          </Text>
+        </Box>
+      );
+    case "failed":
+      return (
+        <Box marginLeft={2}>
+          <Text>
+            <Text color="red">{"\u2717"}</Text>
+            {" "}
+            <Text>{group.outputPath}</Text>
+            {"  "}
+            <Text color="red">Failed</Text>
+          </Text>
+        </Box>
+      );
+    case "queued":
+    default:
+      return (
+        <Box marginLeft={2}>
+          <Text>
+            <Text dimColor>{"\u00B7"}</Text>
+            {" "}
+            <Text dimColor>{group.outputPath}</Text>
+            {"  "}
+            <Text dimColor>Queued</Text>
+          </Text>
+        </Box>
+      );
+  }
+}
+
+// ── GenerationDashboard ──────────────────────────────────────────────
+
+/** Props for the GenerationDashboard component. */
+export interface GenerationDashboardProps {
+  /** Per-group status entries. */
+  groupStatuses: GroupStatus[];
+  /** Number of completed sessions. */
+  completedSessions: number;
+  /** Total number of pages to generate. */
+  totalPages: number;
+}
+
+/**
+ * Renders the generation phase dashboard showing progress for each group.
+ *
+ * Displays a "{completed}/{total} complete" header followed by a
+ * `GroupRow` for each group.
+ *
+ * Reference: contracts/cli-interface.md lines 157-168.
+ */
+export function GenerationDashboard({
+  groupStatuses,
+  completedSessions,
+  totalPages,
+}: GenerationDashboardProps): React.ReactElement {
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {groupStatuses.map((group) => (
+        <GroupRow key={group.topicId} group={group} />
+      ))}
+    </Box>
+  );
+}
+
+// ── Summary ──────────────────────────────────────────────────────────
+
+/** Props for the Summary component. */
+export interface SummaryProps {
+  /** Total number of pages generated. */
+  totalPages: number;
+  /** Number of failed sessions. */
+  failedSessions: number;
+  /** Pipeline start timestamp (ms since epoch). */
+  startedAt: number;
+  /** Pipeline completion timestamp (ms since epoch), or undefined if not complete. */
+  completedAt: number | undefined;
+  /** Warnings to display. */
+  warnings: string[];
+}
+
+/**
+ * Format elapsed time as human-readable string.
+ * @internal
+ */
+export function formatElapsed(startMs: number, endMs: number): string {
+  const totalSeconds = Math.round((endMs - startMs) / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}m ${seconds}s`;
+}
+
+/**
+ * Renders the final summary after pipeline completion.
+ *
+ * Shows: total pages generated, time elapsed, warnings list.
+ *
+ * Reference: contracts/cli-interface.md lines 185-187.
+ */
+export function Summary({
+  totalPages,
+  failedSessions,
+  startedAt,
+  completedAt,
+  warnings,
+}: SummaryProps): React.ReactElement {
+  const elapsed = completedAt
+    ? formatElapsed(startedAt, completedAt)
+    : "...";
+  const successCount = totalPages - failedSessions;
+
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {failedSessions === 0 ? (
+        <Text color="green">
+          {"\u2713"} Documentation generated ({successCount} pages, {elapsed})
+        </Text>
+      ) : (
+        <Text color="yellow">
+          {"\u26A0"} Documentation generated with errors ({successCount}/{totalPages} pages, {elapsed})
+        </Text>
+      )}
+      {warnings.length > 0 && (
+        <Box flexDirection="column" marginLeft={2}>
+          {warnings.map((warning, index) => (
+            <Text key={index} dimColor>
+              Warnings: {warning}
+            </Text>
+          ))}
+        </Box>
+      )}
+    </Box>
+  );
+}
+
+// ── App ──────────────────────────────────────────────────────────────
+
+/** Props for the App component. */
+export interface AppProps {
+  /** Initial progress state. */
+  initialState: ProgressState;
+  /** Callback to expose the setState function to the pipeline. */
+  onStateRef: (setter: (partial: Partial<ProgressState>) => void) => void;
+}
+
+/**
+ * Root dashboard component.
+ *
+ * Holds `ProgressState` as React state and accepts an `onStateRef` prop
+ * to expose a setState function to the pipeline for external updates.
+ *
+ * Reference: plan.md lines 343.
+ */
+export function App({ initialState, onStateRef }: AppProps): React.ReactElement {
+  const [state, setState] = useState<ProgressState>(initialState);
+
+  // Expose the state updater to the external pipeline via the ref callback.
+  // Use useCallback to ensure the ref is only called once.
+  const setterRef = useCallback(
+    (partial: Partial<ProgressState>) => {
+      setState((prev) => ({ ...prev, ...partial }));
+    },
+    [],
+  );
+
+  // Call onStateRef once with the setter so the pipeline can update state.
+  React.useEffect(() => {
+    onStateRef(setterRef);
+  }, [onStateRef, setterRef]);
+
+  const currentPhaseIdx = phaseIndex(state.phase);
+  const isComplete = state.phase === "complete";
+  const isError = state.phase === "error";
+
+  return (
+    <Box flexDirection="column">
+      <Header modelLabel={state.modelLabel} />
+
+      {PIPELINE_PHASES.map((phase) => {
+        const idx = phaseIndex(phase.key);
+        let status: PhaseRowProps["status"];
+        if (isComplete || isError) {
+          // When complete/error, all phases up to the last active one are done
+          status = idx <= currentPhaseIdx ? "done" : "pending";
+          // If the phase was never reached, keep it pending
+          if (phase.key === "generation" && state.totalPages === 0 && !isComplete) {
+            status = "pending";
+          }
+        } else if (idx < currentPhaseIdx) {
+          status = "done";
+        } else if (idx === currentPhaseIdx) {
+          status = "active";
+        } else {
+          status = "pending";
+        }
+
+        return (
+          <PhaseRow
+            key={phase.key}
+            label={phase.label}
+            description={phase.description(state)}
+            status={status}
+          />
+        );
+      })}
+
+      {state.phase === "generation" && state.groupStatuses.length > 0 && (
+        <GenerationDashboard
+          groupStatuses={state.groupStatuses}
+          completedSessions={state.completedSessions}
+          totalPages={state.totalPages}
+        />
+      )}
+
+      {(isComplete || isError) && (
+        <Summary
+          totalPages={state.totalPages}
+          failedSessions={state.failedSessions}
+          startedAt={state.startedAt}
+          completedAt={state.completedAt}
+          warnings={state.warnings}
+        />
+      )}
+    </Box>
+  );
+}
+
+// ── renderDashboard ──────────────────────────────────────────────────
+
+/**
+ * Creates the Ink render instance for the progress dashboard and returns
+ * a state updater function and a `waitUntilExit` promise.
+ *
+ * Usage:
+ * ```ts
+ * const { updateState, waitUntilExit } = renderDashboard(initialState);
+ * updateState({ phase: "discovery", totalFiles: 47 });
+ * // ...pipeline runs...
+ * updateState({ phase: "complete", completedAt: Date.now() });
+ * await waitUntilExit();
+ * ```
+ *
+ * Reference: FR-012, plan.md lines 310-351.
+ */
+export function renderDashboard(initialState: ProgressState): {
+  updateState: (partial: Partial<ProgressState>) => void;
+  waitUntilExit: () => Promise<void>;
+} {
+  let stateUpdater: ((partial: Partial<ProgressState>) => void) | undefined;
+
+  const instance = inkRender(
+    <App
+      initialState={initialState}
+      onStateRef={(setter) => {
+        stateUpdater = setter;
+      }}
+    />,
+  );
+
+  return {
+    updateState: (partial: Partial<ProgressState>) => {
+      if (stateUpdater) {
+        stateUpdater(partial);
+      }
+    },
+    waitUntilExit: () => instance.waitUntilExit(),
+  };
 }
