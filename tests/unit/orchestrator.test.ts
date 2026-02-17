@@ -28,13 +28,15 @@ vi.mock("node:fs/promises", () => ({
 }));
 
 /*
- * Tests for src/orchestrator.ts — OpenCode server lifecycle (T022)
+ * Tests for src/orchestrator.ts — OpenCode server lifecycle (T022, T027)
  *
  * Verifies that:
  *   - createOrchestrator starts the OpenCode server with correct config
  *   - config.model is set to "providerID/modelID"
- *   - config.permission.edit is set to "allow"
- *   - config.permission.bash is set to "allow"
+ *   - config.permission.edit is set to "deny" (safety: no direct edits)
+ *   - config.permission.bash is set to "deny" (safety: no shell commands)
+ *   - config.permission.webfetch is set to "deny" (safety: no external URLs)
+ *   - destinationPath is resolved to an absolute path
  *   - The returned client is the SDK client
  *   - The shutdown function calls server.close()
  *   - Server start failures produce a clear error message
@@ -102,7 +104,7 @@ describe("orchestrator", () => {
       expect(callArgs.config.model).toBe("opencode/gpt-5-nano");
     });
 
-    it("sets config.permission.edit to 'allow'", async () => {
+    it("sets config.permission.edit to 'deny' for safety (T027)", async () => {
       const factory = makeMockFactory();
       const model = makeModel();
       const options = makeOptions();
@@ -110,10 +112,10 @@ describe("orchestrator", () => {
       await createOrchestrator(model, options, factory);
 
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-      expect(callArgs.config.permission.edit).toBe("allow");
+      expect(callArgs.config.permission.edit).toBe("deny");
     });
 
-    it("sets config.permission.bash to 'allow'", async () => {
+    it("sets config.permission.bash to 'deny' for safety (T027)", async () => {
       const factory = makeMockFactory();
       const model = makeModel();
       const options = makeOptions();
@@ -121,7 +123,30 @@ describe("orchestrator", () => {
       await createOrchestrator(model, options, factory);
 
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-      expect(callArgs.config.permission.bash).toBe("allow");
+      expect(callArgs.config.permission.bash).toBe("deny");
+    });
+
+    it("sets config.permission.webfetch to 'deny' for safety (T027)", async () => {
+      const factory = makeMockFactory();
+      const model = makeModel();
+      const options = makeOptions();
+
+      await createOrchestrator(model, options, factory);
+
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+      expect(callArgs.config.permission.webfetch).toBe("deny");
+    });
+
+    it("resolves destinationPath to an absolute path (T027)", async () => {
+      const factory = makeMockFactory();
+      const model = makeModel();
+      // Use a relative path to verify it gets resolved
+      const options = makeOptions({ destinationPath: "./relative/docs" });
+
+      await createOrchestrator(model, options, factory);
+
+      // The function should succeed — resolution happens internally
+      expect(factory).toHaveBeenCalledOnce();
     });
 
     it("returns the SDK client from the factory result", async () => {

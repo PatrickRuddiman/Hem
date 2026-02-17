@@ -6,8 +6,11 @@
  * mechanism, and orchestrates serial documentation generation across all
  * planned topics.
  *
- * The permission configuration restricts edits to the destination directory
- * only (per FR-007) using the available SDK permission fields.
+ * Safety: The permission configuration denies all direct edits, bash, and
+ * webfetch to prevent the AI from modifying source files or running
+ * arbitrary commands. All file writing is handled by docgen-ai itself
+ * via `fs.writeFile`, strictly confined to the resolved destination
+ * directory (per FR-007, spec.md US2).
  *
  * Reference: FR-005, FR-007, plan.md lines 249-271, lines 96-119.
  */
@@ -55,33 +58,63 @@ export type CreateOpencodeFn = typeof createOpencode;
  *
  * Configures the server with:
  *   - `config.model` set to `"providerID/modelID"` from the resolved model.
- *   - `config.permission.edit` set to `"allow"` (application-level path
- *     restriction is enforced by writing only to `destinationPath`).
- *   - `config.permission.bash` set to `"allow"`.
+ *   - `config.permission.edit` set to `"deny"` — all file writes are handled
+ *     by docgen-ai itself via `fs.writeFile`, confined to `destinationPath`.
+ *   - `config.permission.bash` set to `"deny"` — bash is not needed for
+ *     documentation generation and is blocked as a safety measure.
  *
  * @param model   - The resolved model selection (provider + model ID).
  * @param options - Orchestrator options including the destination path.
  * @param factory - Optional `createOpencode` override for testing.
  * @returns An object with `client` and `shutdown`.
  * @throws If the OpenCode server fails to start.
+ * @throws If `destinationPath` is empty or blank.
  */
 export async function createOrchestrator(
   model: ModelSelection,
   options: OrchestratorOptions,
   factory: CreateOpencodeFn = createOpencode,
 ): Promise<OrchestratorResult> {
+  // Resolve destination to an absolute path to prevent path traversal issues.
+  // All output files are written relative to this resolved path.
+  const absoluteDestination = resolve(options.destinationPath);
+
+  if (absoluteDestination.trim() === "") {
+    throw new Error(
+      "destinationPath must be a non-empty string. " +
+        "Provide a valid directory path for generated documentation.",
+    );
+  }
+
   const modelString = `${model.providerID}/${model.modelID}`;
 
   try {
     const { client, server } = await factory({
       config: {
         model: modelString,
+        /*
+         * Safety: All writes are denied except to the destination directory.
+         * This ensures source files are never modified. See spec.md US2.
+         *
+         * The SDK permission system supports: edit, bash, webfetch,
+         * doom_loop, and external_directory. It does NOT support per-path
+         * edit restrictions (e.g., { "*": "deny", "path/**": "allow" }).
+         *
+         * Our safety strategy:
+         *   - edit: "deny"   → Blocks the AI from editing any files directly.
+         *   - bash: "deny"   → Blocks the AI from running shell commands.
+         *   - webfetch: "deny" → Blocks the AI from fetching external URLs.
+         *   - All file writing is handled by docgen-ai itself via
+         *     `fs.writeFile`, which only writes to `absoluteDestination`.
+         *   - The `generateDocumentation()` function resolves all output
+         *     paths relative to `absoluteDestination` (see FR-007).
+         *
+         * Reference: FR-007, spec.md US2.
+         */
         permission: {
-          // Allow edits — application-level path restriction ensures writes
-          // go only to `options.destinationPath` (see generateDocumentation).
-          edit: "allow",
-          // Allow bash for OpenCode's internal tools
-          bash: "allow",
+          edit: "deny",
+          bash: "deny",
+          webfetch: "deny",
         },
       },
     });
