@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.opencode/*
+opencode.json
+.specify/*
+.claude/*
+.tmp/*
+coverage/*

@@ -1,0 +1,497 @@
+/**
+ * OpenCode server lifecycle management and documentation generation for hemline.
+ *
+ * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
+ * configures model and permission settings, provides a clean shutdown
+ * mechanism, and orchestrates parallel documentation generation across all
+ * planned topics using `p-limit` for concurrency control.
+ *
+ * Safety: The permission configuration denies all direct edits, bash, and
+ * webfetch to prevent the AI from modifying source files or running
+ * arbitrary commands. All file writing is handled by hemline itself
+ * via `fs.writeFile`, strictly confined to the resolved destination
+ * directory (per FR-007, spec.md US2).
+ *
+ * Reference: FR-005, FR-006, FR-007, plan.md lines 249-271, lines 96-119, lines 289-308.
+ */
+
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, basename, resolve, join } from "node:path";
+import pLimit from "p-limit";
+import type {
+  ModelSelection,
+  CLIOptions,
+  DocumentationPlan,
+  DocumentationPage,
+  GenerationContext,
+  GenerationSession,
+  ProgressState,
+  GroupStatus,
+} from "./types.js";
+import { createOpencode } from "@opencode-ai/sdk";
+import { DocumentationAgent } from "./agents/documentation-agent.js";
+import { getPageTemplate } from "./templates.js";
+import { AuthExpiredError } from "./auth.js";
+import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+
+// ── Types ───────────────────────────────────────────────────────────────
+
+/** Options for creating the orchestrator. */
+export interface OrchestratorOptions {
+  /** Absolute path to the destination directory for generated docs. */
+  destinationPath: string;
+}
+
+/** The result of `createOrchestrator()`. */
+export interface OrchestratorResult {
+  /** The OpenCode SDK client for creating sessions and sending prompts. */
+  client: Awaited<ReturnType<typeof createOpencode>>["client"];
+  /** Cleanly stops the OpenCode server. */
+  shutdown: () => Promise<void>;
+}
+
+/** Overridable factory for `createOpencode`, used for testing. */
+export type CreateOpencodeFn = typeof createOpencode;
+
+// ── Main ────────────────────────────────────────────────────────────────
+
+/**
+ * Starts the OpenCode server and returns a client with a shutdown function.
+ *
+ * Configures the server with:
+ *   - `config.model` set to `"providerID/modelID"` from the resolved model.
+ *   - `config.permission.edit` set to `"deny"` — all file writes are handled
+ *     by hemline itself via `fs.writeFile`, confined to `destinationPath`.
+ *   - `config.permission.bash` set to `"deny"` — bash is not needed for
+ *     documentation generation and is blocked as a safety measure.
+ *
+ * @param model   - The resolved model selection (provider + model ID).
+ * @param options - Orchestrator options including the destination path.
+ * @param factory - Optional `createOpencode` override for testing.
+ * @returns An object with `client` and `shutdown`.
+ * @throws If the OpenCode server fails to start.
+ * @throws If `destinationPath` is empty or blank.
+ */
+export async function createOrchestrator(
+  model: ModelSelection,
+  options: OrchestratorOptions,
+  factory: CreateOpencodeFn = createOpencode,
+  findPort: () => Promise<number> = findFreePort,
+): Promise<OrchestratorResult> {
+  // Resolve destination to an absolute path to prevent path traversal issues.
+  // All output files are written relative to this resolved path.
+  const absoluteDestination = resolve(options.destinationPath);
+
+  if (absoluteDestination.trim() === "") {
+    throw new Error(
+      "destinationPath must be a non-empty string. " +
+        "Provide a valid directory path for generated documentation.",
+    );
+  }
+
+  // When modelID is "default", omit config.model entirely so the opencode
+  // server uses its own default model. Passing "provider/default" is rejected
+  // by the server as an invalid model name.
+  const modelString =
+    model.modelID === "default"
+      ? undefined
+      : `${model.providerID}/${model.modelID}`;
+
+  try {
+    const port = await findPort();
+    const { client, server } = await factory({
+      port,
+      config: {
+        ...(modelString != null && { model: modelString }),
+        /*
+         * Safety: All writes are denied except to the destination directory.
+         * This ensures source files are never modified. See spec.md US2.
+         *
+         * The SDK permission system supports: edit, bash, webfetch,
+         * doom_loop, and external_directory. It does NOT support per-path
+         * edit restrictions (e.g., { "*": "deny", "path/**": "allow" }).
+         *
+         * Our safety strategy:
+         *   - edit: "deny"   → Blocks the AI from editing any files directly.
+         *   - bash: "deny"   → Blocks the AI from running shell commands.
+         *   - webfetch: "deny" → Blocks the AI from fetching external URLs.
+         *   - All file writing is handled by hemline itself via
+         *     `fs.writeFile`, which only writes to `absoluteDestination`.
+         *   - The `generateDocumentation()` function resolves all output
+         *     paths relative to `absoluteDestination` (see FR-007).
+         *
+         * Reference: FR-007, spec.md US2.
+         */
+        permission: {
+          edit: "deny",
+          bash: "deny",
+          webfetch: "deny",
+        },
+      },
+    });
+
+    trackServer(() => server.close());
+
+    const shutdown = async (): Promise<void> => {
+      server.close();
+      untrackServer();
+    };
+
+    return { client, shutdown };
+  } catch (error: unknown) {
+    const message =
+      error instanceof Error ? error.message : String(error);
+    const isPortConflict = /EADDRINUSE|port.*in use|already.*listening/i.test(message);
+    const hint = isPortConflict
+      ? `  A process is already using this port. Kill stale OpenCode processes or restart your terminal.\n`
+      : `  This may be a Node.js version issue (requires 20+) or a network problem.\n`;
+    throw new Error(
+      `Failed to start OpenCode server: ${message}\n` +
+        hint +
+        `  Run with --verbose for detailed logs.`,
+    );
+  }
+}
+
+// ── Parallel Documentation Generation ──────────────────────────────────
+
+/**
+ * Generates and writes documentation for a single group.
+ *
+ * This is an extracted helper used by the parallel execution pipeline.
+ * It handles a single group: generates docs via the session function,
+ * writes the output file, and returns the resulting page.
+ *
+ * @param agent           - The documentation agent instance.
+ * @param topic           - The planned topic to generate docs for.
+ * @param context         - Shared generation context.
+ * @param destinationPath - Absolute path to the output directory.
+ * @returns The generated `DocumentationPage`.
+ * @throws If generation or file writing fails.
+ */
+export async function generateAndWriteDoc(
+  agent: DocumentationAgent,
+  topic: DocumentationPlan["groups"][number],
+  context: GenerationContext,
+  destinationPath: string,
+  verbose?: (msg: string) => void,
+): Promise<DocumentationPage> {
+  // Generate documentation for this group
+  const page = await agent.run(topic, context, verbose);
+
+  // Write output file to destination
+  const outputFilePath = join(destinationPath, topic.outputPath);
+  await mkdir(dirname(outputFilePath), { recursive: true });
+  await writeFile(outputFilePath, page.content, "utf-8");
+
+  if (verbose) {
+    verbose(`[orchestrator] Wrote ${topic.outputPath} (${page.content.length.toLocaleString()} chars)`);
+  }
+
+  return page;
+}
+
+/**
+ * Generates documentation for all topics in a plan in parallel.
+ *
+ * Uses `p-limit` with `options.concurrency` (default: 5) to control
+ * the number of simultaneously active sessions. Each group is processed
+ * independently via `Promise.allSettled()`, ensuring that one failure
+ * does not block other groups.
+ *
+ * For each topic in `plan.groups` (processed in parallel):
+ *   1. Updates progress via `onProgress` with status "generating".
+ *   2. Calls `generateAndWriteDoc()` to generate and write documentation.
+ *   3. On failure, retries once (sets status to "generating" again).
+ *   4. If retry also fails, marks as "failed" with the error message.
+ *   5. Adds the completed page to the generation context atomically.
+ *   6. Updates progress with status "completed" or "failed".
+ *
+ * After all promises settle, emits warnings for each failed group.
+ *
+ * @param agent       - The documentation agent instance.
+ * @param plan        - The documentation plan with all topics.
+ * @param options     - CLI options including source/destination paths.
+ * @param onProgress  - Callback to update progress state.
+ * @returns All `DocumentationPage[]` results (including any that failed).
+ *
+ * Reference: FR-005, FR-006, FR-013, plan.md lines 96-119, 289-308.
+ */
+export async function generateDocumentation(
+  agent: DocumentationAgent,
+  plan: DocumentationPlan,
+  options: CLIOptions,
+  onProgress: (state: Partial<ProgressState>) => void,
+): Promise<DocumentationPage[]> {
+  const destinationPath = resolve(options.destination);
+  const projectName = basename(resolve(options.source));
+
+  // Build verbose logger from CLI options — writes to stderr.
+  const verbose = options.verbose
+    ? (msg: string) => {
+        const ts = new Date().toISOString().slice(11, 23); // HH:mm:ss.SSS
+        process.stderr.write(`[${ts}] ${msg}\n`);
+      }
+    : undefined;
+
+  if (verbose) {
+    verbose(`[orchestrator] Starting generation: ${plan.groups.length} topics, concurrency=${options.concurrency}`);
+  }
+
+  // Build the shared generation context
+  const context: GenerationContext = {
+    projectName,
+    allGroups: plan.groups.map((topic) => ({
+      id: topic.id,
+      label: topic.title,
+      files: topic.group.files.map((f) => f.path),
+    })),
+    completedPages: [],
+    template: getPageTemplate(),
+  };
+
+  // Initialize per-group session tracking
+  const sessions: GenerationSession[] = plan.groups.map((topic) => ({
+    sessionId: "",
+    topicId: topic.id,
+    status: "pending" as const,
+    startedAt: undefined,
+    completedAt: undefined,
+    retryCount: 0,
+    error: undefined,
+  }));
+
+  // Initialize per-group status for the dashboard
+  const groupStatuses: GroupStatus[] = plan.groups.map((topic) => ({
+    topicId: topic.id,
+    outputPath: topic.outputPath,
+    label: topic.title,
+    status: "queued" as const,
+  }));
+
+  // Shared mutable counters — safe because JS is single-threaded
+  let completedSessions = 0;
+  let failedSessions = 0;
+
+  // Report initial generation state
+  onProgress({
+    phase: "generation",
+    groupStatuses: [...groupStatuses],
+    completedSessions: 0,
+    failedSessions: 0,
+  });
+
+  // Create concurrency limiter (FR-006, plan.md lines 289-308)
+  const limit = pLimit(options.concurrency);
+
+  // Process all groups in parallel with concurrency control
+  const results = await Promise.allSettled(
+    plan.groups.map((topic, i) =>
+      limit(async (): Promise<DocumentationPage> => {
+        const session = sessions[i]!;
+
+        // Mark as active
+        session.status = "active";
+        session.startedAt = Date.now();
+        groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+
+        onProgress({
+          groupStatuses: [...groupStatuses],
+        });
+
+        try {
+          // Generate and write documentation for this group
+          const page = await generateAndWriteDoc(
+            agent,
+            topic,
+            context,
+            destinationPath,
+            verbose,
+          );
+
+          // Update session tracking
+          session.status = "completed";
+          session.completedAt = Date.now();
+          completedSessions++;
+
+          // Atomically add to completed pages context (push to shared array)
+          context.completedPages.push({
+            id: topic.id,
+            title: topic.title,
+            path: topic.outputPath,
+          });
+
+          // Update group status
+          groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+          // Update progress after completion
+          onProgress({
+            groupStatuses: [...groupStatuses],
+            completedSessions,
+            failedSessions,
+          });
+
+          return page;
+        } catch (firstError: unknown) {
+          // T046: If the error is an auth expiry, do NOT retry — fail fast
+          // and propagate so the pipeline can show the user an actionable message.
+          if (firstError instanceof AuthExpiredError) {
+            throw firstError;
+          }
+
+          // First attempt failed — retry once (FR-013)
+          session.status = "retrying";
+          session.retryCount = 1;
+          if (verbose) {
+            verbose(`[orchestrator] Retrying ${topic.outputPath} (attempt 2)...`);
+          }
+
+          // Update dashboard to show retrying status
+          groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+          onProgress({
+            groupStatuses: [...groupStatuses],
+          });
+
+          try {
+            // Retry the session
+            const page = await generateAndWriteDoc(
+              agent,
+              topic,
+              context,
+              destinationPath,
+              verbose,
+            );
+
+            // Retry succeeded
+            session.status = "completed";
+            session.completedAt = Date.now();
+            completedSessions++;
+
+            // Atomically add to completed pages context
+            context.completedPages.push({
+              id: topic.id,
+              title: topic.title,
+              path: topic.outputPath,
+            });
+
+            groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+            // Update progress after successful retry
+            onProgress({
+              groupStatuses: [...groupStatuses],
+              completedSessions,
+              failedSessions,
+            });
+
+            return page;
+          } catch (retryError: unknown) {
+            // Retry also failed — mark as permanently failed
+            const retryMessage =
+              retryError instanceof Error
+                ? retryError.message
+                : String(retryError);
+
+            session.status = "failed";
+            session.completedAt = Date.now();
+            session.error = retryMessage;
+            failedSessions++;
+
+            groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+
+            // Update progress after failure
+            onProgress({
+              groupStatuses: [...groupStatuses],
+              completedSessions,
+              failedSessions,
+            });
+
+            // Create a failed page entry
+            const failedPage: DocumentationPage = {
+              topicId: topic.id,
+              title: topic.title,
+              content: "",
+              outputPath: topic.outputPath,
+              sections: [],
+              relatedFiles: [],
+              crossReferences: [],
+              status: "failed",
+              error: retryMessage,
+            };
+            return failedPage;
+          }
+        }
+      }),
+    ),
+  );
+
+  // T046: Check for AuthExpiredError in settled results. If any group
+  // failed due to auth expiry, re-throw immediately so the pipeline
+  // can show the user an actionable error message instead of treating
+  // it as a normal generation failure.
+  for (const result of results) {
+    if (
+      result.status === "rejected" &&
+      result.reason instanceof AuthExpiredError
+    ) {
+      throw result.reason;
+    }
+  }
+
+  // Collect pages from settled results
+  const pages: DocumentationPage[] = results.map((result) => {
+    if (result.status === "fulfilled") {
+      return result.value;
+    }
+    // This branch should not be reached because the inner function
+    // catches all errors and returns a failed page, but handle defensively.
+    const error =
+      result.reason instanceof Error
+        ? result.reason.message
+        : String(result.reason);
+    return {
+      topicId: "unknown",
+      title: "Unknown",
+      content: "",
+      outputPath: "",
+      sections: [],
+      relatedFiles: [],
+      crossReferences: [],
+      status: "failed" as const,
+      error,
+    };
+  });
+
+  // After all groups are processed, add warnings for each failed group (FR-013)
+  const failedWarnings = pages
+    .filter((p) => p.status === "failed")
+    .map(
+      (p) =>
+        `Failed to generate: ${p.outputPath}${p.error ? ` (${p.error})` : ""}`,
+    );
+
+  if (failedWarnings.length > 0) {
+    onProgress({
+      warnings: failedWarnings,
+    });
+  }
+
+  return pages;
+}
+
+// ── Exit Code ──────────────────────────────────────────────────────────
+
+/**
+ * Determine the exit code from documentation generation results.
+ *
+ * @param pages - Generated documentation pages.
+ * @returns 0 if all succeeded, 1 if some failed but some succeeded, 2 if all failed.
+ *
+ * Reference: FR-013, contracts/cli-interface.md lines 36-41.
+ */
+export function getExitCode(pages: DocumentationPage[]): number {
+  if (pages.length === 0) return 2;
+  const failed = pages.filter((p) => p.status === "failed").length;
+  if (failed === 0) return 0;
+  if (failed === pages.length) return 2;
+  return 1;
+}

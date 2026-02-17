@@ -1,0 +1,38 @@
+{
+  "name": "hemline",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "hemline": "./dist/index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "tsc && node ./dist/index.js",
+    "test": "vitest run",
+    "lint": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode-ai/sdk": "^1.2.6",
+    "commander": "^14.0.3",
+    "fast-glob": "^3.3.3",
+    "ink": "^6.7.0",
+    "ink-spinner": "^5.0.0",
+    "p-limit": "^7.3.0",
+    "react": "^19.2.4",
+    "vectra": "^0.12.3"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.3",
+    "@types/react": "^19.2.14",
+    "@vitest/coverage-v8": "^4.0.18",
+    "ink-testing-library": "^4.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.0.18"
+  }
+}
