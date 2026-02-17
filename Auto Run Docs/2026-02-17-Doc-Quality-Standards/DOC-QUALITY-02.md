@@ -1,0 +1,21 @@
+# Phase 02: Foundation — Blocking Prerequisites
+
+This phase implements the two foundational changes that ALL subsequent user stories depend on: extending `SessionClient.sendPrompt()` to support per-agent selection, and defining the `READ_ONLY_BASH` permission constant. These are critical infrastructure pieces — no user story implementation can begin until both are complete.
+
+## Spec Kit Context
+
+- **Feature:** 002-doc-quality-standards
+- **Specification:** specs/002-doc-quality-standards/spec.md
+- **Plan:** specs/002-doc-quality-standards/plan.md
+- **Data Model:** specs/002-doc-quality-standards/data-model.md
+
+## Tasks
+
+- [ ] T004 Add `agent?: string` option to `SessionClient.sendPrompt()` in `src/session.ts`. Read the current `sendPrompt()` method implementation. Extend the method signature from `(sessionId: string, prompt: string)` to `(sessionId: string, prompt: string, options?: { agent?: string })`. Inside the method body, where it calls the SDK `session.prompt()`, add the `agent` field to the body object: `agent: options?.agent`. The SDK call should look like: `this.client.session.prompt({ path: { id: sessionId }, body: { parts: [{ type: "text", text: prompt }], agent: options?.agent } })`. Ensure backwards compatibility — calling `sendPrompt(id, prompt)` without options must still work. Verify with `npx tsc --noEmit src/session.ts`.
+
+- [ ] T005 Define the `READ_ONLY_BASH` permission constant in `src/orchestrator.ts`. Read the current file and add a module-level exported constant near the top (after imports, before any function/class definitions): `export const READ_ONLY_BASH = { "cat *": "allow", "head *": "allow", "tail *": "allow", "grep *": "allow", "find *": "allow", "ls *": "allow", "wc *": "allow", "file *": "allow", "tree *": "allow", "du *": "allow", "*": "deny" } as const;`. This constant will be referenced by all agent permission configs in Phase 03. Type it appropriately so TypeScript infers the literal types. Verify with `npx tsc --noEmit src/orchestrator.ts`.
+
+## Completion
+
+- [ ] Verify both files compile cleanly with `npx tsc --noEmit`
+- [ ] Verify `sendPrompt()` backwards compatibility by checking that all existing callers of `sendPrompt(sessionId, prompt)` still type-check (the third parameter is optional)
