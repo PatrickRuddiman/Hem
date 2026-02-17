@@ -277,6 +277,17 @@ export async function handleGenerate(
       const textFiles = allFiles.filter((f) => !f.isBinary);
       const binaryCount = allFiles.length - textFiles.length;
 
+      // T042: Edge case — no non-binary files found.
+      if (textFiles.length === 0) {
+        process.stderr.write(
+          `No files found matching pattern "${cliOptions.files}" in ${absoluteSource}\n` +
+            "  Check your --source and --files options.\n",
+        );
+        process.exitCode = 2;
+        await waitUntilExit();
+        return null;
+      }
+
       updateState({
         phase: "grouping",
         totalFiles: allFiles.length,

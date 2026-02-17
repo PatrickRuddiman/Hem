@@ -1769,6 +1769,158 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   });
 });
 
+// ── No files match edge case tests (T042) ──────────────────────────────
+
+describe("CLI entry point — no files match edge case (T042)", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+  let consoleSpy: ReturnType<typeof vi.spyOn>;
+  let originalExitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    consoleSpy.mockRestore();
+    process.exitCode = originalExitCode;
+  });
+
+  it("should set exitCode to 2 when discoverFiles returns zero non-binary files (empty array)", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue([]),
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+    });
+
+    const result = await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*.xyz", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should set exitCode to 2 when all discovered files are binary", async () => {
+    const mockDashboard = createMockDashboard();
+    const binaryOnlyFiles: FileInfo[] = [
+      {
+        path: "logo.png",
+        absolutePath: "/project/src/logo.png",
+        extension: ".png",
+        size: 5000,
+        isBinary: true,
+      },
+      {
+        path: "icon.ico",
+        absolutePath: "/project/src/icon.ico",
+        extension: ".ico",
+        size: 1000,
+        isBinary: true,
+      },
+    ];
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue(binaryOnlyFiles),
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+    });
+
+    const result = await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should write the correct error message to stderr including glob pattern and source path", async () => {
+    const { resolve } = await import("node:path");
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue([]),
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*.xyz", concurrency: 5 },
+      deps,
+    );
+
+    expect(stderrSpy).toHaveBeenCalledTimes(1);
+    const msg = stderrSpy.mock.calls[0]![0] as string;
+    expect(msg).toContain('No files found matching pattern "**/*.xyz"');
+    expect(msg).toContain(resolve("./src"));
+    expect(msg).toContain("Check your --source and --files options.");
+  });
+
+  it("should not proceed to grouping phase when no files match", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue([]),
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*.xyz", concurrency: 5 },
+      deps,
+    );
+
+    expect(deps.groupFiles).not.toHaveBeenCalled();
+    expect(deps.createPlan).not.toHaveBeenCalled();
+    expect(deps.createOrchestrator).not.toHaveBeenCalled();
+    expect(deps.generateDocumentation).not.toHaveBeenCalled();
+  });
+
+  it("should call waitUntilExit before returning when no files match", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue([]),
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(mockDashboard.waitUntilExit).toHaveBeenCalledTimes(1);
+  });
+
+  it("should still close the server when no files match", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue([]),
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("should proceed normally when text files exist among binary files", async () => {
+    const deps = createMockDeps({
+      discoverFiles: vi.fn().mockResolvedValue(createMockFiles()), // includes text + binary
+    });
+
+    const result = await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).not.toBeNull();
+    expect(deps.groupFiles).toHaveBeenCalledTimes(1);
+  });
+});
+
 // ── Dedup pipeline wiring tests (T037) ─────────────────────────────────
 
 describe("CLI entry point — dedup pipeline wiring (T037)", () => {
