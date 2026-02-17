@@ -343,10 +343,23 @@ export async function handleGenerate(
         resolvedModel = { providerID: "opencode", modelID: "default" };
       }
 
-      const orchestrator = await deps.createOrchestrator(
-        resolvedModel,
-        { destinationPath: absoluteDestination },
-      );
+      let orchestrator: Awaited<ReturnType<typeof deps.createOrchestrator>>;
+      try {
+        orchestrator = await deps.createOrchestrator(
+          resolvedModel,
+          { destinationPath: absoluteDestination },
+        );
+      } catch (orchError: unknown) {
+        // T044: Edge case — OpenCode server fails to start.
+        // Write the error message (already formatted by createOrchestrator)
+        // to stderr and exit with code 2.
+        const errorMessage =
+          orchError instanceof Error ? orchError.message : String(orchError);
+        process.stderr.write(errorMessage + "\n");
+        process.exitCode = 2;
+        await waitUntilExit();
+        return null;
+      }
 
       let pages: DocumentationPage[];
       try {

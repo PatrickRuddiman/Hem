@@ -2059,6 +2059,149 @@ describe("CLI entry point — source directory doesn't exist edge case (T043)", 
   });
 });
 
+// ── OpenCode server startup failure edge case tests (T044) ──────────────
+
+describe("CLI entry point — OpenCode server startup failure edge case (T044)", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+  let consoleSpy: ReturnType<typeof vi.spyOn>;
+  let originalExitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    consoleSpy.mockRestore();
+    process.exitCode = originalExitCode;
+  });
+
+  it("should set exitCode to 2 when OpenCode server fails to start", async () => {
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockRejectedValue(
+        new Error(
+          "Failed to start OpenCode server: EADDRINUSE\n" +
+          "  This may be a Node.js version issue (requires 20+) or a network problem.\n" +
+          "  Run with DEBUG=1 for detailed logs.",
+        ),
+      ),
+    });
+
+    const result = await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).toBeNull();
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("should write the error message to stderr including 'Failed to start OpenCode server'", async () => {
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockRejectedValue(
+        new Error(
+          "Failed to start OpenCode server: spawn ENOENT\n" +
+          "  This may be a Node.js version issue (requires 20+) or a network problem.\n" +
+          "  Run with DEBUG=1 for detailed logs.",
+        ),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(stderrSpy).toHaveBeenCalledTimes(1);
+    const msg = stderrSpy.mock.calls[0]![0] as string;
+    expect(msg).toContain("Failed to start OpenCode server: spawn ENOENT");
+    expect(msg).toContain("This may be a Node.js version issue (requires 20+) or a network problem.");
+    expect(msg).toContain("Run with DEBUG=1 for detailed logs.");
+  });
+
+  it("should not call generateDocumentation when server fails to start", async () => {
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockRejectedValue(
+        new Error("Failed to start OpenCode server: timeout"),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(deps.generateDocumentation).not.toHaveBeenCalled();
+  });
+
+  it("should call waitUntilExit to clean up the Ink dashboard", async () => {
+    const mockDashboard = createMockDashboard();
+    const deps = createMockDeps({
+      renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      createOrchestrator: vi.fn().mockRejectedValue(
+        new Error("Failed to start OpenCode server: connection refused"),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(mockDashboard.waitUntilExit).toHaveBeenCalledTimes(1);
+  });
+
+  it("should still close the auth server when orchestrator fails to start", async () => {
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockRejectedValue(
+        new Error("Failed to start OpenCode server: ECONNREFUSED"),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+    expect(server.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("should not call dedup or indexing when server fails to start", async () => {
+    const deps = createMockDeps({
+      createOrchestrator: vi.fn().mockRejectedValue(
+        new Error("Failed to start OpenCode server: error"),
+      ),
+    });
+
+    await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(deps.createDedupIndex).not.toHaveBeenCalled();
+    expect(deps.generateTableOfContents).not.toHaveBeenCalled();
+    expect(deps.generateArchitectureOverview).not.toHaveBeenCalled();
+    expect(deps.generateTopicIndex).not.toHaveBeenCalled();
+  });
+
+  it("should proceed normally when server starts successfully", async () => {
+    const deps = createMockDeps();
+
+    const result = await handleGenerate(
+      { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+      deps,
+    );
+
+    expect(result).not.toBeNull();
+    expect(deps.createOrchestrator).toHaveBeenCalledTimes(1);
+    expect(deps.generateDocumentation).toHaveBeenCalledTimes(1);
+  });
+});
+
 // ── Dedup pipeline wiring tests (T037) ─────────────────────────────────
 
 describe("CLI entry point — dedup pipeline wiring (T037)", () => {

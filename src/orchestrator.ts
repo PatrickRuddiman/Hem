@@ -129,8 +129,9 @@ export async function createOrchestrator(
     const message =
       error instanceof Error ? error.message : String(error);
     throw new Error(
-      `Failed to start OpenCode server: ${message}. ` +
-        `This may be a Node.js version issue (requires 20+) or a network problem.`,
+      `Failed to start OpenCode server: ${message}\n` +
+        `  This may be a Node.js version issue (requires 20+) or a network problem.\n` +
+        `  Run with DEBUG=1 for detailed logs.`,
     );
   }
 }

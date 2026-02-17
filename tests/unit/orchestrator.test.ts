@@ -251,6 +251,42 @@ describe("orchestrator", () => {
         ).rejects.toThrow("network problem");
       });
 
+      it("includes DEBUG=1 guidance in the error message (T044)", async () => {
+        const factory = makeMockFactory({
+          shouldThrow: new Error("connection reset"),
+        });
+        const model = makeModel();
+        const options = makeOptions();
+
+        await expect(
+          createOrchestrator(model, options, factory),
+        ).rejects.toThrow("Run with DEBUG=1 for detailed logs.");
+      });
+
+      it("formats error message on multiple lines matching contract (T044)", async () => {
+        const factory = makeMockFactory({
+          shouldThrow: new Error("EADDRINUSE"),
+        });
+        const model = makeModel();
+        const options = makeOptions();
+
+        let caughtError: Error | undefined;
+        try {
+          await createOrchestrator(model, options, factory);
+        } catch (err) {
+          caughtError = err as Error;
+        }
+
+        expect(caughtError).toBeDefined();
+        const msg = caughtError!.message;
+        // First line: "Failed to start OpenCode server: EADDRINUSE"
+        expect(msg).toContain("Failed to start OpenCode server: EADDRINUSE");
+        // Second line (indented): troubleshooting hint
+        expect(msg).toContain("\n  This may be a Node.js version issue (requires 20+) or a network problem.");
+        // Third line (indented): debug hint
+        expect(msg).toContain("\n  Run with DEBUG=1 for detailed logs.");
+      });
+
       it("handles non-Error thrown values", async () => {
         const factory = vi.fn().mockRejectedValue("string error") as unknown as CreateOpencodeFn;
         const model = makeModel();
