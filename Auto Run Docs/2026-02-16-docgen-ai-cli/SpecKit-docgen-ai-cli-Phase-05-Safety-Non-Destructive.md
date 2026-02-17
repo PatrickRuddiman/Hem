@@ -22,6 +22,9 @@ This phase ensures docgen-ai never modifies source files, with all writes strict
 
 ## Completion
 
-- [ ] Verify `npx tsc` compiles without errors
-- [ ] Verify the permission config in `orchestrator.ts` restricts edits to destination only
-- [ ] Verify `discoverFiles()` excludes destination directory files when destination is within source
+- [x] Verify `npx tsc` compiles without errors
+  > **Verified (2026-02-16):** `tsc --noEmit` completes cleanly with zero errors. All 664 tests pass across 11 test suites.
+- [x] Verify the permission config in `orchestrator.ts` restricts edits to destination only
+  > **Verified (2026-02-16):** `createOrchestrator()` sets `edit: "deny"`, `bash: "deny"`, `webfetch: "deny"` (lines 114-118). Destination path is resolved to absolute via `resolve()` (line 80) with empty-string validation (line 82). All file writes use `fs.writeFile` confined to the resolved `absoluteDestination`. Safety comment block at lines 95-112 documents the strategy.
+- [x] Verify `discoverFiles()` excludes destination directory files when destination is within source
+  > **Verified (2026-02-16):** `discoverFiles()` resolves both source and destination to absolute paths (lines 156-157), uses `isPathWithin()` to detect overlap (line 165), adds fast-glob `ignore` patterns for the destination when within source (lines 166-169), and applies a defence-in-depth post-hoc `isPathWithin` filter (lines 188-191). The `isPathWithin()` helper uses trailing-separator prefix matching to prevent false positives (e.g., `/foo/barbaz` vs `/foo/bar`). 13 dedicated tests cover edge cases including equal paths, sibling prefixes, and deeply nested destinations.
