@@ -452,3 +452,132 @@ export async function writeArchitectureOverview(
   const outputPath = join(absoluteDestination, "architecture.md");
   await writeFile(outputPath, content, "utf-8");
 }
+
+// ── Topic Index ───────────────────────────────────────────────────────
+
+/**
+ * Generates the Markdown content for the topic index (`topic-index.md`).
+ *
+ * Collects all concepts from every page's `PageSection.concepts` arrays
+ * and `CrossReference` entries, then creates an alphabetically sorted
+ * index mapping each concept to the page(s) that discuss it.
+ *
+ * The generated Markdown includes:
+ *   - H1 title "Topic Index"
+ *   - An intro paragraph
+ *   - An alphabetical list where each entry shows the concept name
+ *     (bold) and links to all pages covering it
+ *   - All links use relative paths (e.g., `./features/user.md`)
+ *
+ * @param pages - All generated documentation pages.
+ * @returns The full Markdown content for `topic-index.md`.
+ *
+ * Reference: FR-010.
+ */
+export function generateTopicIndex(pages: DocumentationPage[]): string {
+  // Map: concept name (lowercase key) → { displayName, pages set }
+  const conceptMap = new Map<
+    string,
+    { displayName: string; pageEntries: Map<string, { title: string; outputPath: string }> }
+  >();
+
+  /**
+   * Registers a concept–page association in the concept map.
+   * Uses the first-seen casing as the display name.
+   */
+  function addConcept(concept: string, page: DocumentationPage): void {
+    const trimmed = concept.trim();
+    if (trimmed.length === 0) return;
+
+    const key = trimmed.toLowerCase();
+    let entry = conceptMap.get(key);
+    if (!entry) {
+      entry = { displayName: trimmed, pageEntries: new Map() };
+      conceptMap.set(key, entry);
+    }
+    // Use topicId as the dedup key so a page only appears once per concept
+    if (!entry.pageEntries.has(page.topicId)) {
+      entry.pageEntries.set(page.topicId, {
+        title: page.title,
+        outputPath: page.outputPath,
+      });
+    }
+  }
+
+  // Collect concepts from sections
+  for (const page of pages) {
+    if (page.status === "failed") continue;
+
+    for (const section of page.sections) {
+      for (const concept of section.concepts) {
+        addConcept(concept, page);
+      }
+    }
+
+    // Collect concepts from cross-references (associate with the source page)
+    for (const xref of page.crossReferences) {
+      addConcept(xref.concept, page);
+    }
+  }
+
+  // Also associate cross-reference concepts with the *target* page
+  // if that page exists in the pages array
+  for (const page of pages) {
+    if (page.status === "failed") continue;
+    for (const xref of page.crossReferences) {
+      const targetPage = pages.find(
+        (p) => p.topicId === xref.toPageId && p.status !== "failed",
+      );
+      if (targetPage) {
+        addConcept(xref.concept, targetPage);
+      }
+    }
+  }
+
+  // Sort alphabetically by key (case-insensitive)
+  const sortedKeys = [...conceptMap.keys()].sort((a, b) => a.localeCompare(b));
+
+  // Build Markdown
+  const lines: string[] = [];
+
+  lines.push("# Topic Index");
+  lines.push("");
+  lines.push(
+    "An alphabetical index of all concepts and topics covered in this documentation. " +
+      "Each entry links to the documentation pages that discuss it.",
+  );
+  lines.push("");
+
+  if (sortedKeys.length === 0) {
+    lines.push("*No concepts were indexed.*");
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  for (const key of sortedKeys) {
+    const entry = conceptMap.get(key)!;
+    const pageLinks = [...entry.pageEntries.values()]
+      .map((p) => `[${p.title}](./${p.outputPath})`)
+      .join(", ");
+    lines.push(`- **${entry.displayName}** — ${pageLinks}`);
+  }
+
+  lines.push("");
+
+  return lines.join("\n");
+}
+
+/**
+ * Writes the topic index to `{destinationPath}/topic-index.md`.
+ *
+ * @param destinationPath - Path to the destination directory.
+ * @param content - The Markdown content to write.
+ */
+export async function writeTopicIndex(
+  destinationPath: string,
+  content: string,
+): Promise<void> {
+  const absoluteDestination = resolve(destinationPath);
+  const outputPath = join(absoluteDestination, "topic-index.md");
+  await writeFile(outputPath, content, "utf-8");
+}

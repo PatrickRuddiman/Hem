@@ -10,6 +10,8 @@ import {
   buildArchitecturePrompt,
   generateArchitectureOverview,
   writeArchitectureOverview,
+  generateTopicIndex,
+  writeTopicIndex,
 } from "../../src/output.js";
 import type {
   DocumentationPlan,
@@ -17,11 +19,13 @@ import type {
   HierarchyNode,
   FileGroup,
   PlannedTopic,
+  PageSection,
+  CrossReference,
 } from "../../src/types.js";
 import type { SessionClient } from "../../src/session.js";
 
 /*
- * Tests for src/output.ts (T028, T038, T039)
+ * Tests for src/output.ts (T028, T038, T039, T040)
  *
  * Verifies:
  *   - ensureDestinationDir() creates destination + features/ + layers/ subdirs
@@ -40,6 +44,10 @@ import type { SessionClient } from "../../src/session.js";
  *   - generateArchitectureOverview() creates session, sends prompt, returns content
  *   - generateArchitectureOverview() handles session creation/prompt errors
  *   - writeArchitectureOverview() writes content to architecture.md in destination
+ *   - generateTopicIndex() collects concepts from sections and cross-references
+ *   - generateTopicIndex() sorts concepts alphabetically
+ *   - generateTopicIndex() uses relative paths and deduplicates page links per concept
+ *   - writeTopicIndex() writes content to topic-index.md in destination
  */
 
 // ── Test fixture paths ───────────────────────────────────────────────────
@@ -1200,6 +1208,427 @@ describe("output", () => {
 
       const written = await readFile(
         join(resolve(relativeDest), "architecture.md"),
+        "utf-8",
+      );
+      expect(written).toBe(content);
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // generateTopicIndex
+  // ────────────────────────────────────────────────────────────────────
+  describe("generateTopicIndex", () => {
+    function makeSection(overrides: Partial<PageSection> = {}): PageSection {
+      return {
+        id: "section-1",
+        heading: "Overview",
+        content: "Some content.",
+        concepts: [],
+        vectorId: undefined,
+        ...overrides,
+      };
+    }
+
+    function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
+      return {
+        topicId: "topic-1",
+        title: "Test Page",
+        content: "# Test\n\nContent here.",
+        outputPath: "features/test.md",
+        sections: [],
+        relatedFiles: ["src/test.ts"],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+        ...overrides,
+      };
+    }
+
+    it("should include the H1 title 'Topic Index'", () => {
+      const pages = [
+        makePage({
+          sections: [makeSection({ concepts: ["UserModel"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("# Topic Index");
+    });
+
+    it("should include an intro paragraph", () => {
+      const pages = [
+        makePage({
+          sections: [makeSection({ concepts: ["UserModel"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("alphabetical index");
+    });
+
+    it("should collect concepts from PageSection.concepts", () => {
+      const pages = [
+        makePage({
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [
+            makeSection({ concepts: ["UserModel", "Authentication"] }),
+            makeSection({ concepts: ["UserController"] }),
+          ],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("**Authentication**");
+      expect(index).toContain("**UserController**");
+      expect(index).toContain("**UserModel**");
+    });
+
+    it("should collect concepts from CrossReference entries", () => {
+      const pages = [
+        makePage({
+          title: "User Feature",
+          outputPath: "features/user.md",
+          crossReferences: [
+            {
+              fromPageId: "topic-1",
+              toPageId: "topic-2",
+              concept: "SharedDatabase",
+              anchor: "#shared-database",
+            },
+          ],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("**SharedDatabase**");
+    });
+
+    it("should sort concepts alphabetically (case-insensitive)", () => {
+      const pages = [
+        makePage({
+          sections: [
+            makeSection({ concepts: ["Zebra", "apple", "Banana"] }),
+          ],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const lines = index.split("\n").filter((l) => l.startsWith("- **"));
+      expect(lines).toHaveLength(3);
+      // apple < Banana < Zebra (case-insensitive)
+      expect(lines[0]).toContain("**apple**");
+      expect(lines[1]).toContain("**Banana**");
+      expect(lines[2]).toContain("**Zebra**");
+    });
+
+    it("should link concepts to all pages that mention them", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [makeSection({ concepts: ["Database"] })],
+        }),
+        makePage({
+          topicId: "t2",
+          title: "Order Feature",
+          outputPath: "features/order.md",
+          sections: [makeSection({ concepts: ["Database"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      // Database should link to both pages
+      const databaseLine = index.split("\n").find((l) => l.includes("**Database**"));
+      expect(databaseLine).toBeDefined();
+      expect(databaseLine).toContain("[User Feature](./features/user.md)");
+      expect(databaseLine).toContain("[Order Feature](./features/order.md)");
+    });
+
+    it("should use relative paths (starting with ./)", () => {
+      const pages = [
+        makePage({
+          sections: [makeSection({ concepts: ["MyAPI"] })],
+          outputPath: "features/api.md",
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("(./features/api.md)");
+    });
+
+    it("should deduplicate pages per concept (same page mentioned in multiple sections)", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [
+            makeSection({ concepts: ["Validation"] }),
+            makeSection({ concepts: ["Validation"] }),
+          ],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const validationLine = index.split("\n").find((l) => l.includes("**Validation**"));
+      expect(validationLine).toBeDefined();
+      // Should only appear once, not twice
+      const linkMatches = validationLine!.match(/\[User Feature\]/g);
+      expect(linkMatches).toHaveLength(1);
+    });
+
+    it("should skip failed pages", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "Good Page",
+          outputPath: "features/good.md",
+          status: "generated",
+          sections: [makeSection({ concepts: ["ConceptA"] })],
+        }),
+        makePage({
+          topicId: "t2",
+          title: "Bad Page",
+          outputPath: "features/bad.md",
+          status: "failed",
+          sections: [makeSection({ concepts: ["ConceptB"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("**ConceptA**");
+      expect(index).not.toContain("**ConceptB**");
+      expect(index).not.toContain("Bad Page");
+    });
+
+    it("should handle empty pages array gracefully", () => {
+      const index = generateTopicIndex([]);
+
+      expect(index).toContain("# Topic Index");
+      expect(index).toContain("*No concepts were indexed.*");
+    });
+
+    it("should handle pages with no concepts and no cross-references", () => {
+      const pages = [
+        makePage({
+          sections: [makeSection({ concepts: [] })],
+          crossReferences: [],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("# Topic Index");
+      expect(index).toContain("*No concepts were indexed.*");
+    });
+
+    it("should associate cross-reference concepts with the target page too", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          crossReferences: [
+            {
+              fromPageId: "t1",
+              toPageId: "t2",
+              concept: "SharedModel",
+              anchor: "#shared-model",
+            },
+          ],
+        }),
+        makePage({
+          topicId: "t2",
+          title: "Models Layer",
+          outputPath: "layers/models.md",
+          sections: [],
+          crossReferences: [],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const sharedLine = index.split("\n").find((l) => l.includes("**SharedModel**"));
+      expect(sharedLine).toBeDefined();
+      // Should link to both the source and target pages
+      expect(sharedLine).toContain("[User Feature](./features/user.md)");
+      expect(sharedLine).toContain("[Models Layer](./layers/models.md)");
+    });
+
+    it("should ignore empty/whitespace-only concept strings", () => {
+      const pages = [
+        makePage({
+          sections: [makeSection({ concepts: ["", "  ", "ValidConcept"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const conceptLines = index.split("\n").filter((l) => l.startsWith("- **"));
+      expect(conceptLines).toHaveLength(1);
+      expect(conceptLines[0]).toContain("**ValidConcept**");
+    });
+
+    it("should use first-seen casing for display name when same concept appears with different cases", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "Page One",
+          outputPath: "features/one.md",
+          sections: [makeSection({ concepts: ["UserModel"] })],
+        }),
+        makePage({
+          topicId: "t2",
+          title: "Page Two",
+          outputPath: "features/two.md",
+          sections: [makeSection({ concepts: ["usermodel"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      // Should have exactly one entry, using first-seen casing "UserModel"
+      const conceptLines = index.split("\n").filter((l) => l.startsWith("- **"));
+      expect(conceptLines).toHaveLength(1);
+      expect(conceptLines[0]).toContain("**UserModel**");
+      // Both pages should be linked
+      expect(conceptLines[0]).toContain("[Page One]");
+      expect(conceptLines[0]).toContain("[Page Two]");
+    });
+
+    it("should format each entry as bold concept with em-dash and page links", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [makeSection({ concepts: ["UserModel"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain(
+        "- **UserModel** — [User Feature](./features/user.md)",
+      );
+    });
+
+    it("should handle many concepts across multiple pages", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "Auth Module",
+          outputPath: "features/auth.md",
+          sections: [
+            makeSection({ concepts: ["JWT", "OAuth", "Session"] }),
+          ],
+        }),
+        makePage({
+          topicId: "t2",
+          title: "User Module",
+          outputPath: "features/user.md",
+          sections: [
+            makeSection({ concepts: ["UserProfile", "Session", "Validation"] }),
+          ],
+        }),
+        makePage({
+          topicId: "t3",
+          title: "API Layer",
+          outputPath: "layers/api.md",
+          sections: [
+            makeSection({ concepts: ["REST", "JWT", "Middleware"] }),
+          ],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const conceptLines = index.split("\n").filter((l) => l.startsWith("- **"));
+      // JWT, Middleware, OAuth, REST, Session, UserProfile, Validation = 7 unique
+      expect(conceptLines).toHaveLength(7);
+
+      // JWT should be linked to Auth and API
+      const jwtLine = conceptLines.find((l) => l.includes("**JWT**"));
+      expect(jwtLine).toContain("[Auth Module]");
+      expect(jwtLine).toContain("[API Layer]");
+
+      // Session should be linked to Auth and User
+      const sessionLine = conceptLines.find((l) => l.includes("**Session**"));
+      expect(sessionLine).toContain("[Auth Module]");
+      expect(sessionLine).toContain("[User Module]");
+    });
+
+    it("should handle concepts from cross-references even when sections have none", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "Service Layer",
+          outputPath: "layers/service.md",
+          sections: [],
+          crossReferences: [
+            {
+              fromPageId: "t1",
+              toPageId: "t2",
+              concept: "EventBus",
+              anchor: "#event-bus",
+            },
+          ],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      expect(index).toContain("**EventBus**");
+      expect(index).toContain("[Service Layer](./layers/service.md)");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // writeTopicIndex
+  // ────────────────────────────────────────────────────────────────────
+  describe("writeTopicIndex", () => {
+    it("should write content to topic-index.md in the destination directory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-topic-write");
+      await mkdir(destDir, { recursive: true });
+
+      const content = "# Topic Index\n\nSome content.\n";
+      await writeTopicIndex(destDir, content);
+
+      const written = await readFile(join(destDir, "topic-index.md"), "utf-8");
+      expect(written).toBe(content);
+    });
+
+    it("should overwrite existing topic-index.md", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-topic-overwrite");
+      await mkdir(destDir, { recursive: true });
+
+      await writeTopicIndex(destDir, "old content");
+      await writeTopicIndex(destDir, "new content");
+
+      const written = await readFile(join(destDir, "topic-index.md"), "utf-8");
+      expect(written).toBe("new content");
+    });
+
+    it("should resolve relative destination paths", async () => {
+      const relativeDest = join("tests/fixtures/output", "dest-topic-relative");
+      await mkdir(resolve(relativeDest), { recursive: true });
+
+      const content = "# Relative Topic Index\n";
+      await writeTopicIndex(relativeDest, content);
+
+      const written = await readFile(
+        join(resolve(relativeDest), "topic-index.md"),
         "utf-8",
       );
       expect(written).toBe(content);
