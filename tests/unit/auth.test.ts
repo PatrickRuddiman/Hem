@@ -6,6 +6,7 @@ import {
   loadPreferences,
   savePreferences,
   detectAuthState,
+  injectApiKey,
   CONFIG_DIR,
   PREFERENCES_PATH,
 } from "../../src/auth.js";
@@ -665,6 +666,174 @@ describe("auth — detectAuthState", () => {
       expect(state).toHaveProperty("connectedProviders");
       expect(state).toHaveProperty("activeModel");
       expect(state).toHaveProperty("isFirstRun");
+    });
+  });
+});
+
+/*
+ * Tests for src/auth.ts — injectApiKey (T011)
+ *
+ * Verifies that:
+ *   - Correctly parses provider ID from "provider/model" format
+ *   - Calls client.auth.set() with the correct path and body
+ *   - Handles multi-segment model names (provider/org/model)
+ *   - Throws on invalid model format (no slash)
+ *   - Throws on model string starting with "/" (empty provider)
+ *   - Propagates SDK errors from client.auth.set()
+ */
+
+describe("auth — injectApiKey", () => {
+  /** Helper to create a mock SDK client with an auth.set spy. */
+  function createMockClient() {
+    const setFn = { calls: [] as any[] };
+    return {
+      client: {
+        auth: {
+          set: async (args: any) => {
+            setFn.calls.push(args);
+          },
+        },
+      },
+      setFn,
+    };
+  }
+
+  // ── Provider ID parsing ─────────────────────────────────────────────
+
+  describe("provider ID parsing", () => {
+    it("should extract provider ID from 'provider/model' format", async () => {
+      const { client, setFn } = createMockClient();
+      await injectApiKey(client, "anthropic/claude-sonnet-4", "sk-ant-xxx");
+
+      expect(setFn.calls).toHaveLength(1);
+      expect(setFn.calls[0].path.id).toBe("anthropic");
+    });
+
+    it("should handle provider with hyphenated name", async () => {
+      const { client, setFn } = createMockClient();
+      await injectApiKey(
+        client,
+        "github-copilot/gpt-4o",
+        "ghp-xxx",
+      );
+
+      expect(setFn.calls[0].path.id).toBe("github-copilot");
+    });
+
+    it("should use only the part before the first slash as provider ID", async () => {
+      const { client, setFn } = createMockClient();
+      await injectApiKey(
+        client,
+        "openai/o3-mini/latest",
+        "sk-oai-xxx",
+      );
+
+      expect(setFn.calls[0].path.id).toBe("openai");
+    });
+
+    it("should handle single-character provider ID", async () => {
+      const { client, setFn } = createMockClient();
+      await injectApiKey(client, "x/model-name", "key-123");
+
+      expect(setFn.calls[0].path.id).toBe("x");
+    });
+  });
+
+  // ── client.auth.set() call shape ───────────────────────────────────
+
+  describe("client.auth.set() call shape", () => {
+    it("should pass the correct body with type 'api' and the provided key", async () => {
+      const { client, setFn } = createMockClient();
+      await injectApiKey(client, "anthropic/claude-sonnet-4", "sk-ant-xxx");
+
+      expect(setFn.calls[0].body).toEqual({
+        type: "api",
+        key: "sk-ant-xxx",
+      });
+    });
+
+    it("should pass the provider ID in path.id", async () => {
+      const { client, setFn } = createMockClient();
+      await injectApiKey(client, "openai/gpt-5", "sk-oai-xxx");
+
+      expect(setFn.calls[0].path).toEqual({ id: "openai" });
+    });
+
+    it("should pass the full API key value without modification", async () => {
+      const longKey = "sk-ant-" + "a".repeat(200);
+      const { client, setFn } = createMockClient();
+      await injectApiKey(client, "anthropic/claude-sonnet-4", longKey);
+
+      expect(setFn.calls[0].body.key).toBe(longKey);
+    });
+  });
+
+  // ── Invalid model format ───────────────────────────────────────────
+
+  describe("invalid model format", () => {
+    it("should throw on model string with no slash", async () => {
+      const { client } = createMockClient();
+      await expect(
+        injectApiKey(client, "claude-sonnet-4", "sk-ant-xxx"),
+      ).rejects.toThrow('Invalid model format: "claude-sonnet-4"');
+    });
+
+    it("should throw on model string starting with slash (empty provider)", async () => {
+      const { client } = createMockClient();
+      await expect(
+        injectApiKey(client, "/claude-sonnet-4", "sk-ant-xxx"),
+      ).rejects.toThrow('Invalid model format: "/claude-sonnet-4"');
+    });
+
+    it("should throw on empty model string", async () => {
+      const { client } = createMockClient();
+      await expect(
+        injectApiKey(client, "", "sk-ant-xxx"),
+      ).rejects.toThrow('Invalid model format: ""');
+    });
+
+    it("should include expected format in error message", async () => {
+      const { client } = createMockClient();
+      await expect(
+        injectApiKey(client, "no-slash", "key"),
+      ).rejects.toThrow("provider/model-name");
+    });
+  });
+
+  // ── SDK error propagation ──────────────────────────────────────────
+
+  describe("SDK error propagation", () => {
+    it("should propagate errors from client.auth.set()", async () => {
+      const client = {
+        auth: {
+          set: async () => {
+            throw new Error("SDK auth error: invalid credentials");
+          },
+        },
+      };
+
+      await expect(
+        injectApiKey(client, "anthropic/claude-sonnet-4", "bad-key"),
+      ).rejects.toThrow("SDK auth error: invalid credentials");
+    });
+
+    it("should not call client.auth.set() if model format is invalid", async () => {
+      const setCalled = { value: false };
+      const client = {
+        auth: {
+          set: async () => {
+            setCalled.value = true;
+          },
+        },
+      };
+
+      try {
+        await injectApiKey(client, "no-slash", "key");
+      } catch {
+        // Expected to throw
+      }
+
+      expect(setCalled.value).toBe(false);
     });
   });
 });

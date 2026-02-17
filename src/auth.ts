@@ -86,6 +86,43 @@ export async function savePreferences(
   await writeFile(filePath, JSON.stringify(prefs, null, 2) + "\n", "utf-8");
 }
 
+// ── API Key Injection ──────────────────────────────────────────────────
+
+/**
+ * Inject an API key for a provider into the OpenCode SDK, bypassing OAuth
+ * and all interactive prompts.
+ *
+ * The `model` string must be in `provider/model-name` format (e.g.,
+ * `"anthropic/claude-sonnet-4"`). The provider ID is extracted as
+ * everything before the first `/`.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param model  — Model identifier in `provider/model` format.
+ * @param apiKey — API key to inject for the provider.
+ *
+ * Reference: FR-022a, plan.md lines 146-148, spec.md scenario 7.
+ */
+export async function injectApiKey(
+  client: any,
+  model: string,
+  apiKey: string,
+): Promise<void> {
+  // Extract the provider ID (everything before the first "/").
+  const slashIndex = model.indexOf("/");
+  if (slashIndex <= 0) {
+    throw new Error(
+      `Invalid model format: "${model}". Expected "provider/model-name" (e.g., "anthropic/claude-sonnet-4").`,
+    );
+  }
+
+  const providerID = model.slice(0, slashIndex);
+
+  await client.auth.set({
+    path: { id: providerID },
+    body: { type: "api", key: apiKey },
+  });
+}
+
 // ── Auth Detection ─────────────────────────────────────────────────────
 
 /**
