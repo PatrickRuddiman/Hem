@@ -44,6 +44,9 @@ This phase implements the complete authentication system for docgen-ai, which is
 
 ## Completion
 
-- [ ] Verify `npx tsc` compiles without errors
-- [ ] Verify `node dist/index.js --help` shows all flags and the auth subcommand
-- [ ] Verify `node dist/index.js --api-key sk-test` (without --model) exits with error code 2 and the correct message
+- [x] Verify `npx tsc` compiles without errors
+  <!-- VERIFIED: `npx tsc` compiles cleanly with zero errors. `npm run lint` (tsc --noEmit) also passes. -->
+- [x] Verify `node dist/index.js --help` shows all flags and the auth subcommand
+  <!-- VERIFIED: Help output shows all 6 options (-s/--source, -d/--destination, -f/--files, -c/--concurrency, -m/--model, -k/--api-key), version flag, help flag, and the `auth [action] [target]` subcommand with description. -->
+- [x] Verify `node dist/index.js --api-key sk-test` (without --model) exits with error code 2 and the correct message
+  <!-- VERIFIED: Exits with code 2 and prints: "--api-key requires --model to specify which provider to use.\n  Example: npx docgen-ai --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx". All 359 tests pass across 5 test files. -->
