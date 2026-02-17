@@ -1503,16 +1503,60 @@ describe("auth — renderAndWait", () => {
 });
 
 /*
- * Tests for src/auth.ts — handleOAuthFlow (T013)
+ * Tests for src/auth.ts — handleOAuthFlow (T015)
  *
  * Verifies that:
- *   - Returns ModelSelection with first provider when providers exist
+ *   - Calls client.config.providers() to get the list of available OAuth providers
+ *   - Renders OAuthProviderSelect component for user to pick a provider
+ *   - Calls client.provider.auth() with the selected provider's ID
+ *   - Returns ModelSelection with selected provider's ID and "default" modelID
  *   - Throws error when no providers available
- *   - Calls client.config.providers()
+ *   - Throws error when providers array is missing from response
+ *   - Handles OAuth errors gracefully with descriptive messages
+ *   - Shows OAuthWaiting UI when SDK returns a URL
+ *   - Waits for the OAuth completion callback when provided
+ *   - Maps provider name from SDK (falls back to id when name missing)
  */
 
 describe("auth — handleOAuthFlow", () => {
-  it("should return ModelSelection with first provider's ID", async () => {
+  /**
+   * Helper to set up the ink render mock for handleOAuthFlow.
+   *
+   * The first render call simulates OAuthProviderSelect — the user picks
+   * the provider at `selectIndex` (default: 0). Subsequent render calls
+   * are for OAuthWaiting (informational, no callback needed).
+   */
+  async function setupOAuthRenderMock(selectIndex = 0) {
+    let renderCallIndex = 0;
+
+    const { render: mockRender } = await import("ink");
+    vi.mocked(mockRender).mockImplementation((element: any) => {
+      renderCallIndex++;
+
+      if (renderCallIndex === 1) {
+        // First render: OAuthProviderSelect — simulate user picking a provider.
+        const onSelect = element?.props?.onSelect;
+        const providers = element?.props?.providers;
+        if (onSelect && providers) {
+          setTimeout(() => onSelect(providers[selectIndex] ?? providers[0]), 0);
+        }
+      }
+      // Subsequent renders (OAuthWaiting) don't need callbacks.
+
+      return {
+        unmount: vi.fn(),
+        waitUntilExit: () => Promise.resolve(),
+      } as any;
+    });
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("should return ModelSelection with selected provider's ID", async () => {
+    await setupOAuthRenderMock(0);
+
     const client = {
       config: {
         providers: async () => ({
@@ -1522,11 +1566,37 @@ describe("auth — handleOAuthFlow", () => {
           ],
         }),
       },
+      provider: {
+        auth: vi.fn().mockResolvedValue({}),
+      },
     };
 
     const result = await handleOAuthFlow(client);
 
     expect(result.providerID).toBe("anthropic");
+    expect(result.modelID).toBe("default");
+  });
+
+  it("should return the second provider when user selects it", async () => {
+    await setupOAuthRenderMock(1);
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [
+            { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
+            { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
+          ],
+        }),
+      },
+      provider: {
+        auth: vi.fn().mockResolvedValue({}),
+      },
+    };
+
+    const result = await handleOAuthFlow(client);
+
+    expect(result.providerID).toBe("openai");
     expect(result.modelID).toBe("default");
   });
 
@@ -1557,23 +1627,77 @@ describe("auth — handleOAuthFlow", () => {
   });
 
   it("should call client.config.providers()", async () => {
+    await setupOAuthRenderMock();
+
     const providersFn = vi.fn().mockResolvedValue({
       providers: [{ id: "test", name: "Test", source: "env", key: "k" }],
     });
-    const client = { config: { providers: providersFn } };
+    const client = {
+      config: { providers: providersFn },
+      provider: { auth: vi.fn().mockResolvedValue({}) },
+    };
 
     await handleOAuthFlow(client);
 
     expect(providersFn).toHaveBeenCalledTimes(1);
   });
 
+  it("should call client.provider.auth() with the selected provider's ID", async () => {
+    await setupOAuthRenderMock(0);
+
+    const authFn = vi.fn().mockResolvedValue({});
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [
+            { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
+          ],
+        }),
+      },
+      provider: { auth: authFn },
+    };
+
+    await handleOAuthFlow(client);
+
+    expect(authFn).toHaveBeenCalledTimes(1);
+    expect(authFn).toHaveBeenCalledWith({
+      path: { id: "anthropic" },
+    });
+  });
+
+  it("should call client.provider.auth() with correct provider when second is selected", async () => {
+    await setupOAuthRenderMock(1);
+
+    const authFn = vi.fn().mockResolvedValue({});
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [
+            { id: "anthropic", name: "Anthropic", source: "env", key: "sk-xxx" },
+            { id: "openai", name: "OpenAI", source: "env", key: "sk-oai" },
+          ],
+        }),
+      },
+      provider: { auth: authFn },
+    };
+
+    await handleOAuthFlow(client);
+
+    expect(authFn).toHaveBeenCalledWith({
+      path: { id: "openai" },
+    });
+  });
+
   it("should return a valid ModelSelection shape", async () => {
+    await setupOAuthRenderMock();
+
     const client = {
       config: {
         providers: async () => ({
           providers: [{ id: "google", name: "Google", source: "api", key: "g-key" }],
         }),
       },
+      provider: { auth: vi.fn().mockResolvedValue({}) },
     };
 
     const result = await handleOAuthFlow(client);
@@ -1582,6 +1706,263 @@ describe("auth — handleOAuthFlow", () => {
     expect(result).toHaveProperty("modelID");
     expect(typeof result.providerID).toBe("string");
     expect(typeof result.modelID).toBe("string");
+  });
+
+  it("should throw a descriptive error when client.provider.auth() fails", async () => {
+    await setupOAuthRenderMock();
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
+        }),
+      },
+      provider: {
+        auth: vi.fn().mockRejectedValue(new Error("Network timeout")),
+      },
+    };
+
+    await expect(handleOAuthFlow(client)).rejects.toThrow(
+      "OAuth authentication failed for Anthropic: Network timeout",
+    );
+  });
+
+  it("should handle OAuth result with URL (shows waiting UI)", async () => {
+    await setupOAuthRenderMock();
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
+        }),
+      },
+      provider: {
+        auth: vi.fn().mockResolvedValue({
+          url: "https://auth.anthropic.com/oauth/authorize?client_id=123",
+        }),
+      },
+    };
+
+    const result = await handleOAuthFlow(client);
+
+    // Should still return a valid ModelSelection.
+    expect(result.providerID).toBe("anthropic");
+    expect(result.modelID).toBe("default");
+  });
+
+  it("should wait for OAuth completion when result has a wait function", async () => {
+    await setupOAuthRenderMock();
+
+    const waitFn = vi.fn().mockResolvedValue(undefined);
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
+        }),
+      },
+      provider: {
+        auth: vi.fn().mockResolvedValue({
+          url: "https://auth.example.com/oauth",
+          wait: waitFn,
+        }),
+      },
+    };
+
+    await handleOAuthFlow(client);
+
+    expect(waitFn).toHaveBeenCalledTimes(1);
+  });
+
+  it("should unmount waiting UI after wait function resolves", async () => {
+    await setupOAuthRenderMock();
+
+    let unmountCalled = false;
+    let renderCallCount = 0;
+    const { render: mockRender } = await import("ink");
+    vi.mocked(mockRender).mockImplementation((element: any) => {
+      renderCallCount++;
+
+      if (renderCallCount === 1) {
+        // OAuthProviderSelect — simulate picking first provider.
+        const onSelect = element?.props?.onSelect;
+        const providers = element?.props?.providers;
+        if (onSelect && providers) {
+          setTimeout(() => onSelect(providers[0]), 0);
+        }
+      }
+
+      const unmountFn = vi.fn(() => {
+        if (renderCallCount > 1) {
+          unmountCalled = true;
+        }
+      });
+      return {
+        unmount: unmountFn,
+        waitUntilExit: () => Promise.resolve(),
+      } as any;
+    });
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
+        }),
+      },
+      provider: {
+        auth: vi.fn().mockResolvedValue({
+          url: "https://auth.example.com/oauth",
+          wait: vi.fn().mockResolvedValue(undefined),
+        }),
+      },
+    };
+
+    await handleOAuthFlow(client);
+
+    expect(unmountCalled).toBe(true);
+  });
+
+  it("should unmount waiting UI even when wait function rejects", async () => {
+    await setupOAuthRenderMock();
+
+    let unmountCallCount = 0;
+    let renderCallCount = 0;
+    const { render: mockRender } = await import("ink");
+    vi.mocked(mockRender).mockImplementation((element: any) => {
+      renderCallCount++;
+
+      if (renderCallCount === 1) {
+        // OAuthProviderSelect — simulate picking first provider.
+        const onSelect = element?.props?.onSelect;
+        const providers = element?.props?.providers;
+        if (onSelect && providers) {
+          setTimeout(() => onSelect(providers[0]), 0);
+        }
+      }
+
+      return {
+        unmount: vi.fn(() => { unmountCallCount++; }),
+        waitUntilExit: () => Promise.resolve(),
+      } as any;
+    });
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
+        }),
+      },
+      provider: {
+        auth: vi.fn().mockResolvedValue({
+          url: "https://auth.example.com/oauth",
+          wait: vi.fn().mockRejectedValue(new Error("Timed out")),
+        }),
+      },
+    };
+
+    // The wait rejection should propagate but unmount should still be called.
+    await expect(handleOAuthFlow(client)).rejects.toThrow("Timed out");
+    expect(unmountCallCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("should use provider id as name when name is missing", async () => {
+    await setupOAuthRenderMock();
+
+    const authFn = vi.fn().mockResolvedValue({});
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "custom-provider", source: "env", key: "k" }],
+        }),
+      },
+      provider: { auth: authFn },
+    };
+
+    const result = await handleOAuthFlow(client);
+
+    expect(result.providerID).toBe("custom-provider");
+    expect(authFn).toHaveBeenCalledWith({
+      path: { id: "custom-provider" },
+    });
+  });
+
+  it("should handle OAuth result without URL (no waiting UI)", async () => {
+    await setupOAuthRenderMock();
+
+    let renderCallCount = 0;
+    const { render: mockRender } = await import("ink");
+    vi.mocked(mockRender).mockImplementation((element: any) => {
+      renderCallCount++;
+
+      if (renderCallCount === 1) {
+        const onSelect = element?.props?.onSelect;
+        const providers = element?.props?.providers;
+        if (onSelect && providers) {
+          setTimeout(() => onSelect(providers[0]), 0);
+        }
+      }
+
+      return {
+        unmount: vi.fn(),
+        waitUntilExit: () => Promise.resolve(),
+      } as any;
+    });
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [{ id: "anthropic", name: "Anthropic", source: "env", key: "k" }],
+        }),
+      },
+      provider: {
+        // Returns empty object — no URL, so no waiting UI rendered.
+        auth: vi.fn().mockResolvedValue({}),
+      },
+    };
+
+    await handleOAuthFlow(client);
+
+    // Only the OAuthProviderSelect render call should have been made (no OAuthWaiting).
+    expect(renderCallCount).toBe(1);
+  });
+
+  it("should render OAuthProviderSelect with correct provider options", async () => {
+    let capturedProviders: any[] = [];
+
+    const { render: mockRender } = await import("ink");
+    vi.mocked(mockRender).mockImplementation((element: any) => {
+      const providers = element?.props?.providers;
+      const onSelect = element?.props?.onSelect;
+
+      if (providers && onSelect) {
+        capturedProviders = providers;
+        setTimeout(() => onSelect(providers[0]), 0);
+      }
+
+      return {
+        unmount: vi.fn(),
+        waitUntilExit: () => Promise.resolve(),
+      } as any;
+    });
+
+    const client = {
+      config: {
+        providers: async () => ({
+          providers: [
+            { id: "anthropic", name: "Anthropic", source: "env", key: "k" },
+            { id: "openai", name: "OpenAI", source: "api", key: "k2" },
+            { id: "google", name: "Google AI", source: "env", key: "k3" },
+          ],
+        }),
+      },
+      provider: { auth: vi.fn().mockResolvedValue({}) },
+    };
+
+    await handleOAuthFlow(client);
+
+    expect(capturedProviders).toHaveLength(3);
+    expect(capturedProviders[0]).toEqual({ id: "anthropic", name: "Anthropic" });
+    expect(capturedProviders[1]).toEqual({ id: "openai", name: "OpenAI" });
+    expect(capturedProviders[2]).toEqual({ id: "google", name: "Google AI" });
   });
 });
 
@@ -1858,7 +2239,10 @@ describe("auth — handleFirstRun", () => {
   /**
    * Helper to set up the ink render mock so that:
    *   - The first render call simulates AuthPrompt choosing `authChoice`.
-   *   - Subsequent render calls simulate sub-flow components.
+   *   - Subsequent render calls simulate sub-flow components:
+   *     - OAuthProviderSelect (oauth flow): picks the first provider
+   *     - ApiKeyInput (api-key flow): submits "anthropic" + "sk-test-key"
+   *     - FreeModelPicker (free flow): picks the first model
    *
    * Also mocks globalThis.fetch for free model flows so fetchFreeModels()
    * returns a predictable response without hitting the network.
@@ -1877,10 +2261,11 @@ describe("auth — handleFirstRun", () => {
           setTimeout(() => onSelect(authChoice), 0);
         }
       } else {
-        // Subsequent renders: sub-flow components (ApiKeyInput, FreeModelPicker).
+        // Subsequent renders: sub-flow components.
         const onSubmit = element?.props?.onSubmit;
         const onSelect = element?.props?.onSelect;
         const models = element?.props?.models;
+        const providers = element?.props?.providers;
 
         if (onSubmit) {
           // ApiKeyInput flow
@@ -1888,6 +2273,9 @@ describe("auth — handleFirstRun", () => {
         } else if (onSelect && models) {
           // FreeModelPicker flow
           setTimeout(() => onSelect(models[0]), 0);
+        } else if (onSelect && providers) {
+          // OAuthProviderSelect flow — pick the first provider
+          setTimeout(() => onSelect(providers[0]), 0);
         }
       }
 
@@ -1953,6 +2341,7 @@ describe("auth — handleFirstRun", () => {
             ],
           }),
         },
+        provider: { auth: vi.fn().mockResolvedValue({}) },
       };
 
       const result = await handleFirstRun(client, tempDir);
@@ -1973,6 +2362,7 @@ describe("auth — handleFirstRun", () => {
             ],
           }),
         },
+        provider: { auth: vi.fn().mockResolvedValue({}) },
       };
 
       await handleFirstRun(client, tempDir);
@@ -1993,6 +2383,7 @@ describe("auth — handleFirstRun", () => {
             ],
           }),
         },
+        provider: { auth: vi.fn().mockResolvedValue({}) },
       };
 
       await handleFirstRun(client, tempDir);
@@ -2126,6 +2517,7 @@ describe("auth — handleFirstRun", () => {
             ],
           }),
         },
+        provider: { auth: vi.fn().mockResolvedValue({}) },
       };
 
       const before = new Date().toISOString();
@@ -2185,6 +2577,7 @@ describe("auth — handleFirstRun", () => {
             ],
           }),
         },
+        provider: { auth: vi.fn().mockResolvedValue({}) },
       };
 
       const result = await handleFirstRun(client, tempDir);

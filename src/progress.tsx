@@ -233,6 +233,129 @@ export function ApiKeyInput({
   );
 }
 
+// ── OAuthProviderSelect ────────────────────────────────────────────────
+
+/** A provider available for OAuth authentication. */
+export interface OAuthProviderOption {
+  /** Provider identifier (e.g., `"anthropic"`, `"openai"`). */
+  id: string;
+  /** Display name (e.g., `"Anthropic"`, `"OpenAI"`). */
+  name: string;
+}
+
+/** Props for the OAuthProviderSelect component. */
+export interface OAuthProviderSelectProps {
+  /** List of providers available for OAuth login. */
+  providers: OAuthProviderOption[];
+  /** Callback invoked when the user selects a provider. */
+  onSelect: (provider: OAuthProviderOption) => void;
+}
+
+/**
+ * OAuth provider selection component.
+ *
+ * Renders a list of available OAuth providers using arrow keys + Enter.
+ * Used by `handleOAuthFlow()` to let the user pick which provider to
+ * authenticate with before initiating the browser-based OAuth flow.
+ *
+ * Reference: plan.md line 176, FR-018.
+ */
+export function OAuthProviderSelect({
+  providers,
+  onSelect,
+}: OAuthProviderSelectProps): React.ReactElement {
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  useInput((input, key) => {
+    if (key.upArrow) {
+      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+    } else if (key.downArrow) {
+      setSelectedIndex((prev) =>
+        prev < providers.length - 1 ? prev + 1 : prev,
+      );
+    } else if (key.return && providers.length > 0) {
+      onSelect(providers[selectedIndex]!);
+    }
+  });
+
+  return (
+    <Box flexDirection="column">
+      <Box marginBottom={1}>
+        <Text>{"  "}Select a provider to log in with:</Text>
+      </Box>
+
+      {providers.map((provider, index) => {
+        const isSelected = index === selectedIndex;
+        const pointer = isSelected ? "\u276F" : " ";
+
+        return (
+          <Box key={provider.id} marginLeft={2}>
+            <Text
+              color={isSelected ? "cyan" : undefined}
+              bold={isSelected}
+            >
+              {pointer} {provider.name}
+            </Text>
+          </Box>
+        );
+      })}
+
+      <Box marginTop={1} marginLeft={2}>
+        <Text dimColor>
+          {"  "}This will open your browser to complete authentication.
+        </Text>
+      </Box>
+    </Box>
+  );
+}
+
+// ── OAuthWaiting ──────────────────────────────────────────────────────
+
+/** Props for the OAuthWaiting component. */
+export interface OAuthWaitingProps {
+  /** The provider the user is authenticating with. */
+  providerName: string;
+  /** The URL the user should visit to complete authentication. */
+  url: string;
+}
+
+/**
+ * OAuth waiting indicator component.
+ *
+ * Displays a message that the user's browser has been opened (or should
+ * be opened) for OAuth authentication, and that the tool is waiting for
+ * the flow to complete.
+ *
+ * Reference: plan.md line 176.
+ */
+export function OAuthWaiting({
+  providerName,
+  url,
+}: OAuthWaitingProps): React.ReactElement {
+  return (
+    <Box flexDirection="column">
+      <Box marginBottom={1}>
+        <Text>
+          {"  "}Opening browser to authenticate with{" "}
+          <Text bold color="cyan">
+            {providerName}
+          </Text>
+          ...
+        </Text>
+      </Box>
+      <Box marginLeft={2}>
+        <Text dimColor>{"  "}If your browser doesn't open, visit:</Text>
+      </Box>
+      <Box marginLeft={2}>
+        <Text color="blue">{"  "}{url}</Text>
+      </Box>
+      <Box marginTop={1} marginLeft={2}>
+        <Text dimColor>{"  "}Waiting for authentication to complete...</Text>
+      </Box>
+    </Box>
+  );
+}
+
 // ── FreeModelPicker ────────────────────────────────────────────────────
 
 /** Props for the FreeModelPicker component. */

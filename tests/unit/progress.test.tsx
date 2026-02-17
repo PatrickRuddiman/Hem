@@ -5,12 +5,17 @@ import {
   AuthPrompt,
   ApiKeyInput,
   FreeModelPicker,
+  OAuthProviderSelect,
+  OAuthWaiting,
 } from "../../src/progress.js";
 import type {
   AuthChoice,
   AuthPromptProps,
   ApiKeyInputProps,
   FreeModelPickerProps,
+  OAuthProviderOption,
+  OAuthProviderSelectProps,
+  OAuthWaitingProps,
 } from "../../src/progress.js";
 import type { FreeModelInfo } from "../../src/types.js";
 
@@ -697,6 +702,243 @@ describe("progress — FreeModelPicker", () => {
   });
 });
 
+// ── OAuthProviderSelect ────────────────────────────────────────────────
+
+const sampleOAuthProviders: OAuthProviderOption[] = [
+  { id: "anthropic", name: "Anthropic" },
+  { id: "openai", name: "OpenAI" },
+  { id: "google", name: "Google AI" },
+];
+
+describe("progress — OAuthProviderSelect", () => {
+  it("renders all provider names", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Anthropic");
+    expect(frame).toContain("OpenAI");
+    expect(frame).toContain("Google AI");
+  });
+
+  it("renders the header text", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Select a provider to log in with:");
+  });
+
+  it("shows browser authentication hint", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("This will open your browser to complete authentication.");
+  });
+
+  it("shows pointer on the first provider by default", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u276F Anthropic");
+  });
+
+  it("calls onSelect with the first provider on Enter", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(sampleOAuthProviders[0]);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates down and selects second provider", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(sampleOAuthProviders[1]);
+  });
+
+  it("navigates to last provider and selects it", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(sampleOAuthProviders[2]);
+  });
+
+  it("does not go above the first provider on up-arrow at top", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_UP);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(sampleOAuthProviders[0]);
+  });
+
+  it("does not go below the last provider on down-arrow at bottom", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN); // Should stay at last
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(sampleOAuthProviders[2]);
+  });
+
+  it("navigates down then up correctly", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_UP);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(sampleOAuthProviders[1]);
+  });
+
+  it("does not call onSelect without pressing Enter", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <OAuthProviderSelect providers={sampleOAuthProviders} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it("handles empty provider list gracefully", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <OAuthProviderSelect providers={[]} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Select a provider to log in with:");
+  });
+
+  it("handles single provider", async () => {
+    const onSelect = vi.fn();
+    const singleProvider = [sampleOAuthProviders[0]!];
+    const { stdin, lastFrame } = render(
+      <OAuthProviderSelect providers={singleProvider} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Anthropic");
+    expect(frame).toContain("\u276F Anthropic");
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(singleProvider[0]);
+  });
+});
+
+// ── OAuthWaiting ──────────────────────────────────────────────────────
+
+describe("progress — OAuthWaiting", () => {
+  it("renders the provider name", () => {
+    const { lastFrame } = render(
+      <OAuthWaiting providerName="Anthropic" url="https://auth.example.com" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Anthropic");
+  });
+
+  it("renders the authentication URL", () => {
+    const url = "https://auth.example.com/oauth/authorize?client_id=123";
+    const { lastFrame } = render(
+      <OAuthWaiting providerName="Anthropic" url={url} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain(url);
+  });
+
+  it("shows browser opening message", () => {
+    const { lastFrame } = render(
+      <OAuthWaiting providerName="OpenAI" url="https://auth.example.com" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Opening browser to authenticate with");
+    expect(frame).toContain("OpenAI");
+  });
+
+  it("shows manual URL hint", () => {
+    const { lastFrame } = render(
+      <OAuthWaiting providerName="Anthropic" url="https://auth.example.com" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("If your browser doesn't open, visit:");
+  });
+
+  it("shows waiting message", () => {
+    const { lastFrame } = render(
+      <OAuthWaiting providerName="Anthropic" url="https://auth.example.com" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Waiting for authentication to complete...");
+  });
+});
+
 // ── Type exports ───────────────────────────────────────────────────────
 
 describe("progress — type exports", () => {
@@ -732,5 +974,29 @@ describe("progress — type exports", () => {
     };
     expect(props.models).toEqual([]);
     expect(props.onSelect).toBeDefined();
+  });
+
+  it("exports OAuthProviderOption interface", () => {
+    const option: OAuthProviderOption = { id: "test", name: "Test" };
+    expect(option.id).toBe("test");
+    expect(option.name).toBe("Test");
+  });
+
+  it("exports OAuthProviderSelectProps interface", () => {
+    const props: OAuthProviderSelectProps = {
+      providers: [{ id: "test", name: "Test" }],
+      onSelect: vi.fn(),
+    };
+    expect(props.providers).toHaveLength(1);
+    expect(props.onSelect).toBeDefined();
+  });
+
+  it("exports OAuthWaitingProps interface", () => {
+    const props: OAuthWaitingProps = {
+      providerName: "Test",
+      url: "https://example.com",
+    };
+    expect(props.providerName).toBe("Test");
+    expect(props.url).toBe("https://example.com");
   });
 });

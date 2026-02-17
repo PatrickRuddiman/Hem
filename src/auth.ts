@@ -15,8 +15,14 @@ import type {
   ModelSelection,
   UserPreferences,
 } from "./types.js";
-import type { AuthChoice } from "./progress.js";
-import { AuthPrompt, ApiKeyInput, FreeModelPicker } from "./progress.js";
+import type { AuthChoice, OAuthProviderOption } from "./progress.js";
+import {
+  AuthPrompt,
+  ApiKeyInput,
+  FreeModelPicker,
+  OAuthProviderSelect,
+  OAuthWaiting,
+} from "./progress.js";
 
 // ── Constants ──────────────────────────────────────────────────────────
 
@@ -433,10 +439,13 @@ export async function handleApiKeyFlow(
 /**
  * Handle the OAuth sub-flow of the first-run prompt.
  *
- * Placeholder implementation — the full OAuth browser flow will be
- * implemented in T015. For now, this function queries available providers,
- * lets the user pick one, and returns a `ModelSelection` with
- * the provider's default model.
+ * 1. Calls `client.config.providers()` to get a list of available OAuth providers.
+ * 2. Renders a provider selection prompt using Ink (list provider names,
+ *    let user pick one) via the `OAuthProviderSelect` component.
+ * 3. Initiates OAuth by calling `client.provider.auth({ path: { id } })`
+ *    (the SDK's OAuth authorize endpoint for the selected provider).
+ * 4. Waits for the callback/completion.
+ * 5. Returns a `ModelSelection` with the provider's default model.
  *
  * @param client — OpenCode SDK client instance.
  * @returns A `ModelSelection` with the provider's default model.
@@ -446,8 +455,7 @@ export async function handleApiKeyFlow(
 export async function handleOAuthFlow(
   client: any,
 ): Promise<ModelSelection> {
-  // Full OAuth implementation will be added in T015.
-  // For now, get providers and return the first one's default.
+  // Step 1: Get available providers from the SDK.
   const result = await client.config.providers();
   const sdkProviders: any[] = result.providers ?? [];
 
@@ -455,10 +463,64 @@ export async function handleOAuthFlow(
     throw new Error("No OAuth providers available. Use an API key or free models instead.");
   }
 
-  // Return first provider as a placeholder — T015 will add interactive selection + OAuth flow.
-  const provider = sdkProviders[0];
+  // Map SDK providers to OAuthProviderOption[].
+  const providerOptions: OAuthProviderOption[] = sdkProviders.map(
+    (p: any) => ({
+      id: p.id as string,
+      name: (p.name ?? p.id) as string,
+    }),
+  );
+
+  // Step 2: Render provider selection prompt and wait for user's choice.
+  const selectedProvider = await renderAndWait<OAuthProviderOption>(
+    (resolve) =>
+      React.createElement(OAuthProviderSelect, {
+        providers: providerOptions,
+        onSelect: resolve,
+      }),
+  );
+
+  // Step 3: Initiate OAuth for the selected provider.
+  // The SDK returns an authorization URL and handles the callback.
+  let oauthResult: any;
+  try {
+    oauthResult = await client.provider.auth({
+      path: { id: selectedProvider.id },
+    });
+  } catch (err: any) {
+    throw new Error(
+      `OAuth authentication failed for ${selectedProvider.name}: ${err?.message ?? "Unknown error"}`,
+    );
+  }
+
+  // Step 4: If the SDK returns a URL, show the waiting UI.
+  // The SDK's provider.auth() may return immediately (success) or with a URL.
+  if (oauthResult?.url) {
+    // Render a waiting indicator while OAuth completes in the browser.
+    // The SDK call itself waits for completion, so this is purely informational.
+    const waitInstance = render(
+      React.createElement(OAuthWaiting, {
+        providerName: selectedProvider.name,
+        url: oauthResult.url,
+      }),
+    );
+
+    // If the SDK provides a wait/callback mechanism, wait for it.
+    if (typeof oauthResult.wait === "function") {
+      try {
+        await oauthResult.wait();
+      } finally {
+        waitInstance.unmount();
+      }
+    } else {
+      // The OAuth flow completed synchronously or the SDK handles it internally.
+      waitInstance.unmount();
+    }
+  }
+
+  // Step 5: Return a ModelSelection with the provider's default model.
   return {
-    providerID: provider.id as string,
+    providerID: selectedProvider.id,
     modelID: "default",
   };
 }
