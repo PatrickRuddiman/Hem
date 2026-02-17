@@ -25,9 +25,10 @@ This phase initializes the docgen-ai project from scratch: creating the director
 - [x] T004 Install development dependencies by running: `npm install -D typescript vitest @types/node @types/react`. Verify all packages appear in `package.json` under `devDependencies`.
   > Completed: Installed all 4 dev dependencies — `typescript` (^5.9.3), `vitest` (^4.0.18), `@types/node` (^25.2.3), `@types/react` (^19.2.14). All packages verified present in `package.json` under `devDependencies`.
 
-- [ ] T005 Create `tsconfig.json` with the following ESM-compatible configuration: `target: "ES2022"`, `module: "node16"`, `moduleResolution: "node16"`, `outDir: "./dist"`, `rootDir: "./src"`, `strict: true`, `declaration: true`, `esModuleInterop: true`, `skipLibCheck: true`, `forceConsistentCasingInFileNames: true`, `jsx: "react-jsx"`, `include: ["src/**/*"]`, `exclude: ["node_modules", "dist", "tests"]`. Reference `specs/001-docgen-ai-cli/quickstart.md` lines 58-74 for the exact configuration. Also create a minimal `src/index.ts` with a shebang line (`#!/usr/bin/env node`) and a `console.log("docgen-ai")` placeholder so that `tsc` compiles successfully. Verify compilation works by running `npx tsc`.
+- [x] T005 Create `tsconfig.json` with the following ESM-compatible configuration: `target: "ES2022"`, `module: "node16"`, `moduleResolution: "node16"`, `outDir: "./dist"`, `rootDir: "./src"`, `strict: true`, `declaration: true`, `esModuleInterop: true`, `skipLibCheck: true`, `forceConsistentCasingInFileNames: true`, `jsx: "react-jsx"`, `include: ["src/**/*"]`, `exclude: ["node_modules", "dist", "tests"]`. Reference `specs/001-docgen-ai-cli/quickstart.md` lines 58-74 for the exact configuration. Also create a minimal `src/index.ts` with a shebang line (`#!/usr/bin/env node`) and a `console.log("docgen-ai")` placeholder so that `tsc` compiles successfully. Verify compilation works by running `npx tsc`.
+  > Completed: Created `tsconfig.json` with all specified compiler options including `jsx: "react-jsx"` for Ink/React support. Created `src/index.ts` with shebang line and placeholder `console.log("docgen-ai")`. Verified `npx tsc` compiles successfully producing `dist/index.js` and `dist/index.d.ts`. Verified `node dist/index.js` outputs "docgen-ai".
 
 ## Completion
 
-- [ ] Verify the project compiles with `npx tsc` and `dist/index.js` is produced
-- [ ] Verify `node dist/index.js` runs without errors (prints placeholder text)
+- [x] Verify the project compiles with `npx tsc` and `dist/index.js` is produced
+- [x] Verify `node dist/index.js` runs without errors (prints placeholder text)
