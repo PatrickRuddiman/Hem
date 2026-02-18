@@ -84,12 +84,15 @@ function makeTopic(
 function makeContext(overrides?: Partial<GenerationContext>): GenerationContext {
   return {
     projectName: "TestProject",
+    sourceRoot: "/project",
     allGroups: [
       { id: "user-feature", label: "User", files: ["user/controller.ts", "user/service.ts"] },
       { id: "controllers-layer", label: "Controllers", files: ["user.controller.ts", "order.controller.ts"] },
     ],
     completedPages: [],
     template: getPageTemplate(),
+    explorationFindings: [],
+    existingDocs: [],
     ...overrides,
   };
 }
@@ -160,17 +163,16 @@ describe("session", () => {
   // ── buildPrompt ─────────────────────────────────────────────────────
 
   describe("buildPrompt", () => {
-    it("should include the project name in the prompt", () => {
+    it("should include the documentation agent role in the prompt", () => {
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "export class UserController {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      expect(prompt).toContain('"TestProject"');
+      expect(prompt).toContain("documentation agent");
     });
 
     it("should include the topic title in the prompt", () => {
@@ -179,11 +181,10 @@ describe("session", () => {
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "export class UserController {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      expect(prompt).toContain('"User"');
+      expect(prompt).toContain("User");
     });
 
     it("should include the documentation template", () => {
@@ -192,49 +193,41 @@ describe("session", () => {
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
       expect(prompt).toContain("## Overview");
       expect(prompt).toContain("{title}");
       expect(prompt).toContain("{overview}");
     });
 
-    it("should include file contents with filenames", () => {
+    it("should include file paths but not file contents", () => {
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
         "user/service.ts",
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
-      const fileContents = [
-        { path: "user/controller.ts", content: "export class UserController {}" },
-        { path: "user/service.ts", content: "export class UserService {}" },
-      ];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
       expect(prompt).toContain("`user/controller.ts`");
-      expect(prompt).toContain("export class UserController {}");
       expect(prompt).toContain("`user/service.ts`");
-      expect(prompt).toContain("export class UserService {}");
+      // Should NOT embed file contents
+      expect(prompt).not.toContain("## Source Files");
     });
 
-    it("should include cross-reference context for other groups", () => {
+    it("should include other documentation pages when multiple groups exist", () => {
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      expect(prompt).toContain("Other Documentation Groups");
+      expect(prompt).toContain("Other documentation pages being generated");
       expect(prompt).toContain("**Controllers**");
-      // Should NOT include the current group
-      expect(prompt).not.toMatch(/\*\*User\*\*.*user\/controller\.ts/);
     });
 
     it("should exclude the current group from cross-reference context", () => {
@@ -248,15 +241,14 @@ describe("session", () => {
           { id: "order-feature", label: "Order", files: ["order/controller.ts"] },
         ],
       });
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      // Should include Order but not User in cross-references
+      // Should include Order but not User in other pages section
       expect(prompt).toContain("**Order**");
     });
 
-    it("should not include cross-reference section when only one group", () => {
+    it("should not include other-pages section when only one group", () => {
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
       ]);
@@ -266,11 +258,10 @@ describe("session", () => {
           { id: "user-feature", label: "User", files: ["user/controller.ts"] },
         ],
       });
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      expect(prompt).not.toContain("Other Documentation Groups");
+      expect(prompt).not.toContain("Other documentation pages being generated");
     });
 
     it("should include already-completed pages", () => {
@@ -283,11 +274,10 @@ describe("session", () => {
           { id: "user-feature", title: "User", path: "features/user-feature.md" },
         ],
       });
-      const fileContents = [{ path: "order/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      expect(prompt).toContain("Already Completed Pages");
+      expect(prompt).toContain("Already completed pages");
       expect(prompt).toContain("**User**");
       expect(prompt).toContain("features/user-feature.md");
     });
@@ -298,22 +288,20 @@ describe("session", () => {
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext({ completedPages: [] });
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
-      expect(prompt).not.toContain("Already Completed Pages");
+      expect(prompt).not.toContain("Already completed pages");
     });
 
-    it("should include the output path in instructions", () => {
+    it("should include the output path in task section", () => {
       const group = makeGroup("user-feature", "User", "vertical", [
         "user/controller.ts",
       ]);
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
 
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
+      const prompt = DocumentationAgent.buildPrompt(topic, context);
 
       expect(prompt).toContain("features/user-feature.md");
     });
@@ -634,21 +622,9 @@ describe("session", () => {
       const topic = makeTopic("user-feature", "User", group);
       const context = makeContext();
 
-      // Mock readFile — we'll test the full flow with mocked fs
-      const { readFile: originalReadFile } = await import("node:fs/promises");
-      const readFileMock = vi.fn().mockResolvedValue("export class UserController {}");
-      vi.doMock("node:fs/promises", () => ({
-        readFile: readFileMock,
-      }));
-
-      // Since we can't easily mock fs.readFile in ESM, let's verify
-      // the client calls instead. The readGroupFiles will fail on missing
-      // files, but generateDocForGroup should still attempt the session.
-      try {
-        await new DocumentationAgent(client).run(topic, context);
-      } catch {
-        // Expected: file read may fail in test env
-      }
+      // Since run() no longer reads files from disk (agent reads via tools),
+      // it should proceed directly to session creation and prompting.
+      await new DocumentationAgent(client).run(topic, context);
 
       expect(client.session.create).toHaveBeenCalledWith({
         body: { title: "hemline: doc — User" },
@@ -795,23 +771,6 @@ describe("session", () => {
       const page = await new DocumentationAgent(client).run(topic, context);
 
       expect(page.status).toBe("generated");
-    });
-  });
-
-  // ── readGroupFiles ──────────────────────────────────────────────────
-
-  describe("readGroupFiles", () => {
-    it("should return error placeholder for missing files", async () => {
-      const group = makeGroup("test", "Test", "vertical", [
-        "definitely/not/a/real/file.ts",
-      ]);
-      const topic = makeTopic("test", "Test", group);
-
-      const results = await DocumentationAgent.readGroupFiles(topic);
-
-      expect(results).toHaveLength(1);
-      expect(results[0]!.path).toBe("definitely/not/a/real/file.ts");
-      expect(results[0]!.content).toContain("[Error: unable to read file]");
     });
   });
 

@@ -639,6 +639,7 @@ describe("orchestrator", () => {
         const topic = makeTopic("a", "A", group);
         const context = {
           projectName: "test",
+          sourceRoot: "/project",
           allGroups: [],
           completedPages: [],
           template: "",

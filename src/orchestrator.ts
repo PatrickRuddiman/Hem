@@ -529,6 +529,7 @@ export async function generateDocumentation(
   // Build the shared generation context with exploration findings
   const context: GenerationContext = {
     projectName,
+    sourceRoot: resolve(options.source),
     allGroups: plan.groups.map((topic) => ({
       id: topic.id,
       label: topic.title,

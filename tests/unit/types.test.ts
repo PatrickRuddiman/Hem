@@ -301,11 +301,14 @@ describe("types", () => {
   it("should accept a valid GenerationContext", () => {
     const ctx: GenerationContext = {
       projectName: "my-project",
+      sourceRoot: "/project",
       allGroups: [{ id: "user", label: "User", files: ["user.ts"] }],
       completedPages: [
         { id: "auth", title: "Auth", path: "features/auth.md" },
       ],
       template: "# {title}\n\n## Overview",
+      explorationFindings: [],
+      existingDocs: [],
     };
     expect(ctx.allGroups).toHaveLength(1);
   });

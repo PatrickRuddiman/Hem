@@ -211,6 +211,8 @@ export interface GenerationSession {
 export interface GenerationContext {
   /** Name of the project being documented. */
   projectName: string;
+  /** Absolute path to the source root directory. */
+  sourceRoot: string;
   /** Summary of all groups (for cross-reference awareness). */
   allGroups: { id: string; label: string; files: string[] }[];
   /** Already-generated pages (grows during parallel generation). */
