@@ -779,11 +779,94 @@ describe("ArchitectureAgent.buildPrompt", () => {
 
     const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("Service topology");
-    expect(prompt).toContain("Data flow");
-    expect(prompt).toContain("Infrastructure");
-    expect(prompt).toContain("Entity relationships");
+    expect(prompt).toContain("System-level diagrams (Mermaid)");
+    expect(prompt).toContain("system topology diagram");
     expect(prompt).toContain("prose description");
+  });
+
+  // ── T029: Rich Mermaid Diagram Generation Instructions ──
+
+  it("should always require a system topology diagram with flowchart/graph syntax", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**Always generate** a system topology diagram");
+    expect(prompt).toContain("`flowchart` or `graph` syntax");
+  });
+
+  it("should specify ER diagrams for 5+ database tables using erDiagram syntax", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**ER diagrams** for database schemas with 5+ tables");
+    expect(prompt).toContain("`erDiagram` syntax");
+  });
+
+  it("should specify sequence diagrams for 3+ interacting services", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**Sequence diagrams** for interactions involving 3+ services");
+    expect(prompt).toContain("`sequenceDiagram` syntax");
+  });
+
+  it("should specify flowcharts for data flows using flowchart syntax", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**Flowcharts** for data flows");
+    expect(prompt).toContain("`flowchart` syntax");
+  });
+
+  it("should require every diagram to have a prose description", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**Every diagram** MUST be accompanied by a prose description");
+    expect(prompt).toContain("never include a bare diagram");
+  });
+
+  it("should require Mermaid syntax inside fenced code blocks with mermaid language tag", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("fenced code blocks with the ```mermaid```");
+    expect(prompt).toContain("language tag");
+  });
+
+  it("should prohibit forced or empty diagrams without ComplexitySignal support", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**Never generate** forced or empty diagrams");
+    expect(prompt).toContain("`ComplexitySignal` data");
+    expect(prompt).toContain("mandatory system topology diagram is the sole exception");
+  });
+
+  it("should reference ComplexitySignal for additional diagram generation", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("**Generate additional diagrams** based on `ComplexitySignal` data");
+  });
+
+  it("should include diagram instructions in how-to-work section with Mermaid syntax types", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    // How-to-work step 3 should mention specific Mermaid syntax types
+    expect(prompt).toContain("use `erDiagram` for database");
+    expect(prompt).toContain("`sequenceDiagram` for multi-service interactions");
+    expect(prompt).toContain("Do NOT generate forced or empty");
   });
 
   // ── Quality Standard #1: Synthesize Questions Across the System ──
