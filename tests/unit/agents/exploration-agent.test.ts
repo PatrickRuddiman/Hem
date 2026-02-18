@@ -326,6 +326,73 @@ describe("ExplorationAgent.buildPrompt", () => {
     expect(prompt).toContain("you MUST NOT");
     expect(prompt).toContain("reproduce their implementation code");
   });
+
+  // ── Google Markdown Style Guide (T025 — FR-010) ──
+
+  it("should include a Style Guide Reference section", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("## Style Guide Reference");
+  });
+
+  it("should require ATX-style headings only", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("ATX-style headings only");
+    expect(prompt).toContain("never Setext");
+  });
+
+  it("should require single H1 per document", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Single H1 per document");
+  });
+
+  it("should require informative link titles", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Informative link titles");
+    expect(prompt).toContain("click here");
+  });
+
+  it("should require 4-space indent for nested lists", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("4-space indent for nested lists");
+  });
+
+  it("should prefer Markdown over HTML", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Prefer Markdown over HTML");
+    expect(prompt).toContain("<br>");
+    expect(prompt).toContain("<b>");
+    expect(prompt).toContain("<table>");
+  });
+
+  it("should require keeping documents short and focused", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Keep documents short and focused");
+  });
+
+  it("should place style guide section before the output format section", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    const styleGuideIdx = prompt.indexOf("## Style Guide Reference");
+    const outputFormatIdx = prompt.indexOf("## Output format");
+    expect(styleGuideIdx).toBeGreaterThan(-1);
+    expect(outputFormatIdx).toBeGreaterThan(-1);
+    expect(styleGuideIdx).toBeLessThan(outputFormatIdx);
+  });
 });
 
 // ── parseResponse ───────────────────────────────────────────────────────

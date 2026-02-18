@@ -308,6 +308,28 @@ export class ExplorationAgent {
       parts.push("");
     }
 
+    // Style Guide Reference (Google Markdown Style Guide — FR-010)
+    parts.push(
+      "## Style Guide Reference",
+      "",
+      "All text you produce (especially the `summary` field) MUST follow these",
+      "formatting rules, derived from the Google Markdown style guide:",
+      "",
+      "1. **ATX-style headings only** — use `#` syntax (e.g., `## Section`),",
+      "   never Setext (underline) style.",
+      "2. **Single H1 per document** — the document title is the only `#` heading.",
+      "3. **Informative link titles** — use descriptive text like",
+      "   `[Redis documentation](https://redis.io/docs/)`, never `[click here](…)`",
+      "   or `[link](…)`.",
+      "4. **4-space indent for nested lists** — use exactly 4 spaces for each",
+      "   nesting level in bulleted or numbered lists.",
+      "5. **Prefer Markdown over HTML** — do not use `<br>`, `<b>`, `<table>`,",
+      "   or other HTML tags where Markdown syntax suffices.",
+      "6. **Keep documents short and focused** — prefer concise, single-topic",
+      "   sections over long monolithic text.",
+      "",
+    );
+
     // Output format
     parts.push(
       "## Output format",
