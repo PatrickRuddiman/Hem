@@ -103,6 +103,10 @@ export interface DocumentationPlan {
   hierarchy: HierarchyNode;
   /** Total number of source files covered. */
   totalFiles: number;
+  /** Planned TSG pages for the `tsgs/` folder. */
+  tsgTopics: PlannedTopic[];
+  /** Whether Phase 5A exploration is needed (always `true` in this feature). */
+  explorationRequired: boolean;
 }
 
 /** A single topic within the documentation plan. */
@@ -116,9 +120,11 @@ export interface PlannedTopic {
   /** Relative path for the output file within destination. */
   outputPath: string;
   /** Hierarchy level. */
-  level: "overview" | "module" | "component";
+  level: "overview" | "module" | "component" | "tsg";
   /** IDs of topics that should be generated first (for context). */
   dependsOn: string[];
+  /** Symptoms this TSG addresses (only for `level: "tsg"`). */
+  tsgSymptoms?: string[];
 }
 
 /** Tree node for the documentation hierarchy. */
@@ -211,6 +217,12 @@ export interface GenerationContext {
   completedPages: { id: string; title: string; path: string }[];
   /** Documentation page template to follow. */
   template: string;
+  /** All exploration findings from Phase 5A. */
+  explorationFindings: ExplorationFindings[];
+  /** This specific group's exploration findings. */
+  groupFindings?: ExplorationFindings;
+  /** Existing documentation files found in destination. */
+  existingDocs: Array<{ path: string; content: string }>;
 }
 
 // ── Progress / UI ───────────────────────────────────────────────────────
@@ -222,8 +234,10 @@ export interface ProgressState {
     | "discovery"
     | "grouping"
     | "planning"
+    | "exploration"
     | "generation"
     | "dedup"
+    | "merge"
     | "indexing"
     | "complete"
     | "error";
@@ -257,6 +271,10 @@ export interface ProgressState {
   completedAt: number | undefined;
   /** Warnings to display in the summary. */
   warnings: string[];
+  /** Per-group status for the exploration dashboard. */
+  explorationStatuses: GroupStatus[];
+  /** Merge phase result. */
+  mergeResult?: { preserved: number; updated: number; added: number };
 }
 
 /** Per-group status for the Ink generation dashboard. */
