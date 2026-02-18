@@ -14,7 +14,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { promptAndWait, type SessionClient } from "../session.js";
+import { extractJSON, promptAndWait, type SessionClient } from "../session.js";
 import type { FileInfo, FileGroup } from "../types.js";
 import { commonDirectory, toKebabCase } from "../grouping.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -387,10 +387,8 @@ export class GroupingAgent {
    */
   static parseResponse(response: string): GroupingResult[] | null {
     try {
-      // Try fenced ```json block
-      const fencePattern = /```(?:json)?\s*\n([\s\S]*?)\n```/;
-      const match = response.match(fencePattern);
-      const raw = match ? match[1]! : response;
+      // Extract JSON from LLM response (handles fenced blocks, preamble text)
+      const raw = extractJSON(response);
 
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) return null;

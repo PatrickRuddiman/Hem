@@ -316,6 +316,112 @@ describe("ArchitectureAgent.extractMarkdown", () => {
   });
 });
 
+// ── sanitiseResponse ──────────────────────────────────────────────────
+
+describe("ArchitectureAgent.sanitiseResponse", () => {
+  it("should return content as-is when it starts with an H1 heading", () => {
+    const input = "# hemline — Architecture Overview\n\n## Overview\n\nContent.";
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe(input);
+  });
+
+  it("should strip preamble text before the first H1 heading", () => {
+    const input =
+      "Let me analyze the codebase.\n\n# hemline — Architecture Overview\n\n## Overview\n\nContent.";
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe(
+      "# hemline — Architecture Overview\n\n## Overview\n\nContent.",
+    );
+  });
+
+  it("should return empty string for working notes with multiple markers", () => {
+    const input = [
+      "## Goal",
+      "Generate architecture docs.",
+      "## Instructions",
+      "Follow the template.",
+      "## Accomplished",
+      "- Read all files",
+      "- NOT YET DONE: write the document",
+    ].join("\n");
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe("");
+  });
+
+  it("should return empty string for partial working notes (2+ markers)", () => {
+    const input = [
+      "## Goal",
+      "Generate docs.",
+      "## Instructions",
+      "Use the template.",
+    ].join("\n");
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe("");
+  });
+
+  it("should return content with only H2 headings if not working notes", () => {
+    const input = "## Architecture\n\nSome architecture description.";
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe(input);
+  });
+
+  it("should return content with single working note marker (not enough to classify)", () => {
+    const input =
+      "## Goal\n\nThis is a legitimate section about project goals.";
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe(input);
+  });
+
+  it("should handle empty string", () => {
+    const result = ArchitectureAgent.sanitiseResponse("");
+
+    expect(result).toBe("");
+  });
+
+  it("should handle whitespace-only string", () => {
+    const result = ArchitectureAgent.sanitiseResponse("   \n\n  ");
+
+    expect(result).toBe("");
+  });
+
+  it("should return empty string for meta-summary with no headings", () => {
+    const input =
+      "The architecture overview is complete. Here's a summary of the project structure and key design decisions that were identified during the analysis.";
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe("");
+  });
+
+  it("should return empty string for multi-line response with no headings", () => {
+    const input = [
+      "I've analyzed the codebase and found the following patterns:",
+      "",
+      "- The project uses TypeScript with ESM modules",
+      "- Authentication is handled by OAuth2",
+      "- The CLI entry point is in src/index.ts",
+      "",
+      "Let me know if you'd like more detail on any of these areas.",
+    ].join("\n");
+
+    const result = ArchitectureAgent.sanitiseResponse(input);
+
+    expect(result).toBe("");
+  });
+});
+
 // ── formatAllFindings ───────────────────────────────────────────────────
 
 describe("ArchitectureAgent.formatAllFindings", () => {

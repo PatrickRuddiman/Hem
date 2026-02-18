@@ -371,7 +371,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const warningCall = updateCalls.find(
         (call: Partial<ProgressState>[]) =>
           call[0].warnings &&
-          call[0].warnings.some((w: string) => w.includes("Indexing phase failed")),
+          call[0].warnings.some((w: string) => w.includes("Architecture overview generation failed")),
       );
       expect(warningCall).toBeDefined();
       expect(warningCall![0].warnings[0]).toContain("LLM session crashed");

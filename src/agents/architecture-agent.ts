@@ -130,7 +130,19 @@ export class ArchitectureAgent {
       );
     }
 
-    return content;
+    // Validate structural integrity: the document must contain an H1 heading
+    // and should not be working notes / prompt echoes. If the LLM produced
+    // internal scratchpad output instead of the actual deliverable, strip
+    // the preamble and look for the real document, or reject the response.
+    const sanitised = ArchitectureAgent.sanitiseResponse(content);
+    if (sanitised.length === 0) {
+      throw new Error(
+        `Architecture agent returned working notes instead of the document. ` +
+        `Re-run with --verbose to inspect the raw response.`,
+      );
+    }
+
+    return sanitised;
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -538,6 +550,61 @@ export class ArchitectureAgent {
     }
 
     return content.trim();
+  }
+
+  /**
+   * Sanitises the LLM response to extract the actual architecture document.
+   *
+   * Some models produce "working notes" or preamble text before writing the
+   * real document. This method detects that pattern and strips the preamble,
+   * returning only the content from the first Markdown H1 heading onward.
+   *
+   * If no H1 heading is found at all, the full content is returned as-is
+   * (some models may use H2 as the top-level heading).
+   *
+   * Returns an empty string if the content appears to be exclusively
+   * working notes with no actual document content, or if the response
+   * contains no Markdown headings at all (indicating an LLM meta-summary
+   * rather than a real document).
+   */
+  static sanitiseResponse(raw: string): string {
+    // Detect working-notes patterns: responses that contain task metadata
+    // like "## Goal", "## Instructions", "## Accomplished" without any H1.
+    const workingNoteMarkers = [
+      /^## Goal\b/m,
+      /^## Instructions\b/m,
+      /^## Accomplished\b/m,
+      /NOT YET DONE/,
+    ];
+
+    const hasH1 = /^# .+/m.test(raw);
+
+    if (hasH1) {
+      // Strip any preamble before the first H1 heading.
+      const h1Index = raw.search(/^# .+/m);
+      if (h1Index > 0) {
+        return raw.slice(h1Index).trim();
+      }
+      return raw.trim();
+    }
+
+    // No H1 found — check if this is working notes.
+    const matchedMarkers = workingNoteMarkers.filter((re) => re.test(raw));
+    if (matchedMarkers.length >= 2) {
+      // This looks like working notes, not an actual document.
+      return "";
+    }
+
+    // No H1 but also not obviously working notes — check for any headings.
+    // A valid architecture document must contain at least one Markdown heading
+    // (H2 or deeper). If none exist, the LLM likely returned a meta-summary
+    // like "The architecture overview is complete…" instead of a real document.
+    const hasAnyHeading = /^#{1,6} .+/m.test(raw);
+    if (!hasAnyHeading) {
+      return "";
+    }
+
+    return raw.trim();
   }
 
   /**

@@ -32,6 +32,7 @@ import type {
   GroupStatus,
   ExplorationFindings,
   MergeDecision,
+  PlannedTopic,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
@@ -39,6 +40,7 @@ import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { MergeAgent } from "./agents/merge-agent.js";
 import type { MergePromptParams } from "./agents/merge-agent.js";
 import { getPageTemplate } from "./templates.js";
+import { enrichPlanWithTSGs } from "./planner.js";
 import { AuthExpiredError } from "./auth.js";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
 
@@ -610,10 +612,30 @@ export async function generateDocumentation(
     }
   }
 
+  // Enrich the plan with TSG topics derived from exploration findings.
+  // Must happen after Phase A (needs findings) and before Phase B (needs
+  // enriched plan with TSG topics for generation).
+  if (allFindings.length > 0) {
+    enrichPlanWithTSGs(plan, allFindings);
+    if (verbose) {
+      verbose(
+        `[orchestrator] Enriched plan with ${plan.tsgTopics?.length ?? 0} TSG topics`,
+      );
+    }
+  }
+
   // ── Phase B: Documentation ────────────────────────────────────────
 
+  // Combine module-level groups and TSG topics into a single list for
+  // generation. TSG topics (from plan.tsgTopics) were previously only
+  // used for bidirectional linking but never actually generated — they
+  // must flow through the same DocumentationAgent path as regular topics.
+  // Reference: FR-005, output-structure.md (TSG folder convention).
+  const tsgTopics = plan.tsgTopics ?? [];
+  const allTopics: PlannedTopic[] = [...plan.groups, ...tsgTopics];
+
   if (verbose) {
-    verbose(`[orchestrator] Phase B: Starting generation: ${plan.groups.length} topics, concurrency=${options.concurrency}`);
+    verbose(`[orchestrator] Phase B: Starting generation: ${allTopics.length} topics (${plan.groups.length} modules + ${tsgTopics.length} TSGs), concurrency=${options.concurrency}`);
   }
 
   // Build the shared generation context with exploration findings
@@ -632,8 +654,8 @@ export async function generateDocumentation(
     tsgTopics: plan.tsgTopics,
   };
 
-  // Initialize per-group session tracking
-  const sessions: GenerationSession[] = plan.groups.map((topic) => ({
+  // Initialize per-topic session tracking (includes both modules and TSGs)
+  const sessions: GenerationSession[] = allTopics.map((topic) => ({
     sessionId: "",
     topicId: topic.id,
     status: "pending" as const,
@@ -643,8 +665,8 @@ export async function generateDocumentation(
     error: undefined,
   }));
 
-  // Initialize per-group status for the dashboard
-  const groupStatuses: GroupStatus[] = plan.groups.map((topic) => ({
+  // Initialize per-topic status for the dashboard (includes both modules and TSGs)
+  const groupStatuses: GroupStatus[] = allTopics.map((topic) => ({
     topicId: topic.id,
     outputPath: topic.outputPath,
     label: topic.title,
@@ -666,9 +688,9 @@ export async function generateDocumentation(
   // Create concurrency limiter (FR-006, plan.md lines 289-308)
   const limit = pLimit(options.concurrency);
 
-  // Process all groups in parallel with concurrency control
+  // Process all topics (modules + TSGs) in parallel with concurrency control
   const results = await Promise.allSettled(
-    plan.groups.map((topic, i) =>
+    allTopics.map((topic, i) =>
       limit(async (): Promise<DocumentationPage> => {
         const session = sessions[i]!;
 

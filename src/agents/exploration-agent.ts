@@ -15,7 +15,7 @@
  * FR-013 (tool-based exploration), and FR-014 (read-only plan mode).
  */
 
-import { promptAndWait, type SessionClient } from "../session.js";
+import { extractJSON, promptAndWait, type SessionClient } from "../session.js";
 import type { FileGroup, ExplorationFindings } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
@@ -441,10 +441,8 @@ export class ExplorationAgent {
     groupId: string,
   ): ExplorationFindings | null {
     try {
-      // Try fenced ```json block
-      const fencePattern = /```(?:json)?\s*\n([\s\S]*?)\n```/;
-      const match = response.match(fencePattern);
-      const raw = match ? match[1]! : response;
+      // Extract JSON from LLM response (handles fenced blocks, preamble text)
+      const raw = extractJSON(response);
 
       const parsed: unknown = JSON.parse(raw);
       if (typeof parsed !== "object" || parsed === null) return null;

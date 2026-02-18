@@ -683,5 +683,83 @@ describe("orchestrator", () => {
 
       expect(result.map((p) => p.topicId)).toEqual(["alpha", "beta", "gamma"]);
     });
+
+    // ── TSG topic generation ─────────────────────────────────────────────
+
+    it("generates TSG topics from plan.tsgTopics alongside regular groups", async () => {
+      const group = makeGroup("auth-feature", "Auth Feature", "vertical", ["auth.ts"]);
+      const topic = makeTopic("auth-feature", "Auth Feature", group);
+
+      // Create a TSG topic (level: "tsg", output in tsgs/ folder)
+      const tsgGroup = makeGroup("tsg-auth-errors", "Auth Error TSG", "vertical", ["auth.ts"]);
+      const tsgTopic: PlannedTopic = {
+        id: "tsg-auth-errors",
+        title: "Troubleshooting: Authentication Errors",
+        group: tsgGroup,
+        outputPath: "tsgs/auth-errors.md",
+        level: "tsg",
+        dependsOn: ["auth-feature"],
+        tsgSymptoms: ["401 Unauthorized", "Token expired"],
+      };
+
+      const plan = makePlan([topic]);
+      plan.tsgTopics = [tsgTopic];
+
+      const opts = makeCLIOptions();
+      const mockAgent = makeMockAgent();
+
+      const { pages: result } = await generateDocumentation(
+        mockAgent,
+        plan,
+        opts,
+        onProgress,
+      );
+
+      // Should have generated both the regular topic AND the TSG topic
+      expect(result).toHaveLength(2);
+      const topicIds = result.map((p) => p.topicId);
+      expect(topicIds).toContain("auth-feature");
+      expect(topicIds).toContain("tsg-auth-errors");
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
+    });
+
+    it("handles empty tsgTopics array gracefully", async () => {
+      const group = makeGroup("user-feature", "User Feature", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User Feature", group);
+      const plan = makePlan([topic]);
+      plan.tsgTopics = [];
+      const opts = makeCLIOptions();
+      const mockAgent = makeMockAgent();
+
+      const { pages: result } = await generateDocumentation(
+        mockAgent,
+        plan,
+        opts,
+        onProgress,
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.topicId).toBe("user-feature");
+    });
+
+    it("handles undefined tsgTopics gracefully", async () => {
+      const group = makeGroup("user-feature", "User Feature", "vertical", ["user.ts"]);
+      const topic = makeTopic("user-feature", "User Feature", group);
+      const plan = makePlan([topic]);
+      // Simulate a plan without tsgTopics set (defensive coding test)
+      (plan as any).tsgTopics = undefined;
+      const opts = makeCLIOptions();
+      const mockAgent = makeMockAgent();
+
+      const { pages: result } = await generateDocumentation(
+        mockAgent,
+        plan,
+        opts,
+        onProgress,
+      );
+
+      expect(result).toHaveLength(1);
+      expect(result[0]!.topicId).toBe("user-feature");
+    });
   });
 });

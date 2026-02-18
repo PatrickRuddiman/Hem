@@ -14,7 +14,11 @@
  *   4. Extracts and returns the merge decision as JSON.
  */
 
-import { promptAndWait, type SessionClient } from "../session.js";
+import {
+  extractJSON,
+  promptAndWait,
+  type SessionClient,
+} from "../session.js";
 import type { MergeDecision } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
@@ -255,12 +259,8 @@ export class MergeAgent {
 
     let content = textParts.map((p) => p.text).join("\n").trim();
 
-    // Strip wrapping ```json ... ``` fences if present
-    const fencePattern = /^```(?:json)?\s*\n([\s\S]*?)\n```\s*$/;
-    const match = content.match(fencePattern);
-    if (match) {
-      content = match[1]!;
-    }
+    // Extract JSON from LLM response (handles fenced blocks, preamble text)
+    content = extractJSON(content);
 
     if (content.length === 0) {
       throw new Error(

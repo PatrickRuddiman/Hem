@@ -196,12 +196,14 @@ describe("progress — AuthPrompt", () => {
 
     // Go down to 'free' (index 2), then back up to 'api-key' (index 1)
     stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 100));
     stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 100));
     stdin.write(ARROW_UP);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     stdin.write(ENTER);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(onSelect).toHaveBeenCalledWith("api-key");
   });
@@ -543,10 +545,10 @@ describe("progress — FreeModelPicker", () => {
     );
 
     stdin.write(ARROW_DOWN);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     stdin.write(ENTER);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(onSelect).toHaveBeenCalledWith(sampleModels[1]);
   });

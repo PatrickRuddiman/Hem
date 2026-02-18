@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import {
+  extractJSON,
   extractMarkdown,
   parseRelatedFiles,
   parseSections,
@@ -406,6 +407,110 @@ describe("session", () => {
 
       expect(result).toContain("```typescript");
       expect(result).toContain("const x = 1;");
+    });
+
+    it("should strip preamble text before the first H1 heading", () => {
+      const parts = [
+        {
+          type: "text",
+          text: "Now I have a thorough understanding of the codebase. Let me generate the documentation.\n\n# My Documentation\n\n## Overview\nContent.",
+        },
+      ];
+
+      const result = extractMarkdown(parts);
+
+      expect(result).toBe("# My Documentation\n\n## Overview\nContent.");
+    });
+
+    it("should not strip content when H1 is at the start", () => {
+      const parts = [
+        {
+          type: "text",
+          text: "# My Documentation\n\n## Overview\nContent.",
+        },
+      ];
+
+      const result = extractMarkdown(parts);
+
+      expect(result).toBe("# My Documentation\n\n## Overview\nContent.");
+    });
+
+    it("should preserve content when there is no H1 heading", () => {
+      const parts = [
+        {
+          type: "text",
+          text: "## Overview\n\nSome content without an H1.",
+        },
+      ];
+
+      const result = extractMarkdown(parts);
+
+      expect(result).toBe("## Overview\n\nSome content without an H1.");
+    });
+  });
+
+  // ── extractJSON ─────────────────────────────────────────────────────
+
+  describe("extractJSON", () => {
+    it("should extract JSON from a fenced code block", () => {
+      const input = '```json\n{"key": "value"}\n```';
+      const result = extractJSON(input);
+      expect(result).toBe('{"key": "value"}');
+    });
+
+    it("should extract JSON object preceded by preamble text", () => {
+      const input =
+        'Now I have all the info.\n\n{"groupId": "test", "items": [1]}';
+      const result = extractJSON(input);
+      expect(JSON.parse(result)).toEqual({ groupId: "test", items: [1] });
+    });
+
+    it("should extract JSON array preceded by preamble text", () => {
+      const input =
+        'Let me produce the structured findings.\n\n[{"id": "a"}, {"id": "b"}]';
+      const result = extractJSON(input);
+      expect(JSON.parse(result)).toEqual([{ id: "a" }, { id: "b" }]);
+    });
+
+    it("should handle pure JSON object with no preamble", () => {
+      const input = '{"key": "value"}';
+      const result = extractJSON(input);
+      expect(result).toBe('{"key": "value"}');
+    });
+
+    it("should handle pure JSON array with no preamble", () => {
+      const input = '[1, 2, 3]';
+      const result = extractJSON(input);
+      expect(result).toBe('[1, 2, 3]');
+    });
+
+    it("should strip trailing text after JSON object", () => {
+      const input = '{"key": "value"}\n\nHope this helps!';
+      const result = extractJSON(input);
+      expect(JSON.parse(result)).toEqual({ key: "value" });
+    });
+
+    it("should prefer fenced block over raw JSON", () => {
+      const input =
+        '{"outer": true}\n\n```json\n{"inner": true}\n```\n\nMore text.';
+      const result = extractJSON(input);
+      expect(JSON.parse(result)).toEqual({ inner: true });
+    });
+
+    it("should return full string when no JSON structure found", () => {
+      const input = "No JSON here at all.";
+      const result = extractJSON(input);
+      expect(result).toBe("No JSON here at all.");
+    });
+
+    it("should handle JSON with preamble and trailing commentary", () => {
+      const input =
+        'Here are the results:\n\n{"groupId": "auth", "summary": "Auth module"}\n\nLet me know if you need more.';
+      const result = extractJSON(input);
+      expect(JSON.parse(result)).toEqual({
+        groupId: "auth",
+        summary: "Auth module",
+      });
     });
   });
 

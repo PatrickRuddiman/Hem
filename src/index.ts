@@ -56,6 +56,7 @@ import { GroupingAgent } from "./agents/grouping-agent.js";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ArchitectureAgent } from "./agents/architecture-agent.js";
 import { DeduplicationAgent } from "./agents/deduplication-agent.js";
+import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { createPlan } from "./planner.js";
 import { createOrchestrator, generateDocumentation, runMergePhase, getExitCode } from "./orchestrator.js";
 import { MergeAgent } from "./agents/merge-agent.js";
@@ -476,11 +477,13 @@ export async function handleGenerate(
     let explorationFindings: ExplorationFindings[] = [];
     try {
       const docAgent = new DocumentationAgent(orchestrator.client as any);
+      const exploreAgent = new ExplorationAgent(orchestrator.client as any);
       const genResult = await deps.generateDocumentation(
         docAgent,
         plan,
         cliOptions,
         (partial) => updateState(partial),
+        exploreAgent,
       );
       pages = genResult.pages;
       explorationFindings = genResult.explorationFindings;
@@ -574,51 +577,80 @@ export async function handleGenerate(
       // ── Step 10g: Indexing phase (Phase 8) ─────────────────────────────
       // Generate structural navigation documents: index.md, architecture.md,
       // topic-index.md. These tie all generated pages into a coherent hierarchy.
-      // If indexing fails, log a warning but still report success for the
-      // documentation pages that were generated.
-      try {
+      // Each index file is generated independently so that a failure in one
+      // (e.g., the architecture agent LLM call) does not prevent the others.
+      {
         updateState({ phase: "indexing" });
+        const indexFiles: string[] = [];
 
-        // Table of contents
-        const tocContent = deps.generateTableOfContents(plan, pages);
-        await deps.writeTableOfContents(absoluteDestination, tocContent);
+        // Table of contents (pure function, no LLM)
+        try {
+          const tocContent = deps.generateTableOfContents(plan, pages);
+          await deps.writeTableOfContents(absoluteDestination, tocContent);
+          indexFiles.push("index.md");
+        } catch (tocErr: unknown) {
+          const msg =
+            tocErr instanceof Error ? tocErr.message : String(tocErr);
+          updateState({
+            warnings: [`Table of contents generation failed: ${msg}`],
+          });
+        }
 
         // Architecture overview (requires LLM session via orchestrator client)
-        const archAgent = new ArchitectureAgent(orchestrator.client as any);
-        const archContent = await archAgent.run(
-          {
-            projectName,
-            sourceRoot: resolve(cliOptions.source),
-            destinationRoot: absoluteDestination,
-            allFindings: explorationFindings,
-            allGroupSummaries: plan.groups.map((topic) => ({
-              id: topic.id,
-              label: topic.title,
-              outputPath: topic.outputPath,
-              files: topic.group.files.map((f) => f.path),
-            })),
+        try {
+          const archAgent = new ArchitectureAgent(
+            orchestrator.client as any,
+          );
+          const archContent = await archAgent.run(
+            {
+              projectName,
+              sourceRoot: resolve(cliOptions.source),
+              destinationRoot: absoluteDestination,
+              allFindings: explorationFindings,
+              allGroupSummaries: plan.groups.map((topic) => ({
+                id: topic.id,
+                label: topic.title,
+                outputPath: topic.outputPath,
+                files: topic.group.files.map((f) => f.path),
+              })),
+              pages,
+            },
+            verboseLog,
+          );
+          await deps.writeArchitectureOverview(
+            absoluteDestination,
+            archContent,
+          );
+          indexFiles.push("architecture.md");
+        } catch (archErr: unknown) {
+          const msg =
+            archErr instanceof Error ? archErr.message : String(archErr);
+          updateState({
+            warnings: [`Architecture overview generation failed: ${msg}`],
+          });
+        }
+
+        // Topic index (pure function, no LLM)
+        try {
+          const topicContent = deps.generateTopicIndex(
             pages,
-          },
-          verboseLog,
-        );
-        await deps.writeArchitectureOverview(absoluteDestination, archContent);
+            plan.tsgTopics,
+          );
+          await deps.writeTopicIndex(absoluteDestination, topicContent);
+          indexFiles.push("topic-index.md");
+        } catch (topicErr: unknown) {
+          const msg =
+            topicErr instanceof Error
+              ? topicErr.message
+              : String(topicErr);
+          updateState({
+            warnings: [`Topic index generation failed: ${msg}`],
+          });
+        }
 
-        // Topic index
-        const topicContent = deps.generateTopicIndex(pages, plan.tsgTopics);
-        await deps.writeTopicIndex(absoluteDestination, topicContent);
-
-        updateState({
-          indexFiles: ["index.md", "architecture.md", "topic-index.md"],
-        });
-      } catch (indexError: unknown) {
-        // Indexing is best-effort — log a warning but don't fail the run.
-        const indexMessage =
-          indexError instanceof Error
-            ? indexError.message
-            : String(indexError);
-        updateState({
-          warnings: [`Indexing phase failed: ${indexMessage}`],
-        });
+        if (indexFiles.length > 0) {
+          updateState({ indexFiles });
+        }
       }
     } finally {
       await orchestrator.shutdown();
