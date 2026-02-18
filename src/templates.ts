@@ -70,6 +70,47 @@ export function getPageTemplate(): string {
 }
 
 /**
+ * Normalizes the optional `diagrams` field into a Markdown-safe string
+ * ready for insertion into the "Architecture and Design" section.
+ *
+ * Guarantees:
+ * - A blank line before every ` ```mermaid ` fence and after every closing ` ``` `.
+ * - If the input is `undefined`, `null`, or empty, returns `""` so the
+ *   section renders without diagram blocks.
+ * - Trims leading/trailing whitespace from the raw input and wraps the
+ *   result with exactly one surrounding blank line on each side.
+ */
+function buildDiagramsSection(raw: string | undefined): string {
+  if (raw == null || raw.trim().length === 0) {
+    return "";
+  }
+
+  const trimmed = raw.trim();
+
+  // Ensure every ```mermaid fence is preceded by a blank line and every
+  // closing ``` fence is followed by a blank line.  We normalise by
+  // splitting on blank-line boundaries, then re-joining while checking
+  // for fence positions.  A simpler approach: guarantee exactly one
+  // blank line before each ```mermaid and after each standalone ```.
+  const normalized = trimmed
+    // Ensure blank line before ```mermaid (replace any single newline
+    // immediately before ```mermaid with a double newline)
+    .replace(/([^\n])\n(```mermaid)/g, "$1\n\n$2")
+    // Ensure blank line after closing ``` that ends a mermaid block
+    // (a closing ``` on its own line followed by non-empty content)
+    .replace(/(```)\n([^\n`])/g, "$1\n\n$2");
+
+  // Wrap with surrounding blank lines so the block sits between
+  // the architectureDesign prose and the next section heading.
+  // The template literal already provides one \n after architectureDesign,
+  // so we add one more \n here to create the required blank line before
+  // the diagram content.  After the content we add \n to separate it
+  // from the next section heading (the template literal provides
+  // another \n before "## Key Concepts").
+  return `\n${normalized}\n`;
+}
+
+/**
  * Fills in the page template with actual data and returns valid Markdown.
  *
  * @param data - The template data to render.
@@ -83,10 +124,7 @@ export function formatPageFromTemplate(data: PageTemplateData): string {
           .join("\n")
       : "*No source files.*";
 
-  const diagramsSection =
-    data.diagrams != null && data.diagrams.length > 0
-      ? `\n${data.diagrams}\n`
-      : "";
+  const diagramsSection = buildDiagramsSection(data.diagrams);
 
   const integrationDetailsSection =
     data.integrationDetails != null && data.integrationDetails.length > 0

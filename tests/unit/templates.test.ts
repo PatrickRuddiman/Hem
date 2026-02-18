@@ -370,6 +370,188 @@ describe("templates", () => {
       const result = formatPageFromTemplate(sampleData);
       expect(result.endsWith("\n")).toBe(true);
     });
+
+    // ── Diagram rendering (T031) ────────────────────────────────────
+
+    describe("diagram rendering", () => {
+      it("should insert diagrams inside the Architecture and Design section", () => {
+        const result = formatPageFromTemplate(sampleData);
+        const archIndex = result.indexOf("## Architecture and Design");
+        const keyConceptsIndex = result.indexOf("## Key Concepts");
+        const mermaidIndex = result.indexOf("```mermaid");
+        expect(mermaidIndex).toBeGreaterThan(archIndex);
+        expect(mermaidIndex).toBeLessThan(keyConceptsIndex);
+      });
+
+      it("should place a blank line before Mermaid code blocks", () => {
+        const diagramContent =
+          "```mermaid\nflowchart LR\n  A --> B\n```\n\nShows the data flow.";
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams: diagramContent,
+        };
+        const result = formatPageFromTemplate(data);
+        // There must be a blank line (\n\n) before ```mermaid
+        expect(result).toContain("\n\n```mermaid");
+      });
+
+      it("should place a blank line after closing fence of Mermaid code blocks", () => {
+        const diagramContent =
+          "```mermaid\nflowchart LR\n  A --> B\n```\n\nShows the data flow.";
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams: diagramContent,
+        };
+        const result = formatPageFromTemplate(data);
+        // The closing ``` followed by prose must have a blank line
+        expect(result).toContain("```\n\nShows the data flow.");
+      });
+
+      it("should render Architecture and Design with just prose when diagrams is undefined", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams: undefined,
+        };
+        const result = formatPageFromTemplate(data);
+        expect(result).toContain("## Architecture and Design");
+        expect(result).toContain(data.architectureDesign);
+        expect(result).not.toContain("```mermaid");
+      });
+
+      it("should render Architecture and Design with just prose when diagrams is empty string", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams: "",
+        };
+        const result = formatPageFromTemplate(data);
+        expect(result).toContain("## Architecture and Design");
+        expect(result).toContain(data.architectureDesign);
+        expect(result).not.toContain("```mermaid");
+      });
+
+      it("should render Architecture and Design with just prose when diagrams is whitespace-only", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams: "   \n\n  ",
+        };
+        const result = formatPageFromTemplate(data);
+        expect(result).toContain("## Architecture and Design");
+        expect(result).toContain(data.architectureDesign);
+        expect(result).not.toContain("```mermaid");
+      });
+
+      it("should ensure ```mermaid fence is on its own line", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams:
+            "```mermaid\nsequenceDiagram\n  A->>B: request\n```\n\nSequence of calls.",
+        };
+        const result = formatPageFromTemplate(data);
+        // Find the line containing ```mermaid — it must be the only content on that line
+        const lines = result.split("\n");
+        const mermaidLine = lines.find((l) => l.includes("```mermaid"));
+        expect(mermaidLine).toBe("```mermaid");
+      });
+
+      it("should ensure closing ``` fence is on its own line", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams:
+            "```mermaid\nerDiagram\n  USER ||--o{ ORDER : places\n```\n\nER diagram.",
+        };
+        const result = formatPageFromTemplate(data);
+        const archSection = result.slice(
+          result.indexOf("## Architecture and Design"),
+          result.indexOf("## Key Concepts"),
+        );
+        // Find lines that are exactly ``` (the closing fence)
+        const lines = archSection.split("\n");
+        const closingFences = lines.filter((l) => l.trim() === "```");
+        expect(closingFences.length).toBeGreaterThanOrEqual(1);
+      });
+
+      it("should normalize missing blank line before ```mermaid in raw input", () => {
+        // Input has only a single newline before ```mermaid (no blank line)
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams:
+            "Some prose intro\n```mermaid\nflowchart TD\n  A --> B\n```",
+        };
+        const result = formatPageFromTemplate(data);
+        // After normalization, there must be a blank line before ```mermaid
+        expect(result).toContain("Some prose intro\n\n```mermaid");
+      });
+
+      it("should normalize missing blank line after closing ``` in raw input", () => {
+        // Input has only a single newline after closing ``` before prose
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams:
+            "```mermaid\nflowchart TD\n  A --> B\n```\nFollowing prose.",
+        };
+        const result = formatPageFromTemplate(data);
+        // After normalization, there must be a blank line after ```
+        expect(result).toContain("```\n\nFollowing prose.");
+      });
+
+      it("should handle multiple Mermaid blocks with prose descriptions", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams: [
+            "```mermaid",
+            "flowchart LR",
+            "  A --> B",
+            "```",
+            "",
+            "The topology diagram above shows service interactions.",
+            "",
+            "```mermaid",
+            "erDiagram",
+            "  USER ||--o{ ORDER : places",
+            "```",
+            "",
+            "The ER diagram shows the database schema.",
+          ].join("\n"),
+        };
+        const result = formatPageFromTemplate(data);
+        // Both diagrams should be present
+        const mermaidCount = (result.match(/```mermaid/g) ?? []).length;
+        expect(mermaidCount).toBe(2);
+        // Both prose descriptions should be present
+        expect(result).toContain(
+          "The topology diagram above shows service interactions.",
+        );
+        expect(result).toContain(
+          "The ER diagram shows the database schema.",
+        );
+      });
+
+      it("should have a blank line between architectureDesign prose and diagram block", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          architectureDesign: "The system uses a layered architecture.",
+          diagrams:
+            "```mermaid\nflowchart LR\n  A --> B\n```\n\nShows the layers.",
+        };
+        const result = formatPageFromTemplate(data);
+        // Between the prose and the mermaid block there must be a blank line
+        expect(result).toContain(
+          "The system uses a layered architecture.\n\n```mermaid",
+        );
+      });
+
+      it("should have a blank line between diagram block and Key Concepts heading", () => {
+        const data: PageTemplateData = {
+          ...sampleData,
+          diagrams:
+            "```mermaid\nflowchart LR\n  A --> B\n```\n\nShows the flow.",
+        };
+        const result = formatPageFromTemplate(data);
+        // The last line of the diagrams section followed by ## Key Concepts
+        // must have a blank line between them
+        expect(result).toContain("Shows the flow.\n\n## Key Concepts");
+      });
+    });
   });
 
   // ── getTSGTemplate ───────────────────────────────────────────────────
