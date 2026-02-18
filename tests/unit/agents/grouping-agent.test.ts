@@ -750,6 +750,36 @@ describe("GroupingAgent.run", () => {
     vi.restoreAllMocks();
   });
 
+  it("should pass agent: 'hemline-group' to session.prompt", async () => {
+    const llmGroups: GroupingResult[] = [
+      {
+        id: "auth",
+        label: "Auth",
+        type: "vertical",
+        files: ["auth.ts", "login.ts"],
+        rationale: "Auth files",
+      },
+    ];
+    const client = makeClient({
+      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    });
+
+    const agent = new GroupingAgent(client, "test-project");
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
+      files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
+    );
+
+    await agent.run(files);
+
+    // session.prompt should have been called with agent: "hemline-group"
+    const promptFn = client.session.prompt as ReturnType<typeof vi.fn>;
+    expect(promptFn).toHaveBeenCalledTimes(1);
+    const promptArgs = promptFn.mock.calls[0]![0];
+    expect(promptArgs.body.agent).toBe("hemline-group");
+
+    vi.restoreAllMocks();
+  });
+
   it("should return null on unexpected errors without re-throwing", async () => {
     const client = makeClient();
     // Force readFiles to throw

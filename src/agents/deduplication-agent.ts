@@ -169,7 +169,7 @@ export class DeduplicationAgent {
           this.client,
           sessionId,
           [{ type: "text" as const, text: prompt }],
-          { verbose },
+          { verbose, agent: "hemline-dedup" },
         );
       } catch (err: unknown) {
         if (err instanceof AuthExpiredError) throw err;

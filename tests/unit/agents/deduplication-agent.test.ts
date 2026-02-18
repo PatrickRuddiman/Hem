@@ -353,6 +353,37 @@ describe("DeduplicationAgent.run", () => {
     expect(promptCall.body.parts[0].text).toContain("page-a");
   });
 
+  it("should pass agent: 'hemline-dedup' to session.prompt", async () => {
+    const outputDir = makeOutputDir();
+    await mkdir(outputDir, { recursive: true });
+
+    const pages = [
+      makePage("page-a", "## Auth\n\nDetailed auth.\n", "page-a.md"),
+      makePage("page-b", "## Auth\n\nShort auth.\n", "page-b.md"),
+    ];
+
+    const duplicates: DuplicateCluster[] = [
+      {
+        concept: "auth",
+        sections: [
+          { pageId: "page-a", sectionId: "auth", content: "Detailed auth." },
+          { pageId: "page-b", sectionId: "auth", content: "Short auth." },
+        ],
+      },
+    ];
+
+    const client = mockClient(
+      "---PAGE: page-b---\n## Auth\n\n[See: auth](page-a.md#auth)\n",
+    );
+
+    await new DeduplicationAgent(client).run(pages, duplicates, outputDir);
+
+    const promptCall = (
+      client.session.prompt as ReturnType<typeof vi.fn>
+    ).mock.calls[0]![0];
+    expect(promptCall.body.agent).toBe("hemline-dedup");
+  });
+
   it("should update page content and set status to 'deduped'", async () => {
     const outputDir = makeOutputDir();
     await mkdir(outputDir, { recursive: true });

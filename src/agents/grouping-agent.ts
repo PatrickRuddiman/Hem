@@ -130,7 +130,7 @@ export class GroupingAgent {
         this.client,
         sessionId,
         [{ type: "text" as const, text: prompt }],
-        { verbose },
+        { verbose, agent: "hemline-group" },
       );
 
       // 6. Extract text from response
