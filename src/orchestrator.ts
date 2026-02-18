@@ -31,10 +31,13 @@ import type {
   ProgressState,
   GroupStatus,
   ExplorationFindings,
+  MergeDecision,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
+import { MergeAgent } from "./agents/merge-agent.js";
+import type { MergePromptParams } from "./agents/merge-agent.js";
 import { getPageTemplate } from "./templates.js";
 import { AuthExpiredError } from "./auth.js";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
@@ -882,6 +885,416 @@ export async function generateDocumentation(
   }
 
   return { pages, explorationFindings: allFindings, existingDocs };
+}
+
+// ── Phase 6: Merge with Existing Documentation ─────────────────────────
+
+/**
+ * Deprecation notice header prepended to documentation pages
+ * whose content is about a feature that no longer exists in the codebase.
+ *
+ * Reference: FR-009, merge-agent-prompt.md decision matrix.
+ */
+const DEPRECATION_NOTICE =
+  "> **DEPRECATED**: This documentation describes a feature that is " +
+  "no longer present in the codebase. It is retained for historical " +
+  "reference only.\n\n";
+
+/**
+ * Merge result tracking counters.
+ *
+ * Used to report merge phase outcomes in the progress dashboard.
+ */
+export interface MergeResult {
+  /** Pages where existing content was preserved (action: preserve-existing). */
+  preserved: number;
+  /** Pages where content was updated via merge or use-generated. */
+  updated: number;
+  /** Pages newly generated with no existing counterpart. */
+  added: number;
+}
+
+/**
+ * Runs the merge phase (Phase 6) for documentation that already exists
+ * in the destination directory.
+ *
+ * For each generated page that has a corresponding existing file at the
+ * same relative path, the MergeAgent decides how to combine them. For
+ * existing files with no corresponding generated page, the MergeAgent
+ * decides between `mark-deprecated` and `remove`.
+ *
+ * @param mergeAgent       - The merge agent instance.
+ * @param pages            - Generated documentation pages from Phase B.
+ * @param existingDocs     - Existing documentation files found in the destination.
+ * @param destinationPath  - Absolute path to the output directory.
+ * @param sourceRoot       - Absolute path to the source root.
+ * @param concurrency      - Maximum concurrent merge sessions.
+ * @param onProgress       - Callback to update progress state.
+ * @param verbose          - Optional verbose logging callback.
+ * @returns Updated pages array with merge decisions applied.
+ *
+ * Reference: FR-008, FR-009, spec.md US4, plan.md Phase 6.
+ */
+export async function runMergePhase(
+  mergeAgent: MergeAgent,
+  pages: DocumentationPage[],
+  existingDocs: Array<{ path: string; content: string }>,
+  destinationPath: string,
+  sourceRoot: string,
+  concurrency: number,
+  onProgress: (state: Partial<ProgressState>) => void,
+  verbose?: (msg: string) => void,
+): Promise<DocumentationPage[]> {
+  if (verbose) {
+    verbose(
+      `[orchestrator] Phase 6: Merge with existing docs — ` +
+        `${pages.length} generated, ${existingDocs.length} existing`,
+    );
+  }
+
+  // Signal merge phase start
+  onProgress({ phase: "merge" });
+
+  // Build a map of existing docs by path for fast lookups
+  const existingByPath = new Map<string, string>();
+  for (const doc of existingDocs) {
+    existingByPath.set(doc.path, doc.content);
+  }
+
+  // Track which existing paths have corresponding generated pages
+  const matchedExistingPaths = new Set<string>();
+
+  // Track merge results
+  const mergeResult: MergeResult = { preserved: 0, updated: 0, added: 0 };
+
+  // Create the merged pages array (starts as copy of original pages)
+  const mergedPages = [...pages];
+
+  // Create concurrency limiter
+  const limit = pLimit(concurrency);
+
+  // ── Process generated pages with existing counterparts ──────────────
+
+  const mergePromises: Array<Promise<void>> = [];
+
+  for (let i = 0; i < mergedPages.length; i++) {
+    const page = mergedPages[i]!;
+
+    // Skip failed pages — nothing to merge
+    if (page.status === "failed") {
+      continue;
+    }
+
+    const existingContent = existingByPath.get(page.outputPath);
+
+    if (existingContent === undefined) {
+      // No existing counterpart — this is a new page
+      mergeResult.added++;
+      continue;
+    }
+
+    // Mark as matched so we can process unmatched existing docs later
+    matchedExistingPaths.add(page.outputPath);
+
+    const pageIndex = i;
+    mergePromises.push(
+      limit(async () => {
+        const params: MergePromptParams = {
+          existingDocPath: join(destinationPath, page.outputPath),
+          existingContent,
+          generatedContent: page.content,
+          outputPath: page.outputPath,
+          sourceRoot,
+        };
+
+        try {
+          const decision = await mergeAgent.run(params, verbose);
+          applyMergeDecision(
+            mergedPages,
+            pageIndex,
+            decision,
+            existingContent,
+            mergeResult,
+            destinationPath,
+            verbose,
+          );
+        } catch (error: unknown) {
+          // If the error is an auth expiry, re-throw immediately
+          if (error instanceof AuthExpiredError) {
+            throw error;
+          }
+
+          // Merge failures are non-fatal — keep the generated content
+          const message =
+            error instanceof Error ? error.message : String(error);
+          if (verbose) {
+            verbose(
+              `[orchestrator] Merge failed for "${page.outputPath}": ${message} — using generated content`,
+            );
+          }
+          mergeResult.updated++;
+        }
+      }),
+    );
+  }
+
+  // ── Process unmatched existing docs ─────────────────────────────────
+  // Existing files with no corresponding generated page need a merge
+  // decision to determine if they should be deprecated or removed.
+
+  const unmatchedExisting = existingDocs.filter(
+    (doc) => !matchedExistingPaths.has(doc.path),
+  );
+
+  for (const doc of unmatchedExisting) {
+    mergePromises.push(
+      limit(async () => {
+        const params: MergePromptParams = {
+          existingDocPath: join(destinationPath, doc.path),
+          existingContent: doc.content,
+          generatedContent: "",
+          outputPath: doc.path,
+          sourceRoot,
+        };
+
+        try {
+          const decision = await mergeAgent.run(params, verbose);
+
+          if (decision.action === "remove") {
+            // Skip writing this file — effectively removing it from output
+            if (verbose) {
+              verbose(
+                `[orchestrator] Removing obsolete existing doc: ${doc.path}`,
+              );
+            }
+          } else if (decision.action === "mark-deprecated") {
+            // Add deprecated notice and include as a generated page
+            const deprecatedContent = DEPRECATION_NOTICE + doc.content;
+            const deprecatedPage: DocumentationPage = {
+              topicId: `existing-${doc.path.replace(/[/.]/g, "-")}`,
+              title: extractTitleFromContent(doc.content) ?? doc.path,
+              content: deprecatedContent,
+              outputPath: doc.path,
+              sections: [],
+              relatedFiles: [],
+              crossReferences: [],
+              status: "generated",
+              error: undefined,
+            };
+            mergedPages.push(deprecatedPage);
+
+            // Write the deprecated file
+            const outputFilePath = join(destinationPath, doc.path);
+            await mkdir(dirname(outputFilePath), { recursive: true });
+            await writeFile(outputFilePath, deprecatedContent, "utf-8");
+
+            if (verbose) {
+              verbose(
+                `[orchestrator] Marked as deprecated: ${doc.path}`,
+              );
+            }
+          } else {
+            // preserve-existing or other — keep the file as-is
+            const preservedPage: DocumentationPage = {
+              topicId: `existing-${doc.path.replace(/[/.]/g, "-")}`,
+              title: extractTitleFromContent(doc.content) ?? doc.path,
+              content: doc.content,
+              outputPath: doc.path,
+              sections: [],
+              relatedFiles: [],
+              crossReferences: [],
+              status: "generated",
+              error: undefined,
+            };
+            mergedPages.push(preservedPage);
+            mergeResult.preserved++;
+
+            if (verbose) {
+              verbose(
+                `[orchestrator] Preserved unmatched existing doc: ${doc.path}`,
+              );
+            }
+          }
+        } catch (error: unknown) {
+          if (error instanceof AuthExpiredError) {
+            throw error;
+          }
+
+          // Merge failures for unmatched docs — preserve the existing content
+          const message =
+            error instanceof Error ? error.message : String(error);
+          if (verbose) {
+            verbose(
+              `[orchestrator] Merge decision failed for unmatched "${doc.path}": ${message} — preserving existing`,
+            );
+          }
+          const preservedPage: DocumentationPage = {
+            topicId: `existing-${doc.path.replace(/[/.]/g, "-")}`,
+            title: extractTitleFromContent(doc.content) ?? doc.path,
+            content: doc.content,
+            outputPath: doc.path,
+            sections: [],
+            relatedFiles: [],
+            crossReferences: [],
+            status: "generated",
+            error: undefined,
+          };
+          mergedPages.push(preservedPage);
+          mergeResult.preserved++;
+        }
+      }),
+    );
+  }
+
+  // Wait for all merge operations to complete
+  const results = await Promise.allSettled(mergePromises);
+
+  // Check for AuthExpiredError in settled results
+  for (const result of results) {
+    if (
+      result.status === "rejected" &&
+      result.reason instanceof AuthExpiredError
+    ) {
+      throw result.reason;
+    }
+  }
+
+  // Report merge results
+  onProgress({
+    mergeResult: {
+      preserved: mergeResult.preserved,
+      updated: mergeResult.updated,
+      added: mergeResult.added,
+    },
+  });
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Phase 6 complete: preserved=${mergeResult.preserved}, ` +
+        `updated=${mergeResult.updated}, added=${mergeResult.added}`,
+    );
+  }
+
+  return mergedPages;
+}
+
+/**
+ * Applies a merge decision to update a page in the pages array.
+ *
+ * @param pages            - The pages array to mutate.
+ * @param pageIndex        - Index of the page to update.
+ * @param decision         - The merge decision from MergeAgent.
+ * @param existingContent  - The existing file content.
+ * @param mergeResult      - Merge result counters to update.
+ * @param destinationPath  - Absolute path to the output directory.
+ * @param verbose          - Optional verbose logging callback.
+ *
+ * @internal
+ */
+function applyMergeDecision(
+  pages: DocumentationPage[],
+  pageIndex: number,
+  decision: MergeDecision,
+  existingContent: string,
+  mergeResult: MergeResult,
+  destinationPath: string,
+  verbose?: (msg: string) => void,
+): void {
+  const page = pages[pageIndex]!;
+
+  switch (decision.action) {
+    case "use-generated":
+      // Keep generated content as-is (already written to disk)
+      mergeResult.updated++;
+      if (verbose) {
+        verbose(
+          `[orchestrator] Merge decision: use-generated for ${page.outputPath}`,
+        );
+      }
+      break;
+
+    case "preserve-existing":
+      // Replace generated content with existing content
+      pages[pageIndex] = {
+        ...page,
+        content: existingContent,
+      };
+      mergeResult.preserved++;
+      if (verbose) {
+        verbose(
+          `[orchestrator] Merge decision: preserve-existing for ${page.outputPath}`,
+        );
+      }
+      break;
+
+    case "merge":
+      // Use merged content from the decision
+      if (decision.mergedContent) {
+        pages[pageIndex] = {
+          ...page,
+          content: decision.mergedContent,
+        };
+      }
+      mergeResult.updated++;
+      if (verbose) {
+        verbose(
+          `[orchestrator] Merge decision: merge for ${page.outputPath}`,
+        );
+      }
+      break;
+
+    case "mark-deprecated":
+      // Add deprecation notice to the existing content
+      pages[pageIndex] = {
+        ...page,
+        content: DEPRECATION_NOTICE + existingContent,
+      };
+      mergeResult.updated++;
+      if (verbose) {
+        verbose(
+          `[orchestrator] Merge decision: mark-deprecated for ${page.outputPath}`,
+        );
+      }
+      break;
+
+    case "remove":
+      // Mark as removed — the file will not be written to output
+      pages[pageIndex] = {
+        ...page,
+        content: "",
+        status: "failed",
+        error: "Removed: content is entirely obsolete",
+      };
+      if (verbose) {
+        verbose(
+          `[orchestrator] Merge decision: remove for ${page.outputPath}`,
+        );
+      }
+      break;
+
+    default:
+      // Unknown action — keep generated content
+      mergeResult.updated++;
+      if (verbose) {
+        verbose(
+          `[orchestrator] Merge decision: unknown action "${(decision as MergeDecision).action}" for ${page.outputPath} — keeping generated`,
+        );
+      }
+      break;
+  }
+}
+
+/**
+ * Extracts the title from a Markdown document's first H1 heading.
+ *
+ * @param content - Markdown content to extract the title from.
+ * @returns The title text, or undefined if no H1 heading is found.
+ *
+ * @internal
+ */
+function extractTitleFromContent(content: string): string | undefined {
+  const match = content.match(/^#\s+(.+)$/m);
+  return match?.[1]?.trim();
 }
 
 // ── Exit Code ──────────────────────────────────────────────────────────
