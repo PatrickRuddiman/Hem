@@ -1,4 +1,42 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+// ── Agent module mocks (must be at module level) ────────────────────────
+vi.mock("../../../src/agents/architecture-agent.js", () => ({
+  ArchitectureAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/documentation-agent.js", () => ({
+  DocumentationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
+  }),
+}));
+
 import { buildProgram } from "../../../src/index.js";
 import { createMockDeps } from "./_helpers.js";
 

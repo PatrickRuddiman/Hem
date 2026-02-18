@@ -1,26 +1,21 @@
 import { describe, it, expect } from "vitest";
 import { getExitCode } from "../../../src/orchestrator.js";
-import type { DocumentationPage } from "../../../src/types.js";
+import type { GenerationResult } from "../../../src/types.js";
 
 describe("orchestrator", () => {
   describe("getExitCode", () => {
-    function makePage(status: "generated" | "failed"): DocumentationPage {
+    function makeResult(status: "generated" | "failed"): GenerationResult {
       return {
-        topicId: "test",
-        title: "Test",
-        content: status === "generated" ? "# Test" : "",
-        outputPath: "features/test.md",
-        sections: [],
-        relatedFiles: [],
-        crossReferences: [],
+        groupId: "test",
+        filesWritten: status === "generated" ? ["test/test.md"] : [],
         status,
         error: status === "failed" ? "error" : undefined,
       };
     }
 
     it("returns 0 when all pages succeeded", () => {
-      const pages = [makePage("generated"), makePage("generated")];
-      expect(getExitCode(pages)).toBe(0);
+      const results = [makeResult("generated"), makeResult("generated")];
+      expect(getExitCode(results)).toBe(0);
     });
 
     it("returns 2 when no pages exist", () => {
@@ -28,21 +23,21 @@ describe("orchestrator", () => {
     });
 
     it("returns 2 when all pages failed", () => {
-      const pages = [makePage("failed"), makePage("failed")];
-      expect(getExitCode(pages)).toBe(2);
+      const results = [makeResult("failed"), makeResult("failed")];
+      expect(getExitCode(results)).toBe(2);
     });
 
     it("returns 1 when some pages failed and some succeeded", () => {
-      const pages = [makePage("generated"), makePage("failed"), makePage("generated")];
-      expect(getExitCode(pages)).toBe(1);
+      const results = [makeResult("generated"), makeResult("failed"), makeResult("generated")];
+      expect(getExitCode(results)).toBe(1);
     });
 
     it("returns 0 for a single successful page", () => {
-      expect(getExitCode([makePage("generated")])).toBe(0);
+      expect(getExitCode([makeResult("generated")])).toBe(0);
     });
 
     it("returns 2 for a single failed page", () => {
-      expect(getExitCode([makePage("failed")])).toBe(2);
+      expect(getExitCode([makeResult("failed")])).toBe(2);
     });
   });
 });

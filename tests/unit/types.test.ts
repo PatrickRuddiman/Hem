@@ -1,30 +1,24 @@
 import { describe, it, expect } from "vitest";
 import type {
+  AgentManifest,
   AgentPermissionConfig,
   AuthState,
   CLIOptions,
   CodeQuestion,
   ComplexitySignal,
   ConnectedProvider,
-  CrossReference,
-  DocumentationPage,
-  DocumentationPlan,
   ExplorationFindings,
   FileGroup,
   FileInfo,
   FreeModelInfo,
   GenerationContext,
+  GenerationResult,
   GenerationSession,
   GroupStatus,
-  HierarchyNode,
   IntegrationDiscovery,
-  MergeDecision,
   ModelSelection,
-  PageSection,
-  PlannedTopic,
   ProgressState,
   StyleGuideReference,
-  TSGPage,
   UserPreferences,
 } from "../../src/types.js";
 
@@ -51,13 +45,6 @@ describe("types", () => {
     type: "vertical",
     files: [sampleFileInfo],
     directory: "user",
-  };
-
-  const sampleHierarchy: HierarchyNode = {
-    id: "root",
-    label: "Root",
-    children: [],
-    outputPath: null,
   };
 
   // ── AuthState ─────────────────────────────────────────────────────
@@ -163,111 +150,42 @@ describe("types", () => {
     expect(group.type).toBe("horizontal");
   });
 
-  // ── DocumentationPlan ─────────────────────────────────────────────
+  // ── AgentManifest ──────────────────────────────────────────────────
 
-  it("should accept a valid DocumentationPlan", () => {
-    const plan: DocumentationPlan = {
-      title: "My Project Docs",
-      groups: [],
-      hierarchy: sampleHierarchy,
-      totalFiles: 10,
+  it("should accept a valid AgentManifest", () => {
+    const manifest: AgentManifest = {
+      filesWritten: ["auth/overview.md", "tsgs/auth-issues.md"],
     };
-    expect(plan.totalFiles).toBe(10);
+    expect(manifest.filesWritten).toHaveLength(2);
   });
 
-  // ── PlannedTopic ──────────────────────────────────────────────────
-
-  it("should accept a valid PlannedTopic", () => {
-    const topic: PlannedTopic = {
-      id: "user-feature",
-      title: "User Feature",
-      group: sampleFileGroup,
-      outputPath: "features/user.md",
-      level: "module",
-      dependsOn: ["auth-feature"],
-    };
-    expect(topic.level).toBe("module");
+  it("should accept AgentManifest with empty filesWritten", () => {
+    const manifest: AgentManifest = { filesWritten: [] };
+    expect(manifest.filesWritten).toHaveLength(0);
   });
 
-  it("should accept all PlannedTopic level values", () => {
-    const levels: PlannedTopic["level"][] = [
-      "overview",
-      "module",
-      "component",
-    ];
-    expect(levels).toHaveLength(3);
-  });
+  // ── GenerationResult ─────────────────────────────────────────────
 
-  // ── HierarchyNode ────────────────────────────────────────────────
-
-  it("should accept a HierarchyNode with children", () => {
-    const node: HierarchyNode = {
-      id: "root",
-      label: "Root",
-      children: [
-        {
-          id: "child",
-          label: "Child",
-          children: [],
-          outputPath: "features/child.md",
-        },
-      ],
-      outputPath: null,
-    };
-    expect(node.children).toHaveLength(1);
-    expect(node.outputPath).toBeNull();
-  });
-
-  // ── DocumentationPage ─────────────────────────────────────────────
-
-  it("should accept a valid DocumentationPage", () => {
-    const page: DocumentationPage = {
-      topicId: "user-feature",
-      title: "User Feature",
-      content: "# User Feature\n\nOverview...",
-      outputPath: "features/user.md",
-      sections: [],
-      relatedFiles: ["user/controller.ts"],
-      crossReferences: [],
+  it("should accept a valid GenerationResult", () => {
+    const result: GenerationResult = {
+      groupId: "user-feature",
+      filesWritten: ["user/overview.md"],
       status: "generated",
       error: undefined,
     };
-    expect(page.status).toBe("generated");
+    expect(result.status).toBe("generated");
+    expect(result.filesWritten).toHaveLength(1);
   });
 
-  it("should accept all DocumentationPage status values", () => {
-    const statuses: DocumentationPage["status"][] = [
-      "pending",
-      "generated",
-      "deduped",
-      "failed",
-    ];
-    expect(statuses).toHaveLength(4);
-  });
-
-  // ── PageSection ───────────────────────────────────────────────────
-
-  it("should accept a valid PageSection", () => {
-    const section: PageSection = {
-      id: "overview",
-      heading: "Overview",
-      content: "This module handles user management.",
-      concepts: ["user", "authentication"],
-      vectorId: undefined,
+  it("should accept a failed GenerationResult", () => {
+    const result: GenerationResult = {
+      groupId: "user-feature",
+      filesWritten: [],
+      status: "failed",
+      error: "Prompt timeout",
     };
-    expect(section.concepts).toHaveLength(2);
-  });
-
-  // ── CrossReference ────────────────────────────────────────────────
-
-  it("should accept a valid CrossReference", () => {
-    const ref: CrossReference = {
-      fromPageId: "user-feature",
-      toPageId: "auth-feature",
-      concept: "authentication",
-      anchor: "#auth-flow",
-    };
-    expect(ref.concept).toBe("authentication");
+    expect(result.status).toBe("failed");
+    expect(result.error).toBe("Prompt timeout");
   });
 
   // ── GenerationSession ─────────────────────────────────────────────
@@ -275,7 +193,7 @@ describe("types", () => {
   it("should accept a valid GenerationSession", () => {
     const session: GenerationSession = {
       sessionId: "sess-001",
-      topicId: "user-feature",
+      groupId: "user-feature",
       status: "active",
       startedAt: Date.now(),
       completedAt: undefined,
@@ -302,11 +220,8 @@ describe("types", () => {
     const ctx: GenerationContext = {
       projectName: "my-project",
       sourceRoot: "/project",
+      destinationPath: "/project/docs",
       allGroups: [{ id: "user", label: "User", files: ["user.ts"] }],
-      completedPages: [
-        { id: "auth", title: "Auth", path: "features/auth.md" },
-      ],
-      template: "# {title}\n\n## Overview",
       explorationFindings: [],
       existingDocs: [],
     };
@@ -326,13 +241,13 @@ describe("types", () => {
       layerGroups: 4,
       totalPages: 14,
       groupStatuses: [],
-      dedupResult: undefined,
       indexFiles: [],
       completedSessions: 7,
       failedSessions: 0,
       startedAt: Date.now(),
       completedAt: undefined,
       warnings: [],
+      explorationStatuses: [],
     };
     expect(state.phase).toBe("generation");
   });
@@ -341,22 +256,23 @@ describe("types", () => {
     const phases: ProgressState["phase"][] = [
       "discovery",
       "grouping",
-      "planning",
+      "exploration",
       "generation",
-      "dedup",
+      "organization",
+      "crossref",
+      "architecture",
       "indexing",
       "complete",
       "error",
     ];
-    expect(phases).toHaveLength(8);
+    expect(phases).toHaveLength(10);
   });
 
   // ── GroupStatus ───────────────────────────────────────────────────
 
   it("should accept a valid GroupStatus", () => {
     const gs: GroupStatus = {
-      topicId: "user-feature",
-      outputPath: "features/user.md",
+      groupId: "user-feature",
       label: "UserController, UserService",
       status: "generating",
     };
@@ -613,47 +529,7 @@ describe("types", () => {
     expect(findings.integrations).toHaveLength(0);
   });
 
-  // ── MergeDecision ────────────────────────────────────────────────
 
-  it("should accept a valid MergeDecision with use-generated action", () => {
-    const decision: MergeDecision = {
-      outputPath: "features/user.md",
-      action: "use-generated",
-      rationale: "No existing documentation found",
-      preservedSections: [],
-      updatedSections: [],
-      addedSections: ["Overview", "Architecture"],
-    };
-    expect(decision.action).toBe("use-generated");
-    expect(decision.addedSections).toHaveLength(2);
-  });
-
-  it("should accept MergeDecision with merge action and content", () => {
-    const decision: MergeDecision = {
-      outputPath: "features/auth.md",
-      action: "merge",
-      existingContent: "# Auth\n\nOld content.",
-      mergedContent: "# Auth\n\nMerged content.",
-      rationale: "Existing docs have valuable custom sections",
-      preservedSections: ["Custom Notes"],
-      updatedSections: ["Overview"],
-      addedSections: ["Architecture"],
-    };
-    expect(decision.action).toBe("merge");
-    expect(decision.existingContent).toBeDefined();
-    expect(decision.mergedContent).toBeDefined();
-  });
-
-  it("should accept all MergeDecision action values", () => {
-    const actions: MergeDecision["action"][] = [
-      "use-generated",
-      "preserve-existing",
-      "merge",
-      "mark-deprecated",
-      "remove",
-    ];
-    expect(actions).toHaveLength(5);
-  });
 
   // ── AgentPermissionConfig ────────────────────────────────────────
 
@@ -696,37 +572,4 @@ describe("types", () => {
     expect(vals).toHaveLength(2);
   });
 
-  // ── TSGPage ──────────────────────────────────────────────────────
-
-  it("should accept a valid TSGPage", () => {
-    const page: TSGPage = {
-      topicId: "db-connectivity-tsg",
-      title: "Database Connectivity Troubleshooting",
-      content: "# Database Connectivity Troubleshooting\n\n## Symptoms\n...",
-      outputPath: "tsgs/database-connectivity.md",
-      relatedFeatureIds: ["user-feature", "order-feature"],
-      symptoms: ["Connection timeout", "ECONNREFUSED"],
-      commands: ["pg_isready -h localhost", "docker ps"],
-    };
-    expect(page.topicId).toBe("db-connectivity-tsg");
-    expect(page.outputPath).toContain("tsgs/");
-    expect(page.symptoms).toHaveLength(2);
-    expect(page.commands).toHaveLength(2);
-    expect(page.relatedFeatureIds).toHaveLength(2);
-  });
-
-  it("should accept TSGPage with empty arrays", () => {
-    const page: TSGPage = {
-      topicId: "generic-tsg",
-      title: "Generic Guide",
-      content: "# Guide",
-      outputPath: "tsgs/generic.md",
-      relatedFeatureIds: [],
-      symptoms: [],
-      commands: [],
-    };
-    expect(page.relatedFeatureIds).toHaveLength(0);
-    expect(page.symptoms).toHaveLength(0);
-    expect(page.commands).toHaveLength(0);
-  });
 });

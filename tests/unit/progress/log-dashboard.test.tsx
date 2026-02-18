@@ -57,7 +57,7 @@ describe("progress — LogDashboard (T049)", () => {
     );
 
     dashboard.updateState({
-      phase: "planning",
+      phase: "exploration",
       totalGroups: 12,
       featureGroups: 8,
       layerGroups: 4,
@@ -65,37 +65,6 @@ describe("progress — LogDashboard (T049)", () => {
 
     expect(log).toHaveBeenCalledWith(
       "[grouping] 12 groups (8 feature, 4 layer)",
-    );
-  });
-
-  it("logs planning phase transition with page count", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({ phase: "planning" }),
-      log,
-    );
-
-    dashboard.updateState({ phase: "generation", totalPages: 14 });
-
-    expect(log).toHaveBeenCalledWith(
-      "[planning] 14 documentation pages planned",
-    );
-  });
-
-  it("logs dedup phase transition with duplicate count", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({ phase: "dedup" }),
-      log,
-    );
-
-    dashboard.updateState({
-      phase: "indexing",
-      dedupResult: { duplicatesFound: 5 },
-    });
-
-    expect(log).toHaveBeenCalledWith(
-      "[dedup] 5 duplicate concepts consolidated",
     );
   });
 
@@ -108,13 +77,13 @@ describe("progress — LogDashboard (T049)", () => {
 
     dashboard.updateState({
       phase: "complete",
-      indexFiles: ["index.md", "architecture.md", "topic-index.md"],
+      indexFiles: ["index.md", "architecture.md"],
       completedAt: 1154000,
       totalPages: 14,
     });
 
     expect(log).toHaveBeenCalledWith(
-      "[indexing] Generated index.md, architecture.md, topic-index.md",
+      "[indexing] Generated index.md, architecture.md",
     );
   });
 
@@ -168,8 +137,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({
       groupStatuses: [
         {
-          topicId: "user-feature",
-          outputPath: "features/user.md",
+          groupId: "user-feature",
           label: "UserController",
           status: "generating",
         },
@@ -177,7 +145,7 @@ describe("progress — LogDashboard (T049)", () => {
     });
 
     expect(log).toHaveBeenCalledWith(
-      "[generation] Starting features/user.md...",
+      "[generation] Starting UserController...",
     );
   });
 
@@ -189,8 +157,7 @@ describe("progress — LogDashboard (T049)", () => {
         totalPages: 3,
         groupStatuses: [
           {
-            topicId: "user-feature",
-            outputPath: "features/user.md",
+            groupId: "user-feature",
             label: "UserController",
             status: "generating",
           },
@@ -202,8 +169,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({
       groupStatuses: [
         {
-          topicId: "user-feature",
-          outputPath: "features/user.md",
+          groupId: "user-feature",
           label: "UserController",
           status: "generating",
         },
@@ -214,8 +180,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({
       groupStatuses: [
         {
-          topicId: "user-feature",
-          outputPath: "features/user.md",
+          groupId: "user-feature",
           label: "UserController",
           status: "completed",
         },
@@ -223,7 +188,7 @@ describe("progress — LogDashboard (T049)", () => {
     });
 
     expect(log).toHaveBeenCalledWith(
-      "[generation] Completed features/user.md",
+      "[generation] Completed UserController",
     );
   });
 
@@ -235,8 +200,7 @@ describe("progress — LogDashboard (T049)", () => {
         totalPages: 3,
         groupStatuses: [
           {
-            topicId: "payment-feature",
-            outputPath: "features/payment.md",
+            groupId: "payment-feature",
             label: "API rate limit exceeded",
             status: "generating",
           },
@@ -248,8 +212,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({
       groupStatuses: [
         {
-          topicId: "payment-feature",
-          outputPath: "features/payment.md",
+          groupId: "payment-feature",
           label: "API rate limit exceeded",
           status: "generating",
         },
@@ -260,8 +223,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({
       groupStatuses: [
         {
-          topicId: "payment-feature",
-          outputPath: "features/payment.md",
+          groupId: "payment-feature",
           label: "API rate limit exceeded",
           status: "failed",
         },
@@ -269,7 +231,7 @@ describe("progress — LogDashboard (T049)", () => {
     });
 
     expect(log).toHaveBeenCalledWith(
-      "[generation] Failed features/payment.md: API rate limit exceeded",
+      "[generation] Failed API rate limit exceeded",
     );
   });
 
@@ -282,8 +244,7 @@ describe("progress — LogDashboard (T049)", () => {
 
     const statuses: GroupStatus[] = [
       {
-        topicId: "a",
-        outputPath: "a.md",
+        groupId: "a",
         label: "A",
         status: "generating",
       },
@@ -293,7 +254,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({ groupStatuses: statuses });
 
     const startLogs = log.mock.calls.filter(
-      (c) => c[0] === "[generation] Starting a.md...",
+      (c) => c[0] === "[generation] Starting A...",
     );
     expect(startLogs).toHaveLength(1);
   });
@@ -307,8 +268,7 @@ describe("progress — LogDashboard (T049)", () => {
 
     const statuses: GroupStatus[] = [
       {
-        topicId: "a",
-        outputPath: "a.md",
+        groupId: "a",
         label: "A",
         status: "completed",
       },
@@ -318,7 +278,7 @@ describe("progress — LogDashboard (T049)", () => {
     dashboard.updateState({ groupStatuses: statuses });
 
     const completeLogs = log.mock.calls.filter(
-      (c) => c[0] === "[generation] Completed a.md",
+      (c) => c[0] === "[generation] Completed A",
     );
     expect(completeLogs).toHaveLength(1);
   });
@@ -357,50 +317,65 @@ describe("progress — LogDashboard (T049)", () => {
       totalFiles: 47,
       binaryFilesSkipped: 3,
     });
-    // grouping -> planning
+    // grouping -> exploration
     dashboard.updateState({
-      phase: "planning",
+      phase: "exploration",
       totalGroups: 12,
       featureGroups: 8,
       layerGroups: 4,
     });
-    // planning -> generation
-    dashboard.updateState({ phase: "generation", totalPages: 14 });
+    // exploration group starts
+    dashboard.updateState({
+      explorationStatuses: [
+        { groupId: "x", label: "X Group", status: "generating" },
+      ],
+    });
+    // exploration group completes
+    dashboard.updateState({
+      explorationStatuses: [
+        { groupId: "x", label: "X Group", status: "completed" },
+      ],
+    });
+    // exploration -> generation
+    dashboard.updateState({ phase: "generation" });
     // group starts
     dashboard.updateState({
       groupStatuses: [
-        { topicId: "a", outputPath: "features/a.md", label: "A", status: "generating" },
+        { groupId: "a", label: "A", status: "generating" },
       ],
     });
     // group completes
     dashboard.updateState({
       groupStatuses: [
-        { topicId: "a", outputPath: "features/a.md", label: "A", status: "completed" },
+        { groupId: "a", label: "A", status: "completed" },
       ],
       completedSessions: 1,
     });
-    // generation -> dedup
-    dashboard.updateState({ phase: "dedup" });
-    // dedup -> indexing
-    dashboard.updateState({
-      phase: "indexing",
-      dedupResult: { duplicatesFound: 2 },
-    });
+    // generation -> organization
+    dashboard.updateState({ phase: "organization" });
+    // organization -> crossref
+    dashboard.updateState({ phase: "crossref" });
+    // crossref -> architecture
+    dashboard.updateState({ phase: "architecture" });
+    // architecture -> indexing
+    dashboard.updateState({ phase: "indexing" });
     // indexing -> complete
     dashboard.updateState({
       phase: "complete",
-      indexFiles: ["index.md", "architecture.md", "topic-index.md"],
+      indexFiles: ["index.md", "architecture.md"],
       completedAt: 1154000,
+      totalPages: 14,
     });
 
     expect(log.mock.calls.map((c) => c[0])).toEqual([
       "[discovery] Found 47 files (3 binary skipped)",
       "[grouping] 12 groups (8 feature, 4 layer)",
-      "[planning] 14 documentation pages planned",
-      "[generation] Starting features/a.md...",
-      "[generation] Completed features/a.md",
-      "[dedup] 2 duplicate concepts consolidated",
-      "[indexing] Generated index.md, architecture.md, topic-index.md",
+      "[exploration] Starting X Group...",
+      "[exploration] Completed X Group",
+      "[exploration] 1/1 groups explored",
+      "[generation] Starting A...",
+      "[generation] Completed A",
+      "[indexing] Generated index.md, architecture.md",
       "Done: 14 pages generated in 2m 34s",
     ]);
   });
@@ -414,15 +389,15 @@ describe("progress — LogDashboard (T049)", () => {
 
     dashboard.updateState({
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+        { groupId: "a", label: "A", status: "generating" },
+        { groupId: "b", label: "B", status: "generating" },
+        { groupId: "c", label: "C", status: "completed" },
       ],
     });
 
-    expect(log).toHaveBeenCalledWith("[generation] Starting a.md...");
-    expect(log).toHaveBeenCalledWith("[generation] Starting b.md...");
-    expect(log).toHaveBeenCalledWith("[generation] Completed c.md");
+    expect(log).toHaveBeenCalledWith("[generation] Starting A...");
+    expect(log).toHaveBeenCalledWith("[generation] Starting B...");
+    expect(log).toHaveBeenCalledWith("[generation] Completed C");
     expect(log).toHaveBeenCalledTimes(3);
   });
 
@@ -473,7 +448,7 @@ describe("progress — LogDashboard (T049)", () => {
     });
 
     dashboard.updateState({
-      phase: "planning",
+      phase: "exploration",
       totalGroups: 12,
       featureGroups: 8,
       layerGroups: 4,
@@ -481,7 +456,7 @@ describe("progress — LogDashboard (T049)", () => {
 
     dashboard.updateState({
       phase: "generation",
-      totalPages: 12,
+      explorationStatuses: [],
     });
 
     // No phase transition logs should have been emitted
@@ -519,147 +494,19 @@ describe("progress — LogDashboard (T049)", () => {
 
     dashboard.updateState({
       groupStatuses: [
-        { topicId: "user", outputPath: "features/user.md", label: "User", status: "generating" },
+        { groupId: "user", label: "User", status: "generating" },
       ],
     });
 
-    expect(log).toHaveBeenCalledWith("[generation] Starting features/user.md...");
+    expect(log).toHaveBeenCalledWith("[generation] Starting User...");
 
     dashboard.updateState({
       groupStatuses: [
-        { topicId: "user", outputPath: "features/user.md", label: "User", status: "completed" },
+        { groupId: "user", label: "User", status: "completed" },
       ],
     });
 
-    expect(log).toHaveBeenCalledWith("[generation] Completed features/user.md");
-  });
-
-  // ── Merge phase logging tests (T035) ────────────────────────────────
-
-  it("logs merge phase transition with result counts", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({ phase: "merge" }),
-      log,
-    );
-
-    dashboard.updateState({
-      phase: "indexing",
-      mergeResult: { preserved: 3, updated: 5, added: 2 },
-    });
-
-    expect(log).toHaveBeenCalledWith(
-      "[merge] Preserved: 3 | Updated: 5 | Added: 2",
-    );
-  });
-
-  it("does not log merge phase when mergeResult is undefined", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({ phase: "merge" }),
-      log,
-    );
-
-    dashboard.updateState({
-      phase: "indexing",
-    });
-
-    // No merge log should be emitted without mergeResult
-    const mergeLogs = log.mock.calls.filter(
-      (c) => typeof c[0] === "string" && (c[0] as string).startsWith("[merge]"),
-    );
-    expect(mergeLogs).toHaveLength(0);
-  });
-
-  it("logs merge phase with zero counts", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({ phase: "merge" }),
-      log,
-    );
-
-    dashboard.updateState({
-      phase: "indexing",
-      mergeResult: { preserved: 0, updated: 0, added: 0 },
-    });
-
-    expect(log).toHaveBeenCalledWith(
-      "[merge] Preserved: 0 | Updated: 0 | Added: 0",
-    );
-  });
-
-  it("suppresses merge phase log when verbose is true", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({ phase: "merge" }),
-      log,
-      true, // verbose
-    );
-
-    dashboard.updateState({
-      phase: "indexing",
-      mergeResult: { preserved: 1, updated: 2, added: 3 },
-    });
-
-    const mergeLogs = log.mock.calls.filter(
-      (c) => typeof c[0] === "string" && (c[0] as string).startsWith("[merge]"),
-    );
-    expect(mergeLogs).toHaveLength(0);
-  });
-
-  it("includes merge phase in full pipeline lifecycle", () => {
-    const log = vi.fn();
-    const dashboard = new LogDashboard(
-      createProgressState({
-        phase: "discovery",
-        startedAt: 1000000,
-      }),
-      log,
-    );
-
-    // discovery -> grouping
-    dashboard.updateState({
-      phase: "grouping",
-      totalFiles: 47,
-      binaryFilesSkipped: 0,
-    });
-    // grouping -> planning
-    dashboard.updateState({
-      phase: "planning",
-      totalGroups: 12,
-      featureGroups: 8,
-      layerGroups: 4,
-    });
-    // planning -> generation
-    dashboard.updateState({ phase: "generation", totalPages: 14 });
-    // generation -> dedup
-    dashboard.updateState({ phase: "dedup" });
-    // dedup -> merge
-    dashboard.updateState({
-      phase: "merge",
-      dedupResult: { duplicatesFound: 2 },
-    });
-    // merge -> indexing
-    dashboard.updateState({
-      phase: "indexing",
-      mergeResult: { preserved: 3, updated: 5, added: 6 },
-    });
-    // indexing -> complete
-    dashboard.updateState({
-      phase: "complete",
-      indexFiles: ["index.md"],
-      completedAt: 1154000,
-    });
-
-    expect(log.mock.calls.map((c) => c[0])).toEqual([
-      "[discovery] Found 47 files",
-      "[grouping] 12 groups (8 feature, 4 layer)",
-      "[planning] 14 documentation pages planned",
-      "[dedup] 2 duplicate concepts consolidated",
-      "[merge] Preserved: 3 | Updated: 5 | Added: 6",
-      "[indexing] Generated index.md",
-      "Done: 14 pages generated in 2m 34s",
-    ]);
+    expect(log).toHaveBeenCalledWith("[generation] Completed User");
   });
 });
 
@@ -674,10 +521,10 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       createProgressState({
         phase: "exploration",
         explorationStatuses: [
-          { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-          { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
-          { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
-          { topicId: "d", outputPath: "d.md", label: "D", status: "completed" },
+          { groupId: "a", label: "A", status: "completed" },
+          { groupId: "b", label: "B", status: "completed" },
+          { groupId: "c", label: "C", status: "completed" },
+          { groupId: "d", label: "D", status: "completed" },
         ],
       }),
       log,
@@ -694,9 +541,9 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       createProgressState({
         phase: "exploration",
         explorationStatuses: [
-          { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-          { topicId: "b", outputPath: "b.md", label: "B", status: "failed" },
-          { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+          { groupId: "a", label: "A", status: "completed" },
+          { groupId: "b", label: "B", status: "failed" },
+          { groupId: "c", label: "C", status: "completed" },
         ],
       }),
       log,
@@ -716,7 +563,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
 
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+        { groupId: "user-feature", label: "User Feature", status: "generating" },
       ],
     });
 
@@ -729,7 +576,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       createProgressState({
         phase: "exploration",
         explorationStatuses: [
-          { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+          { groupId: "user-feature", label: "User Feature", status: "generating" },
         ],
       }),
       log,
@@ -737,14 +584,14 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
     // Mark as started first
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+        { groupId: "user-feature", label: "User Feature", status: "generating" },
       ],
     });
     log.mockClear();
 
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "completed" },
+        { groupId: "user-feature", label: "User Feature", status: "completed" },
       ],
     });
 
@@ -757,21 +604,21 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       createProgressState({
         phase: "exploration",
         explorationStatuses: [
-          { topicId: "payment-feature", outputPath: "features/payment.md", label: "Payment Feature", status: "generating" },
+          { groupId: "payment-feature", label: "Payment Feature", status: "generating" },
         ],
       }),
       log,
     );
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "payment-feature", outputPath: "features/payment.md", label: "Payment Feature", status: "generating" },
+        { groupId: "payment-feature", label: "Payment Feature", status: "generating" },
       ],
     });
     log.mockClear();
 
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "payment-feature", outputPath: "features/payment.md", label: "Payment Feature", status: "failed" },
+        { groupId: "payment-feature", label: "Payment Feature", status: "failed" },
       ],
     });
 
@@ -786,7 +633,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
     );
 
     const statuses: GroupStatus[] = [
-      { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
+      { groupId: "a", label: "A", status: "generating" },
     ];
 
     dashboard.updateState({ explorationStatuses: statuses });
@@ -806,7 +653,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
     );
 
     const statuses: GroupStatus[] = [
-      { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+      { groupId: "a", label: "A", status: "completed" },
     ];
 
     dashboard.updateState({ explorationStatuses: statuses });
@@ -824,7 +671,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       createProgressState({
         phase: "exploration",
         explorationStatuses: [
-          { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+          { groupId: "a", label: "A", status: "completed" },
         ],
       }),
       log,
@@ -849,7 +696,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
 
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "user", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+        { groupId: "user", label: "User Feature", status: "generating" },
       ],
     });
 
@@ -872,61 +719,49 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       totalFiles: 47,
       binaryFilesSkipped: 0,
     });
-    // grouping -> planning
+    // grouping -> exploration
     dashboard.updateState({
-      phase: "planning",
+      phase: "exploration",
       totalGroups: 12,
       featureGroups: 8,
       layerGroups: 4,
     });
-    // planning -> exploration
-    dashboard.updateState({
-      phase: "exploration",
-      totalPages: 14,
-      explorationStatuses: [],
-    });
     // exploration group starts
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A Group", status: "generating" },
+        { groupId: "a", label: "A Group", status: "generating" },
       ],
     });
     // exploration group completes
     dashboard.updateState({
       explorationStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A Group", status: "completed" },
+        { groupId: "a", label: "A Group", status: "completed" },
       ],
     });
     // exploration -> generation
     dashboard.updateState({ phase: "generation" });
-    // generation -> dedup
-    dashboard.updateState({ phase: "dedup" });
-    // dedup -> merge
-    dashboard.updateState({
-      phase: "merge",
-      dedupResult: { duplicatesFound: 2 },
-    });
-    // merge -> indexing
-    dashboard.updateState({
-      phase: "indexing",
-      mergeResult: { preserved: 1, updated: 2, added: 3 },
-    });
+    // generation -> organization
+    dashboard.updateState({ phase: "organization" });
+    // organization -> crossref
+    dashboard.updateState({ phase: "crossref" });
+    // crossref -> architecture
+    dashboard.updateState({ phase: "architecture" });
+    // architecture -> indexing
+    dashboard.updateState({ phase: "indexing" });
     // indexing -> complete
     dashboard.updateState({
       phase: "complete",
       indexFiles: ["index.md"],
       completedAt: 1154000,
+      totalPages: 14,
     });
 
     expect(log.mock.calls.map((c) => c[0])).toEqual([
       "[discovery] Found 47 files",
       "[grouping] 12 groups (8 feature, 4 layer)",
-      "[planning] 14 documentation pages planned",
       "[exploration] Starting A Group...",
       "[exploration] Completed A Group",
       "[exploration] 1/1 groups explored",
-      "[dedup] 2 duplicate concepts consolidated",
-      "[merge] Preserved: 1 | Updated: 2 | Added: 3",
       "[indexing] Generated index.md",
       "Done: 14 pages generated in 2m 34s",
     ]);

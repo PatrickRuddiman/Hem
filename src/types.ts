@@ -92,109 +92,44 @@ export interface FileGroup {
 }
 
 // ── Planning ────────────────────────────────────────────────────────────
-
-/** The hierarchical plan mapping file groups to documentation topics. */
-export interface DocumentationPlan {
-  /** Project documentation title. */
-  title: string;
-  /** Ordered list of documentation topics to generate. */
-  groups: PlannedTopic[];
-  /** Tree structure for TOC generation. */
-  hierarchy: HierarchyNode;
-  /** Total number of source files covered. */
-  totalFiles: number;
-  /** Planned TSG pages for the `tsgs/` folder. */
-  tsgTopics: PlannedTopic[];
-  /** Whether Phase 5A exploration is needed (always `true` in this feature). */
-  explorationRequired: boolean;
-}
-
-/** A single topic within the documentation plan. */
-export interface PlannedTopic {
-  /** Unique topic identifier. */
-  id: string;
-  /** Documentation page title. */
-  title: string;
-  /** The file group this topic documents. */
-  group: FileGroup;
-  /** Relative path for the output file within destination. */
-  outputPath: string;
-  /** Hierarchy level. */
-  level: "overview" | "module" | "component" | "tsg";
-  /** IDs of topics that should be generated first (for context). */
-  dependsOn: string[];
-  /** Symptoms this TSG addresses (only for `level: "tsg"`). */
-  tsgSymptoms?: string[];
-}
-
-/** Tree node for the documentation hierarchy. */
-export interface HierarchyNode {
-  /** Node identifier (matches `PlannedTopic.id` for leaf nodes). */
-  id: string;
-  /** Display label. */
-  label: string;
-  /** Child nodes. */
-  children: HierarchyNode[];
-  /** Output path if this node has a corresponding doc page. */
-  outputPath: string | null;
-}
+// (Removed: DocumentationPlan, PlannedTopic, HierarchyNode)
+// The pipeline now passes FileGroup[] directly — no plan layer.
 
 // ── Generation ──────────────────────────────────────────────────────────
 
-/** A generated documentation page. */
-export interface DocumentationPage {
-  /** References `PlannedTopic.id`. */
-  topicId: string;
-  /** Page title. */
-  title: string;
-  /** Full Markdown content. */
-  content: string;
-  /** Relative output path within destination. */
-  outputPath: string;
-  /** Parsed sections for dedup analysis. */
-  sections: PageSection[];
-  /** Source file paths this page documents. */
-  relatedFiles: string[];
-  /** Links to other doc pages. */
-  crossReferences: CrossReference[];
+/**
+ * Manifest returned by an agent that writes documentation files directly.
+ * The agent writes files via the edit tool and reports what it wrote.
+ */
+export interface AgentManifest {
+  /** Relative paths of files written or edited within the destination. */
+  filesWritten: string[];
+}
+
+/**
+ * Result of a single doc-agent run for one file group.
+ * The agent writes files directly; this tracks what was produced.
+ */
+export interface GenerationResult {
+  /** The `FileGroup.id` this result corresponds to. */
+  groupId: string;
+  /** Relative paths of files the agent wrote within the destination. */
+  filesWritten: string[];
   /** Current status. */
-  status: "pending" | "generated" | "deduped" | "failed";
+  status: "generated" | "failed";
   /** Error message if generation failed. */
   error: string | undefined;
 }
 
-/** A section within a documentation page, used for dedup analysis. */
-export interface PageSection {
-  /** Section identifier (heading slug). */
-  id: string;
-  /** Section heading text. */
-  heading: string;
-  /** Section body content. */
-  content: string;
-  /** Key concepts/entities mentioned in this section. */
-  concepts: string[];
-  /** ID in the Vectra index (set after embedding). */
-  vectorId: string | undefined;
-}
-
-/** A link between documentation pages. */
-export interface CrossReference {
-  /** Source page topic ID. */
-  fromPageId: string;
-  /** Target page topic ID. */
-  toPageId: string;
-  /** The shared concept being cross-referenced. */
-  concept: string;
-  /** Target section anchor (e.g., `#user-model`). */
-  anchor: string;
-}
+// (Removed: PageSection, CrossReference — dedup and cross-refs handled by
+// dedicated post-processing agents that read/write files directly.)
 
 /** Tracks the state of a single OpenCode documentation session. */
 export interface GenerationSession {
   /** OpenCode session ID. */
   sessionId: string;
-  /** The `PlannedTopic.id` being documented. */
-  topicId: string;
+  /** The `FileGroup.id` being documented. */
+  groupId: string;
   /** Session status. */
   status: "pending" | "active" | "completed" | "failed" | "retrying";
   /** Unix timestamp when session started. */
@@ -207,26 +142,22 @@ export interface GenerationSession {
   error: string | undefined;
 }
 
-/** Shared context passed to each generation session. */
+/** Shared context passed to each doc-agent session. */
 export interface GenerationContext {
   /** Name of the project being documented. */
   projectName: string;
   /** Absolute path to the source root directory. */
   sourceRoot: string;
+  /** Absolute path to the documentation destination directory. */
+  destinationPath: string;
   /** Summary of all groups (for cross-reference awareness). */
   allGroups: { id: string; label: string; files: string[] }[];
-  /** Already-generated pages (grows during parallel generation). */
-  completedPages: { id: string; title: string; path: string }[];
-  /** Documentation page template to follow. */
-  template: string;
-  /** All exploration findings from Phase 5A. */
+  /** All exploration findings from the exploration phase. */
   explorationFindings: ExplorationFindings[];
   /** This specific group's exploration findings. */
   groupFindings?: ExplorationFindings;
-  /** Existing documentation files found in destination. */
+  /** Existing documentation files found in destination (for merge-in-place). */
   existingDocs: Array<{ path: string; content: string }>;
-  /** Planned TSG topics for bidirectional linking in prompts. */
-  tsgTopics?: PlannedTopic[];
 }
 
 // ── Progress / UI ───────────────────────────────────────────────────────
@@ -237,11 +168,11 @@ export interface ProgressState {
   phase:
     | "discovery"
     | "grouping"
-    | "planning"
     | "exploration"
     | "generation"
-    | "dedup"
-    | "merge"
+    | "organization"
+    | "crossref"
+    | "architecture"
     | "indexing"
     | "complete"
     | "error";
@@ -257,12 +188,10 @@ export interface ProgressState {
   featureGroups: number;
   /** Number of layer (horizontal) groups. */
   layerGroups: number;
-  /** Total planned documentation pages. */
+  /** Total file groups to generate docs for. */
   totalPages: number;
   /** Per-group status for the generation dashboard. */
   groupStatuses: GroupStatus[];
-  /** Dedup phase result. */
-  dedupResult: { duplicatesFound: number } | undefined;
   /** Files generated in the indexing phase. */
   indexFiles: string[];
   /** Finished sessions. */
@@ -277,17 +206,13 @@ export interface ProgressState {
   warnings: string[];
   /** Per-group status for the exploration dashboard. */
   explorationStatuses: GroupStatus[];
-  /** Merge phase result. */
-  mergeResult?: { preserved: number; updated: number; added: number };
 }
 
 /** Per-group status for the Ink generation dashboard. */
 export interface GroupStatus {
-  /** References `PlannedTopic.id`. */
-  topicId: string;
-  /** Relative output file path (e.g., `features/user.md`). */
-  outputPath: string;
-  /** Human-readable description of files in this group. */
+  /** References `FileGroup.id`. */
+  groupId: string;
+  /** Human-readable group label (e.g., "User Feature"). */
   label: string;
   /** Current status. */
   status: "queued" | "generating" | "completed" | "failed";
@@ -425,35 +350,8 @@ export interface ExplorationFindings {
   summary: string;
 }
 
-// ── Merge ──────────────────────────────────────────────────────────────
-
-/**
- * Output of the MergeAgent for a single documentation page,
- * describing how to handle existing content.
- */
-export interface MergeDecision {
-  /** Relative path of the documentation page. */
-  outputPath: string;
-  /** Merge action to take. */
-  action:
-    | "use-generated"
-    | "preserve-existing"
-    | "merge"
-    | "mark-deprecated"
-    | "remove";
-  /** The existing documentation content (if it exists). */
-  existingContent?: string;
-  /** The merged result (only when `action` is `"merge"`). */
-  mergedContent?: string;
-  /** Why this merge decision was made. */
-  rationale: string;
-  /** Headings of sections preserved from existing docs. */
-  preservedSections: string[];
-  /** Headings of sections updated from generated docs. */
-  updatedSections: string[];
-  /** Headings of new sections added. */
-  addedSections: string[];
-}
+// (Removed: MergeDecision — merge is now handled inline by the doc agent.)
+// (Removed: TSGPage — TSGs are written by the doc agent as needed.)
 
 // ── Agent Permissions ──────────────────────────────────────────────────
 
@@ -471,81 +369,5 @@ export interface AgentPermissionConfig {
   webfetch: "allow" | "deny";
 }
 
-// ── TSG (Troubleshooting Guide) ────────────────────────────────────────
-
-/**
- * A troubleshooting guide page — specialized documentation page
- * with operational content.
- */
-export interface TSGPage {
-  /** References a `PlannedTopic.id`. */
-  topicId: string;
-  /** TSG title (e.g., "Database Connectivity Troubleshooting"). */
-  title: string;
-  /** Full Markdown content (may include operational code blocks). */
-  content: string;
-  /** Always under `tsgs/` directory (e.g., `tsgs/database-connectivity.md`). */
-  outputPath: string;
-  /** IDs of feature pages that link to this TSG. */
-  relatedFeatureIds: string[];
-  /** Common symptoms this TSG addresses. */
-  symptoms: string[];
-  /** Operational commands included in this TSG. */
-  commands: string[];
-}
-
-// ── Page Templates ─────────────────────────────────────────────────────
-
-/**
- * Data required to fill a documentation page template.
- *
- * Revised from the original template structure to match the
- * WHAT/WHY/HOW template defined in 002-doc-quality-standards.
- */
-export interface PageTemplateData {
-  /** Page title rendered as H1. */
-  title: string;
-  /** Brief description of WHAT this module/feature/layer does and WHY it exists. */
-  overview: string;
-  /** Source files documented on this page. */
-  relatedFiles: Array<{ path: string; description: string }>;
-  /** HOW section — design decisions, patterns, and architecture. */
-  architectureDesign: string;
-  /** Key concepts, entities, and domain terminology. */
-  keyConcepts: string;
-  /** Answers to operational questions about integrations (if applicable). */
-  integrationDetails?: string;
-  /** Mermaid diagram blocks if complexity warrants visual explanation. */
-  diagrams?: string;
-  /** Links to related TSG pages. */
-  tsgLinks: Array<{ title: string; path: string }>;
-  /** Links to related documentation pages. */
-  crossReferences: Array<{
-    title: string;
-    path: string;
-    description: string;
-  }>;
-}
-
-/**
- * Data required to fill a TSG (Troubleshooting Guide) page template.
- *
- * TSG pages follow a diagnosis-oriented structure: symptoms → diagnosis →
- * resolution → prevention, with optional related docs and commands.
- */
-export interface TSGTemplateData {
-  /** TSG page title (e.g., "Database Connectivity Troubleshooting"). */
-  title: string;
-  /** Observable symptoms that lead a reader to this TSG. */
-  symptoms: string[];
-  /** How to diagnose the issue (e.g., log entries, metrics, commands). */
-  diagnosis: string;
-  /** Steps to resolve the issue. */
-  resolution: string;
-  /** Actions to prevent recurrence. */
-  prevention: string;
-  /** Links to related feature/module documentation pages. */
-  relatedDocs: Array<{ title: string; path: string }>;
-  /** Operational commands referenced in this TSG. */
-  commands?: string[];
-}
+// (Removed: TSGPage, PageTemplateData, TSGTemplateData — agents write
+// files directly and own their own template/structure decisions.)

@@ -1,13 +1,12 @@
 import { vi } from "vitest";
 import type {
-  DocumentationPage,
-  PlannedTopic,
   FileGroup,
   FileInfo,
   CLIOptions,
   ProgressState,
-  DocumentationPlan,
   ExplorationFindings,
+  GenerationContext,
+  AgentManifest,
 } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import type { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
@@ -39,40 +38,6 @@ export function makeGroup(
   };
 }
 
-export function makeTopic(
-  id: string,
-  title: string,
-  group: FileGroup,
-): PlannedTopic {
-  return {
-    id,
-    title,
-    group,
-    outputPath:
-      group.type === "vertical"
-        ? `features/${id}.md`
-        : `layers/${id}.md`,
-    level: "module",
-    dependsOn: [],
-  };
-}
-
-export function makePlan(topics: PlannedTopic[]): DocumentationPlan {
-  return {
-    title: "Test Project Documentation",
-    groups: topics,
-    hierarchy: {
-      id: "root",
-      label: "Root",
-      children: [],
-      outputPath: null,
-    },
-    totalFiles: topics.reduce((sum, t) => sum + t.group.files.length, 0),
-    tsgTopics: [],
-    explorationRequired: true,
-  };
-}
-
 export function makeCLIOptions(overrides?: Partial<CLIOptions>): CLIOptions {
   return {
     source: "/project/src",
@@ -89,44 +54,32 @@ export function makeCLIOptions(overrides?: Partial<CLIOptions>): CLIOptions {
   };
 }
 
-export function makeSuccessfulPage(topic: PlannedTopic): DocumentationPage {
+/**
+ * Create a mock AgentManifest for a successful doc agent run on a group.
+ * Uses the group id as both the subdirectory and filename (agent-chosen structure).
+ */
+export function makeSuccessfulManifest(group: FileGroup): AgentManifest {
   return {
-    topicId: topic.id,
-    title: topic.title,
-    content: `# ${topic.title}\n\n## Overview\nGenerated docs.`,
-    outputPath: topic.outputPath,
-    sections: [
-      {
-        id: "overview",
-        heading: "Overview",
-        content: "Generated docs.",
-        concepts: [],
-        vectorId: undefined,
-      },
-    ],
-    relatedFiles: topic.group.files.map((f) => f.path),
-    crossReferences: [],
-    status: "generated",
-    error: undefined,
+    filesWritten: [`${group.id}/${group.id}.md`],
   };
 }
 
 /**
  * Create a mock DocumentationAgent whose `run` method returns a predefined
- * page for each topic. Optionally makes specific topic IDs fail.
+ * manifest for each group. Optionally makes specific group IDs fail.
  */
 export function makeMockAgent(options?: {
-  failTopicIds?: string[];
+  failGroupIds?: string[];
 }) {
   const runFn = vi.fn(
     async (
-      topic: PlannedTopic,
-      _context: any,
-    ): Promise<DocumentationPage> => {
-      if (options?.failTopicIds?.includes(topic.id)) {
-        throw new Error(`Session failed for "${topic.id}"`);
+      group: FileGroup,
+      _context: GenerationContext,
+    ): Promise<AgentManifest> => {
+      if (options?.failGroupIds?.includes(group.id)) {
+        throw new Error(`Session failed for "${group.id}"`);
       }
-      return makeSuccessfulPage(topic);
+      return makeSuccessfulManifest(group);
     },
   );
   return { run: runFn } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };

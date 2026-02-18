@@ -2,14 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
 const { mockArchRun } = vi.hoisted(() => ({
-  mockDedupRun: vi.fn().mockImplementation(async (pages: any) => pages),
-  mockArchRun: vi.fn().mockResolvedValue("# Architecture\n"),
-}));
-
-vi.mock("../../../src/agents/deduplication-agent.js", () => ({
-  DeduplicationAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockImplementation(async (pages: any) => pages) };
-  }),
+  mockArchRun: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
@@ -24,8 +17,32 @@ vi.mock("../../../src/agents/documentation-agent.js", () => ({
   }),
 }));
 
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
+  }),
+}));
+
 beforeEach(() => {
-  mockArchRun.mockReset().mockResolvedValue("# Architecture\n");
+  mockArchRun.mockReset().mockResolvedValue({ filesWritten: ["architecture.md"] });
 });
 
 import { handleGenerate } from "../../../src/index.js";
@@ -146,7 +163,6 @@ describe("CLI entry point — no files match edge case (T042)", () => {
     );
 
     expect(deps.groupFiles).not.toHaveBeenCalled();
-    expect(deps.createPlan).not.toHaveBeenCalled();
     expect(deps.createOrchestrator).not.toHaveBeenCalled();
     expect(deps.generateDocumentation).not.toHaveBeenCalled();
   });
@@ -267,7 +283,6 @@ describe("CLI entry point — source directory doesn't exist edge case (T043)", 
 
     expect(deps.discoverFiles).not.toHaveBeenCalled();
     expect(deps.groupFiles).not.toHaveBeenCalled();
-    expect(deps.createPlan).not.toHaveBeenCalled();
     expect(deps.createOrchestrator).not.toHaveBeenCalled();
     expect(deps.generateDocumentation).not.toHaveBeenCalled();
   });
@@ -445,7 +460,7 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
     expect(server.close).toHaveBeenCalledTimes(1);
   });
 
-  it("should not call dedup or indexing when server fails to start", async () => {
+  it("should not call indexing when server fails to start", async () => {
     const deps = createMockDeps({
       createOrchestrator: vi.fn().mockRejectedValue(
         new Error("Failed to start OpenCode server: error"),
@@ -457,10 +472,8 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
       deps,
     );
 
-    expect(deps.createDedupIndex).not.toHaveBeenCalled();
     expect(deps.generateTableOfContents).not.toHaveBeenCalled();
     expect(mockArchRun).not.toHaveBeenCalled();
-    expect(deps.generateTopicIndex).not.toHaveBeenCalled();
   });
 
   it("should proceed normally when server starts successfully", async () => {

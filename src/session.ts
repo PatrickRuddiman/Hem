@@ -2,17 +2,14 @@
  * OpenCode session utilities for hemline.
  *
  * Provides the `SessionClient` interface, the shared `promptAndWait()`
- * helper for sending prompts, and Markdown extraction / parsing helpers
- * used by agent classes.
+ * helper for sending prompts, JSON extraction, and manifest parsing
+ * helpers used by agent classes.
  *
  * LLM-specific prompt building and session orchestration have been
  * extracted into dedicated agent classes under `src/agents/`.
  */
 
-import type {
-  PageSection,
-  CrossReference,
-} from "./types.js";
+import type { AgentManifest } from "./types.js";
 import { isAuthExpired, AuthExpiredError } from "./auth.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -202,7 +199,7 @@ export function extractJSON(response: string): string {
 }
 
 /**
- * Parses `relatedFiles` from generated Markdown content.
+ * Extracts `relatedFiles` from generated Markdown content.
  *
  * Looks for the "Source Files" or "Related Files" section and extracts file
  * paths from backtick-quoted entries (e.g., `` `src/user/controller.ts` ``).
@@ -235,58 +232,6 @@ export function parseRelatedFiles(content: string): string[] {
   }
 
   return files;
-}
-
-// ── Section Parsing ─────────────────────────────────────────────────────
-
-/**
- * Parses sections from generated Markdown for dedup analysis.
- *
- * Identifies H2 headings and captures the content between them.
- *
- * @param content - The full Markdown content.
- * @returns An array of `PageSection` objects.
- */
-export function parseSections(content: string): PageSection[] {
-  const sections: PageSection[] = [];
-  const lines = content.split("\n");
-  let currentHeading = "";
-  let currentId = "";
-  let currentLines: string[] = [];
-
-  for (const line of lines) {
-    const headingMatch = line.match(/^##\s+(.+)$/);
-    if (headingMatch) {
-      // Save the previous section (if any)
-      if (currentHeading) {
-        sections.push({
-          id: currentId,
-          heading: currentHeading,
-          content: currentLines.join("\n").trim(),
-          concepts: extractConcepts(currentLines.join("\n")),
-          vectorId: undefined,
-        });
-      }
-      currentHeading = headingMatch[1]!;
-      currentId = toSlug(currentHeading);
-      currentLines = [];
-    } else if (currentHeading) {
-      currentLines.push(line);
-    }
-  }
-
-  // Flush the last section
-  if (currentHeading) {
-    sections.push({
-      id: currentId,
-      heading: currentHeading,
-      content: currentLines.join("\n").trim(),
-      concepts: extractConcepts(currentLines.join("\n")),
-      vectorId: undefined,
-    });
-  }
-
-  return sections;
 }
 
 /**
@@ -324,61 +269,60 @@ export function extractConcepts(content: string): string[] {
   return Array.from(unique);
 }
 
+// ── Agent Manifest Extraction ───────────────────────────────────────────
+
 /**
- * Parses cross-references from the generated Markdown.
+ * Extracts an `AgentManifest` from the LLM response text.
  *
- * Looks for links in the "Related Documentation" or "Cross-References"
- * section and creates `CrossReference` objects from them.
+ * Agents that write files directly return a JSON manifest:
+ *   `{ "filesWritten": ["path1.md", "path2.md"] }`
  *
- * @param content - The full Markdown content.
- * @param fromPageId - The topic ID of the current page.
- * @returns Array of parsed cross-references.
+ * This function extracts the JSON from the response text (which may
+ * contain preamble commentary) and parses it into an `AgentManifest`.
+ *
+ * @param parts - The response parts from `promptAndWait()`.
+ * @returns The parsed `AgentManifest`.
+ * @throws If the response does not contain a valid manifest.
  */
-export function parseCrossReferences(
-  content: string,
-  fromPageId: string,
-): CrossReference[] {
-  const refs: CrossReference[] = [];
-  const lines = content.split("\n");
-  let inSection = false;
+export function extractFilesWritten(
+  parts: Array<{ type: string; text?: string }>,
+): AgentManifest {
+  const textParts = parts.filter(
+    (p): p is { type: "text"; text: string } =>
+      p.type === "text" && typeof p.text === "string",
+  );
 
-  for (const line of lines) {
-    if (/^##\s+(Related Documentation|Cross-References)/i.test(line)) {
-      inSection = true;
-      continue;
-    }
-    if (inSection && /^##\s+/.test(line)) {
-      break;
-    }
-    if (inSection) {
-      // Match markdown links: [Title](path) — description
-      const match = line.match(
-        /\[([^\]]+)\]\(([^)]+)\)\s*(?:—|-)\s*(.*)/,
-      );
-      if (match) {
-        const title = match[1]!;
-        const path = match[2]!;
-        const concept = match[3]!.trim() || title;
+  const raw = textParts.map((p) => p.text).join("\n");
 
-        // Extract anchor if present
-        const anchorMatch = path.match(/#(.+)$/);
-        const anchor = anchorMatch ? `#${anchorMatch[1]}` : "";
-
-        // Derive target page ID from path (e.g., features/user.md → user)
-        // Strip anchor and .md extension first
-        const cleanPath = path.replace(/#.+$/, "").replace(/\.md$/, "");
-        const pathParts = cleanPath.split("/");
-        const toPageId = pathParts[pathParts.length - 1] ?? path;
-
-        refs.push({
-          fromPageId,
-          toPageId,
-          concept,
-          anchor,
-        });
-      }
-    }
+  if (raw.trim().length === 0) {
+    return { filesWritten: [] };
   }
 
-  return refs;
+  const jsonStr = extractJSON(raw);
+
+  try {
+    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
+
+    if (Array.isArray(parsed.filesWritten)) {
+      return {
+        filesWritten: parsed.filesWritten.filter(
+          (f): f is string => typeof f === "string",
+        ),
+      };
+    }
+
+    // Fallback: if the response is a flat array of strings
+    if (Array.isArray(parsed)) {
+      return {
+        filesWritten: (parsed as unknown[]).filter(
+          (f): f is string => typeof f === "string",
+        ),
+      };
+    }
+
+    return { filesWritten: [] };
+  } catch {
+    // JSON parsing failed — return empty manifest
+    return { filesWritten: [] };
+  }
 }

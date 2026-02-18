@@ -144,9 +144,6 @@ export class GroupingAgent {
         verbose(
           `[grouping-agent] Response: ${response.length.toLocaleString()} chars`,
         );
-        verbose(`[grouping-agent] --- LLM output ---`);
-        verbose(response);
-        verbose(`[grouping-agent] --- end ---`);
       }
 
       // 7. Parse JSON

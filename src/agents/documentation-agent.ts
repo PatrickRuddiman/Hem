@@ -1,31 +1,29 @@
 /**
  * LLM-assisted documentation generation agent for hemline.
  *
- * Uses an OpenCode session to generate a documentation page for a
- * single file group. Falls back with an error throw so the caller
- * can mark the page as failed.
+ * Uses an OpenCode session to generate documentation for a single file
+ * group. The agent writes documentation files directly via the edit tool
+ * and returns a JSON manifest of files written.
  *
- * The agent:
- *   1. Builds a structured prompt with template, file paths (NOT contents),
- *      exploration findings, and cross-refs.
- *   2. Sends the prompt to an OpenCode session with `agent: "hemline-doc"`.
- *   3. The LLM reads files via tools (bash, cat, grep) at runtime.
- *   4. Extracts Markdown and parses metadata.
- *   5. Returns a `DocumentationPage` with status "generated".
+ * Architecture (v2):
+ *   - The agent has full autonomy over file naming, structure, and how
+ *     many files to create per group.
+ *   - The agent writes files directly — hemline does NOT write files.
+ *   - If existing docs are provided, the agent merges inline.
+ *   - If troubleshooting-worthy patterns are found, the agent writes
+ *     TSG files inline.
+ *   - The agent returns a JSON manifest: `{ "filesWritten": [...] }`
  */
 
 import {
   promptAndWait,
-  extractMarkdown,
-  parseSections,
-  parseCrossReferences,
-  parseRelatedFiles,
+  extractFilesWritten,
   type SessionClient,
 } from "../session.js";
 import type {
-  PlannedTopic,
+  FileGroup,
   GenerationContext,
-  DocumentationPage,
+  AgentManifest,
   ExplorationFindings,
 } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -34,29 +32,30 @@ import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
 /**
  * An agent that uses an LLM to generate documentation for a single
- * file group (planned topic).
+ * file group. The agent writes files directly and returns a manifest.
  */
 export class DocumentationAgent {
   constructor(private client: SessionClient) {}
 
   /**
-   * Run the full documentation pipeline: prompt → send → parse.
+   * Run the documentation generation pipeline for a single group.
    *
-   * @param topic   - The planned topic to document.
-   * @param context - Shared generation context (includes exploration findings).
+   * @param group   - The file group to document.
+   * @param context - Shared generation context (includes exploration findings,
+   *                  existing docs for merge, destination path).
    * @param verbose - Optional logging callback (writes to stderr).
-   * @returns A `DocumentationPage` with the generated content.
+   * @returns An `AgentManifest` listing the files written.
    * @throws If session creation, prompting, or response extraction fails.
    */
   async run(
-    topic: PlannedTopic,
+    group: FileGroup,
     context: GenerationContext,
     verbose?: (msg: string) => void,
-  ): Promise<DocumentationPage> {
-    const tag = `doc-agent:${topic.outputPath}`;
+  ): Promise<AgentManifest> {
+    const tag = `doc-agent:${group.id}`;
 
     // 1. Build prompt (file contents are NOT embedded — agent reads via tools)
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
     if (verbose) {
       verbose(`[${tag}] Prompt: ${prompt.length.toLocaleString()} chars`);
     }
@@ -67,7 +66,7 @@ export class DocumentationAgent {
     >;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: doc — ${topic.title}` },
+        body: { title: `hemline: doc — ${group.label}` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -84,7 +83,7 @@ export class DocumentationAgent {
         );
       }
       throw new Error(
-        `Failed to create session for topic "${topic.id}": ${String(createResult.error ?? "unknown error")}`,
+        `Failed to create session for group "${group.id}": ${String(createResult.error ?? "unknown error")}`,
       );
     }
 
@@ -101,39 +100,16 @@ export class DocumentationAgent {
       { verbose, agent: "hemline-doc" },
     );
 
-    // 4. Extract Markdown from response
-    const content = extractMarkdown(responseParts);
+    // 4. Extract manifest from response
+    const manifest = extractFilesWritten(responseParts);
 
     if (verbose) {
-      verbose(`[${tag}] Response: ${content.length.toLocaleString()} chars`);
-      verbose(`[${tag}] --- LLM output ---`);
-      verbose(content);
-      verbose(`[${tag}] --- end ---`);
-    }
-
-    if (content.length === 0) {
-      throw new Error(
-        `Empty response received for topic "${topic.id}". The model did not generate any content.`,
+      verbose(
+        `[${tag}] Agent reported ${manifest.filesWritten.length} file(s): ${manifest.filesWritten.join(", ") || "(none)"}`,
       );
     }
 
-    // 5. Parse related files from the generated content
-    const relatedFiles = parseRelatedFiles(content);
-
-    // Build the DocumentationPage
-    const page: DocumentationPage = {
-      topicId: topic.id,
-      title: topic.title,
-      content,
-      outputPath: topic.outputPath,
-      sections: parseSections(content),
-      relatedFiles,
-      crossReferences: parseCrossReferences(content, topic.id),
-      status: "generated",
-      error: undefined,
-    };
-
-    return page;
+    return manifest;
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -235,25 +211,56 @@ export class DocumentationAgent {
   /**
    * Builds the documentation generation prompt.
    *
-   * Contains the template, file path list (NOT file contents), exploration
-   * findings, tool-usage instructions, and cross-reference context.
+   * The agent writes files directly using the edit tool and returns
+   * a JSON manifest of files written. The prompt includes:
+   *   - File group details
+   *   - Quality standards
+   *   - Exploration findings
+   *   - Existing docs for merge context
+   *   - Tool-usage instructions
+   *   - Cross-group context
+   *   - Output manifest format
    */
   static buildPrompt(
-    topic: PlannedTopic,
+    group: FileGroup,
     context: GenerationContext,
   ): string {
     const parts: string[] = [];
     const groupFindings = context.groupFindings;
     const allFindings = context.explorationFindings;
 
-    // 1. System-level instructions (documentation quality standards)
+    // 1. System-level instructions
     parts.push(
-      `You are a documentation agent. Your job is to generate a documentation page that`,
-      `answers the questions the code asks — not merely describe what the code does.`,
+      `You are a documentation agent. Your job is to generate documentation files`,
+      `that answer the questions the code asks — not merely describe what the code does.`,
+      "",
+      `**You write files directly using the edit tool.** Do NOT return Markdown content`,
+      `in your response text. Instead, use the edit tool to create and write files in`,
+      `the destination directory. After writing all files, return a JSON manifest.`,
       "",
     );
 
-    // 2. Quality Standard: Answer Every Question
+    // 2. Where to write files
+    parts.push(
+      "## Destination directory",
+      "",
+      `Write all documentation files under: \`${context.destinationPath}\``,
+      "",
+      `You have full autonomy over:`,
+      `- **File naming**: Choose descriptive kebab-case filenames (e.g., \`user-authentication.md\`)`,
+      `- **Directory structure**: Create subdirectories that make sense for this codebase`,
+      `- **Number of files**: Create as many files as needed to properly document the group`,
+      `- **File structure**: Design each document's heading hierarchy and sections`,
+      "",
+      `Guidelines for file organization:`,
+      `- Choose a directory layout that reflects how the codebase is actually organized`,
+      `- You may use flat files, subdirectories, or nested structures — whatever fits best`,
+      `- **Exception**: Troubleshooting guides MUST go in the \`tsgs/\` subdirectory`,
+      `- Use \`.md\` extension for all files`,
+      "",
+    );
+
+    // 3. Quality standards
     parts.push(
       "## Quality Standard: Answer Every Question",
       "",
@@ -265,188 +272,62 @@ export class DocumentationAgent {
       "For each integration discovered in the exploration findings:",
       "",
       "1. **Use `webfetch` to research answers**: When an integration has an",
-      "   `officialDocsUrl`, fetch that URL to find authoritative answers. Only fetch",
-      "   from official/authoritative sources (official docs sites, GitHub repos).",
-      "2. **Address HOW, not just WHAT**: Do not just note that an integration exists",
-      "   (e.g., \"PostgreSQL is used for data storage\"). Instead, explain HOW to",
-      "   access, query, monitor, and troubleshoot each integration.",
+      "   `officialDocsUrl`, fetch that URL to find authoritative answers.",
+      "2. **Address HOW, not just WHAT**: Explain HOW to access, query, monitor,",
+      "   and troubleshoot each integration.",
       "3. **Answer operational questions**: Every `operationalQuestions` entry for each",
       "   integration MUST be answered in the documentation.",
       "",
-      "### Integration-specific guidance",
-      "",
-      "- **Database integrations** (PostgreSQL, MySQL, MongoDB, etc.):",
-      "    - How to access the database (connection strings, tools, consoles)",
-      "    - Backup procedures and restore workflows",
-      "    - Connectivity troubleshooting (common errors, firewall rules, SSL)",
-      "    - Migration strategy and schema management",
-      "    - Performance monitoring (slow queries, connection pool stats)",
-      "",
-      "- **Monitoring integrations** (Application Insights, Datadog, Prometheus, etc.):",
-      "    - How to access the monitoring dashboard",
-      "    - Useful queries specific to this application's data and metrics",
-      "    - Data retention policies and log rotation",
-      "    - Alert configuration and escalation paths",
-      "    - How to correlate traces across services",
-      "",
-      "- **Secrets / credential management** (Key Vault, Secrets Manager, etc.):",
-      "    - How to rotate secrets and certificates",
-      "    - How to access the secrets management console",
-      "    - What happens when a secret expires",
-      "    - Emergency credential reset procedures",
-      "",
-      "- **Messaging integrations** (Kafka, RabbitMQ, SQS, etc.):",
-      "    - How to monitor queue depth and consumer lag",
-      "    - How to replay failed messages or dead-letter items",
-      "    - Retry semantics and error handling patterns",
-      "    - How to scale consumers",
-      "",
-      "- **Cloud service integrations** (Azure, AWS, GCP, etc.):",
-      "    - How to access the cloud console for this service",
-      "    - How to monitor costs and usage",
-      "    - How to troubleshoot common service failures",
-      "    - How to manage permissions and access control",
-      "",
     );
 
-    // 3. Documentation quality standards
     parts.push("## Documentation quality standards", "");
-    parts.push("You MUST follow these 8 principles:", "");
+    parts.push("You MUST follow these principles:", "");
     parts.push(
       `1. **Answer the questions the code asks**: For every service, integration, or`,
       `   dependency, address the operational and conceptual questions a reader would`,
-      `   naturally ask. Do not just note existence — explain HOW to access, query,`,
-      `   monitor, and troubleshoot.`,
+      `   naturally ask.`,
       "",
-      `2. **WHAT/WHY/HOW structure**: This page is a ${topic.level}-level document.`,
+      `2. **WHAT/WHY/HOW structure**:`,
       `   - Overview pages: convey WHAT the application is and WHY it exists`,
       `   - Module/component pages: convey WHAT it does, WHY it exists, and HOW it works`,
       `   - TSG pages: convey WHAT the problem is, HOW to diagnose, HOW to fix`,
       "",
-      `3. **No verbatim source code (FR-006 / FR-007)**: Follow these rules strictly:`,
-      `   - You MUST NOT embed verbatim project source code. Do NOT copy code from`,
-      `     \`src/\` or equivalent directories into fenced code blocks.`,
-      `   - You MUST reference source files by path link only. Use formats like`,
-      `     \`See [src/orchestrator.ts](src/orchestrator.ts)\` or`,
-      `     \`Defined in src/orchestrator.ts:42\`.`,
-      `   - You MAY include operational commands, queries, and diagnostic scripts`,
-      `     ONLY in TSG pages (pages where the topic level is "tsg"). Non-TSG pages`,
-      `     must NEVER contain executable code blocks.`,
-      `   - If you need to illustrate a concept, describe the pattern in prose rather`,
-      `     than copying code. For example, instead of pasting a function body, write:`,
-      `     "The retry logic in \`src/client.ts:85\` uses exponential backoff with a`,
-      `     maximum of 3 attempts."`,
+      `3. **No verbatim source code (FR-006 / FR-007)**: Reference source files by`,
+      `   path link only. You MAY include operational commands and diagnostic scripts`,
+      `   in TSG pages only.`,
       "",
-      `4. **Google Markdown style guide**: Follow these rules:`,
-      `   - ATX-style headings (\`#\` syntax), never Setext`,
-      `   - Single H1 per page (the document title)`,
-      `   - Informative link titles (e.g., \`[Database configuration](features/database.md)\``,
-      `     not \`[click here](features/database.md)\`)`,
-      `   - 4-space indent for nested lists`,
-      `   - Markdown over HTML — no HTML tags where Markdown suffices`,
-      `   - Document layout: title → introduction → body. Add a table of contents for`,
-      `     documents with 4+ sections`,
-      `   - Prefer short, focused documents over monolithic pages`,
-      `   - Add blank line before and after headings, lists, and code blocks`,
+      `4. **Google Markdown style guide**: ATX-style headings, single H1 per page,`,
+      `   informative link titles, 4-space indent for nested lists, Markdown over HTML.`,
       "",
-      `5. **Mermaid diagrams**: Include diagrams ONLY when complexity warrants them.`,
-      `   Check the exploration findings for \`ComplexitySignal\` entries with a`,
-      `   \`diagramType\` field — generate a diagram ONLY when one is present.`,
-      ``,
-      `   **Diagram types**: Use the Mermaid syntax matching the \`diagramType\` from the`,
-      `   complexity signal:`,
-      `   - \`flowchart\` → use \`flowchart\` or \`graph\` syntax`,
-      `   - \`sequence\` → use \`sequenceDiagram\` syntax`,
-      `   - \`er\` → use \`erDiagram\` syntax`,
-      `   - \`c4\` → use C4 Mermaid extension syntax`,
-      `   - \`state\` → use \`stateDiagram-v2\` syntax`,
-      ``,
-      `   **Every diagram** MUST be accompanied by a prose description explaining what`,
-      `   it depicts — never include a bare diagram without explanation.`,
-      ``,
-      `   **Syntax**: Use Mermaid syntax inside fenced code blocks with the \`\`\`mermaid\`\`\``,
-      `   language tag. Each diagram block must start with \`\`\`\`mermaid\`\` on its own line`,
-      `   and end with \`\`\`\`\`\` on its own line.`,
-      ``,
-      `   **Placement**: Place diagrams in the "Architecture and Design" section of the`,
-      `   page template.`,
-      ``,
-      `   **Do NOT generate diagrams** for simple CRUD endpoints, single-file modules,`,
-      `   or configuration-only files. Only generate diagrams when \`ComplexitySignal\``,
-      `   data in the exploration findings supports it.`,
+      `5. **Mermaid diagrams**: Include only when complexity warrants them (check`,
+      `   exploration findings for \`ComplexitySignal\` entries).`,
       "",
-      `6. **Document style guides (FR-012)**: If style guides or brand guidelines were`,
-      `   found in the exploration findings (\`styleGuides\` array), document each one.`,
-      `   Follow these rules:`,
-      ``,
-      `   - **When \`styleGuides\` are present**: For EACH style guide entry, generate`,
-      `     documentation covering:`,
-      `       - **Purpose**: What the guide governs (coding style, brand identity,`,
-      `         design tokens, linting rules, formatting rules).`,
-      `       - **File location**: Where the configuration or guide file lives in the`,
-      `         codebase (use a path link, e.g., \`[.eslintrc.json](.eslintrc.json)\`).`,
-      `       - **Compliance instructions**: How a developer should follow or configure`,
-      `         the guide — what commands to run, what IDE settings to enable, or what`,
-      `         conventions to observe.`,
-      ``,
-      `   - **Multiple style guides → "Development Standards" section**: When multiple`,
-      `     style guides are found across the codebase, create a dedicated`,
-      `     **"Development Standards"** section in the page that groups and documents`,
-      `     all of them together, rather than scattering references throughout the page.`,
-      ``,
-      `   - **Linter/formatter configs** (type: \`linter\` or \`formatter\`):`,
-      `       - Document what rules are enforced (key rules, not an exhaustive list).`,
-      `       - Document how to run the linting/formatting tool (e.g.,`,
-      `         \`npx eslint .\`, \`npx prettier --check .\`).`,
-      `       - Document how to auto-fix issues (e.g., \`npx eslint --fix .\`,`,
-      `         \`npx prettier --write .\`).`,
-      `       - Note any IDE integration recommendations.`,
-      ``,
-      `   - **Brand assets** (type: \`brand\`):`,
-      `       - Document where the assets are located.`,
-      `       - Document what they contain (logos, color palettes, typography, icons).`,
-      `       - Document usage guidelines if discoverable from the codebase (e.g.,`,
-      `         minimum logo sizes, color usage rules, approved fonts).`,
-      ``,
-      `   - **Design system / design tokens** (type: \`design-system\`):`,
-      `       - Document the token structure (colors, spacing, typography, etc.).`,
-      `       - Document how to consume the tokens in code.`,
-      `       - Document where the canonical source of truth lives.`,
-      ``,
-      `   - **Coding style guides** (type: \`coding-style\`):`,
-      `       - Document the key conventions enforced (naming, indentation, imports).`,
-      `       - Document how the style is enforced (editor config, CI checks, etc.).`,
-      ``,
-      `   - **When NO \`styleGuides\` are in the findings**: Omit the section entirely.`,
-      `     Do NOT generate placeholder content or a "No style guides found" section.`,
+      `6. **Readable structure**: Heading hierarchy, section ordering, and navigation`,
+      `   flow are first-class concerns.`,
       "",
-      `7. **Readable structure**: Heading hierarchy, section ordering, and navigation`,
-      `   flow are first-class concerns. Make the document scannable.`,
-      "",
-      `8. **Cross-references**: Link to related documentation pages using relative paths.`,
-      `   Link to TSG pages from feature pages and back.`,
+      `7. **Cross-references**: Link to related documentation pages using relative paths.`,
       "",
     );
 
-    // 3. Task description
+    // 4. Task description
     parts.push("## Your task", "");
     parts.push("Generate documentation for the following file group.", "");
     parts.push(
-      `**Group**: ${topic.title} (ID: ${topic.group.id})`,
+      `**Group**: ${group.label} (ID: ${group.id})`,
+      `**Group type**: ${group.type} (${group.type === "vertical" ? "feature slice" : "architectural layer"})`,
       `**Files to document**:`,
     );
-    for (const file of topic.group.files) {
+    for (const file of group.files) {
       parts.push(`- \`${file.path}\``);
     }
     parts.push("");
     parts.push(
       `**Source root**: ${context.sourceRoot}`,
-      `**Output path**: \`${topic.outputPath}\``,
-      `**Topic level**: ${topic.level}`,
+      `**Project name**: ${context.projectName}`,
       "",
     );
 
-    // 4. Exploration findings for this group
+    // 5. Exploration findings for this group
     parts.push("## Exploration findings for this group", "");
     if (groupFindings) {
       parts.push(
@@ -461,7 +342,7 @@ export class DocumentationAgent {
       );
     }
 
-    // 5. Cross-group context
+    // 6. Cross-group context
     parts.push("## Cross-group context", "");
     parts.push(
       "Other groups discovered these integrations and dependencies that may relate to",
@@ -471,152 +352,92 @@ export class DocumentationAgent {
     parts.push(
       DocumentationAgent.summarizeCrossGroupFindings(
         allFindings,
-        topic.group.id,
+        group.id,
       ),
     );
     parts.push("");
 
-    // 6. How to work — tool-based exploration instructions
+    // 7. Existing docs (for inline merge)
+    if (context.existingDocs.length > 0) {
+      parts.push("## Existing documentation (merge context)", "");
+      parts.push(
+        "The destination directory already contains these documentation files.",
+        "**Merge strategy**: If an existing doc covers the same topic as what you're",
+        "generating, update/enhance it in place rather than creating a duplicate.",
+        "Preserve accurate existing content; update stale content; add new sections.",
+        "",
+      );
+      for (const doc of context.existingDocs) {
+        parts.push(`### \`${doc.path}\``);
+        // Include first 500 chars of content as context
+        const preview = doc.content.slice(0, 500);
+        parts.push("```markdown");
+        parts.push(preview);
+        if (doc.content.length > 500) {
+          parts.push("... (truncated)");
+        }
+        parts.push("```");
+        parts.push("");
+      }
+    }
+
+    // 8. How to work
     parts.push("## How to work", "");
     parts.push(
       `1. **Read files using tools**: Use the file read tool, grep, or bash commands to`,
       `   read the source files. Do NOT ask me to provide file contents.`,
-      `2. **Answer EVERY question — no exceptions**: Go through the exploration findings`,
-      `   systematically. For EACH question in the \`questions\` array, write an answer in`,
-      `   the documentation. For EACH integration's \`operationalQuestions\`, address every`,
-      `   single one. Use \`webfetch\` to fetch official documentation from the`,
-      `   \`officialDocsUrl\` provided in each integration discovery. Only fetch from`,
-      `   official/authoritative sources (official docs sites, GitHub repos of the`,
-      `   integration). If an integration has no \`officialDocsUrl\`, research the official`,
-      `   docs URL yourself and fetch it. If you cannot find a definitive answer, state`,
-      `   what is known and recommend where to look — but NEVER silently omit a question.`,
-      `3. **Follow the template**: Structure your output according to this template:`,
-      "",
-    );
-    parts.push(context.template);
-    parts.push("");
-    parts.push(
-      `4. **Generate diagrams**: If the exploration findings include complexity signals`,
-      `   with a \`diagramType\` field, generate the suggested Mermaid diagram type using`,
-      `   the matching syntax: \`flowchart\`/\`graph\` for flowcharts, \`sequenceDiagram\``,
-      `   for sequence diagrams, \`erDiagram\` for ER diagrams, C4 extension for C4`,
-      `   diagrams, \`stateDiagram-v2\` for state diagrams. Always include a prose`,
-      `   description before or after the diagram. Place diagrams in the "Architecture`,
-      `   and Design" section. Do NOT generate diagrams for simple CRUD endpoints,`,
-      `   single-file modules, or configuration-only files.`,
-      `5. **Link to related pages**: Use relative paths to link to other documentation`,
+      `2. **Answer EVERY question**: Go through the exploration findings systematically.`,
+      `   Use \`webfetch\` to fetch official documentation URLs.`,
+      `3. **Write files directly**: Use the edit tool to create documentation files in`,
+      `   the destination directory. Do NOT return Markdown in your response text.`,
+      `4. **Generate diagrams**: If exploration findings include complexity signals,`,
+      `   generate Mermaid diagrams.`,
+      `5. **Write TSGs inline**: If you encounter troubleshooting-worthy patterns`,
+      `   (common errors, failure modes, operational issues), write a TSG file in the`,
+      `   \`tsgs/\` subdirectory. This is the ONLY prescribed directory — all other`,
+      `   directory choices are yours.`,
+      `6. **Link to related pages**: Use relative paths to link to other documentation`,
       `   pages listed in the group summaries below.`,
       "",
     );
 
-    // 7. Bidirectional TSG linking instructions (FR-005)
-    const tsgTopics = context.tsgTopics ?? [];
-    if (topic.level === "tsg") {
-      // TSG page → link back to feature/layer pages
-      parts.push("## Bidirectional linking: TSG → Feature/Layer pages", "");
-      parts.push(
-        `This is a **TSG page**. You MUST include a "Related Documentation" section`,
-        `at the bottom that links back to the feature and layer pages whose topics`,
-        `relate to this troubleshooting guide. Use relative paths from \`tsgs/\` to`,
-        `\`features/\` or \`layers/\` (e.g., \`../features/user.md\`,`,
-        `\`../layers/services.md\`).`,
-        "",
-        "Example:",
-        "",
-        "```markdown",
-        "## Related Documentation",
-        "",
-        "- [User Feature](../features/user.md) — the feature that uses this database connection",
-        "- [Services Layer](../layers/services.md) — service layer database patterns",
-        "```",
-        "",
-      );
-
-      // List feature/layer pages the TSG might reference
-      const nonTsgGroups = context.allGroups.filter(
-        (g) => !tsgTopics.some((t) => t.id === g.id),
-      );
-      if (nonTsgGroups.length > 0) {
-        parts.push("**Available feature/layer pages to link back to**:", "");
-        for (const group of nonTsgGroups) {
-          parts.push(`- **${group.label}** (${group.id})`);
-        }
-        parts.push("");
-      }
-    } else if (tsgTopics.length > 0) {
-      // Feature/layer page → link to relevant TSGs
-      parts.push("## Bidirectional linking: Feature/Layer → TSG pages", "");
-      parts.push(
-        `You MUST include a "Troubleshooting" section near the bottom of the page`,
-        `that links to relevant TSG pages. Only link to TSGs that are genuinely`,
-        `related to this feature or layer. Use relative paths from \`${topic.outputPath.split("/")[0]}/\``,
-        `to \`tsgs/\` (e.g., \`../tsgs/database-connectivity.md\`).`,
-        "",
-        "Example:",
-        "",
-        "```markdown",
-        "## Troubleshooting",
-        "",
-        "- [Database Connectivity Issues](../tsgs/database-connectivity.md) — diagnosing",
-        "  connection pool exhaustion and timeout errors",
-        "- [Authentication Failures](../tsgs/authentication-failures.md) — JWT",
-        "  validation and token refresh issues",
-        "```",
-        "",
-        "**Available TSG pages**:",
-        "",
-      );
-      for (const tsg of tsgTopics) {
-        const symptoms =
-          tsg.tsgSymptoms && tsg.tsgSymptoms.length > 0
-            ? ` (symptoms: ${tsg.tsgSymptoms.join("; ")})`
-            : "";
-        parts.push(
-          `- **${tsg.title}** → \`${tsg.outputPath}\`${symptoms}`,
-        );
-      }
-      parts.push("");
-    }
-
-    // 8. Other documentation pages being generated
+    // 9. Other documentation groups
     if (context.allGroups.length > 1) {
       parts.push(
-        "## Other documentation pages being generated",
+        "## Other documentation groups being generated",
         "",
       );
-      for (const group of context.allGroups) {
-        if (group.id !== topic.id) {
+      for (const g of context.allGroups) {
+        if (g.id !== group.id) {
           parts.push(
-            `- **${group.label}** (${group.id}): ${group.files.join(", ")}`,
+            `- **${g.label}** (${g.id}): ${g.files.join(", ")}`,
           );
         }
       }
       parts.push("");
     }
 
-    // 8. Already-completed pages
-    if (context.completedPages.length > 0) {
-      parts.push("## Already completed pages (for context)", "");
-      for (const page of context.completedPages) {
-        parts.push(`- **${page.title}** → \`${page.path}\``);
-      }
-      parts.push("");
-    }
-
-    // 9. Output format
+    // 10. Output format — JSON manifest
     parts.push("## Output format", "");
     parts.push(
-      `Respond with the complete Markdown document. Do NOT wrap in code fences.`,
-      `The document should start with \`# ${topic.title}\` and follow the template structure.`,
+      `After writing all documentation files using the edit tool, respond with ONLY`,
+      `a JSON manifest listing the relative paths of files you wrote (relative to the`,
+      `destination directory):`,
+      "",
+      "```json",
+      `{`,
+      `  "filesWritten": [`,
+      `    "auth/user-authentication.md",`,
+      `    "tsgs/auth-token-expiry.md"`,
+      `  ]`,
+      `}`,
+      "```",
       "",
       "Key rules:",
-      "- Every question from the exploration findings MUST be answered somewhere in the",
-      "  document — either inline in the relevant section or in a dedicated Q&A subsection",
-      "- For each integration, address HOW to access, query, monitor, and troubleshoot —",
-      "  not just that it is configured",
-      "- Use webfetch results from official docs to provide authoritative answers",
-      "- If the answer to a question is unknown, explicitly state that and suggest where",
-      "  to investigate further",
+      "- Write files using the edit tool — do NOT return Markdown in your response",
+      "- The JSON manifest must be the ONLY content in your final response",
+      "- Paths in `filesWritten` must be relative to the destination directory",
+      "- Every file you wrote MUST appear in the manifest",
     );
 
     return parts.join("\n");

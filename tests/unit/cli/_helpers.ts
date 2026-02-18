@@ -11,11 +11,9 @@ import type {
   UserPreferences,
   FileInfo,
   FileGroup,
-  DocumentationPlan,
-  DocumentationPage,
+  GenerationResult,
   ProgressState,
 } from "../../../src/types.js";
-import type { DedupIndex, DuplicateCluster } from "../../../src/dedup.js";
 
 // ── Mock helpers ────────────────────────────────────────────────────────
 
@@ -84,57 +82,24 @@ export function createMockGroups(): FileGroup[] {
   ];
 }
 
-/** Create a mock DocumentationPlan for testing. */
-export function createMockPlan(): DocumentationPlan {
-  const groups = createMockGroups();
-  return {
-    title: "src Documentation",
-    groups: groups.map((g) => ({
-      id: g.id,
-      title: g.label,
-      group: g,
-      outputPath: `features/${g.id}.md`,
-      level: "module" as const,
-      dependsOn: [],
-    })),
-    hierarchy: {
-      id: "root",
-      label: "src Documentation",
-      children: [],
-      outputPath: null,
-    },
-    totalFiles: 2,
-  };
-}
-
-/** Create mock DocumentationPage results (all successful). */
-export function createMockPages(): DocumentationPage[] {
+/** Create mock GenerationResult results (all successful). */
+export function createMockResults(): GenerationResult[] {
   return [
     {
-      topicId: "other",
-      title: "Other",
-      content: "# Other\n\nDocumentation...",
-      outputPath: "features/other.md",
-      sections: [],
-      relatedFiles: ["index.ts", "utils.ts"],
-      crossReferences: [],
+      groupId: "other",
+      filesWritten: ["features/other.md"],
       status: "generated",
       error: undefined,
     },
   ];
 }
 
-/** Create mock DocumentationPage results with some failures. */
-export function createMockPagesWithFailure(): DocumentationPage[] {
+/** Create mock GenerationResult results with some failures. */
+export function createMockResultsWithFailure(): GenerationResult[] {
   return [
     {
-      topicId: "other",
-      title: "Other",
-      content: "",
-      outputPath: "features/other.md",
-      sections: [],
-      relatedFiles: [],
-      crossReferences: [],
+      groupId: "other",
+      filesWritten: [],
       status: "failed",
       error: "Generation timed out",
     },
@@ -154,16 +119,6 @@ export function createMockDashboard() {
   return {
     updateState: vi.fn(),
     waitUntilExit: vi.fn().mockResolvedValue(undefined),
-  };
-}
-
-/** Create a mock DedupIndex for testing. */
-export function createMockDedupIndex(): DedupIndex {
-  return {
-    index: {} as any,
-    tempDir: "/tmp/hemline-dedup-test",
-    addItem: vi.fn().mockResolvedValue(undefined),
-    query: vi.fn().mockResolvedValue([]),
   };
 }
 
@@ -200,20 +155,18 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     checkSourceExists: vi.fn().mockResolvedValue(undefined),
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
-    createPlan: vi.fn().mockReturnValue(createMockPlan()),
     createOrchestrator: vi.fn().mockResolvedValue(createMockOrchestrator()),
-    generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPages(), explorationFindings: [], existingDocs: [] }),
-    runMergePhase: vi.fn().mockImplementation(async (_agent: any, pages: any) => pages),
+    generateDocumentation: vi.fn().mockResolvedValue({
+      results: createMockResults(),
+      explorationFindings: [],
+      existingDocs: [],
+    }),
     renderDashboard: vi.fn().mockReturnValue(createMockDashboard()),
-    createDedupIndex: vi.fn().mockResolvedValue(createMockDedupIndex()),
-    embedSections: vi.fn().mockResolvedValue(undefined),
-    findDuplicates: vi.fn().mockResolvedValue([]),
-    cleanupIndex: vi.fn().mockResolvedValue(undefined),
     generateTableOfContents: vi.fn().mockReturnValue("# TOC\n"),
     writeTableOfContents: vi.fn().mockResolvedValue(undefined),
     writeArchitectureOverview: vi.fn().mockResolvedValue(undefined),
-    generateTopicIndex: vi.fn().mockReturnValue("# Topic Index\n"),
-    writeTopicIndex: vi.fn().mockResolvedValue(undefined),
+    scanDocFiles: vi.fn().mockResolvedValue(["features/other.md"]),
+    ensureDestinationDir: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 
@@ -236,10 +189,7 @@ export type {
   UserPreferences,
   FileInfo,
   FileGroup,
-  DocumentationPlan,
-  DocumentationPage,
+  GenerationResult,
   ProgressState,
-  DedupIndex,
-  DuplicateCluster,
   Dependencies,
 };

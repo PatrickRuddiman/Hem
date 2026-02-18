@@ -5,19 +5,17 @@ import {
 } from "../../../src/orchestrator.js";
 import { AuthExpiredError } from "../../../src/auth.js";
 import type {
-  DocumentationPage,
-  PlannedTopic,
   ExplorationFindings,
   FileGroup,
+  GenerationContext,
+  AgentManifest,
 } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import type { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
 import {
   makeGroup,
-  makeTopic,
-  makePlan,
   makeCLIOptions,
-  makeSuccessfulPage,
+  makeSuccessfulManifest,
   makeMockAgent,
   makeExplorationFindings,
   makeMockExplorationAgent,
@@ -47,15 +45,13 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     it("returns findings for all groups on success", async () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const plan = makePlan([topic1, topic2]);
+      const groups = [group1, group2];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
       const findings = await runExploration(
         explorationAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
@@ -66,14 +62,14 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       expect(explorationAgent.run).toHaveBeenCalledTimes(2);
     });
 
-    it("returns empty array when plan has no groups", async () => {
-      const plan = makePlan([]);
+    it("returns empty array when groups is empty", async () => {
+      const groups: FileGroup[] = [];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
       const findings = await runExploration(
         explorationAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
@@ -86,10 +82,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
       const group3 = makeGroup("product", "Product", "vertical", ["product.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const topic3 = makeTopic("product", "Product", group3);
-      const plan = makePlan([topic1, topic2, topic3]);
+      const groups = [group1, group2, group3];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent({
         failGroupIds: ["order"],
@@ -97,7 +90,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       const findings = await runExploration(
         explorationAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
@@ -109,9 +102,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     it("does not abort when explorations fail — logs warnings instead", async () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const plan = makePlan([topic1, topic2]);
+      const groups = [group1, group2];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent({
         failGroupIds: ["order"],
@@ -119,7 +110,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       const findings = await runExploration(
         explorationAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
@@ -135,12 +126,11 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("emits exploration phase with explorationStatuses", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       expect(progressUpdates[0]).toMatchObject({
         phase: "exploration",
@@ -155,12 +145,11 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("emits 'generating' status during exploration", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       const generatingUpdate = progressUpdates.find((u) =>
         u.explorationStatuses?.some((s) => s.status === "generating"),
@@ -170,12 +159,11 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("emits 'completed' status after successful exploration", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       const completedUpdate = progressUpdates.find((u) =>
         u.explorationStatuses?.some((s) => s.status === "completed"),
@@ -185,14 +173,13 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("emits 'failed' status for failed explorations", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent({
         failGroupIds: ["user"],
       });
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       const failedUpdate = progressUpdates.find((u) =>
         u.explorationStatuses?.some((s) => s.status === "failed"),
@@ -201,11 +188,9 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     });
 
     it("respects concurrency limit for exploration", async () => {
-      const groups = ["a", "b", "c", "d", "e", "f"].map((id) => {
-        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
-        return makeTopic(id, id.toUpperCase(), g);
-      });
-      const plan = makePlan(groups);
+      const groups = ["a", "b", "c", "d", "e", "f"].map((id) =>
+        makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]),
+      );
       const opts = makeCLIOptions({ concurrency: 2 });
 
       let active = 0;
@@ -228,7 +213,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       const findings = await runExploration(
         explorationAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
@@ -240,12 +225,11 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("passes sourceRoot from resolved options.source to agent", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions({ source: "/my/project/src" });
       const explorationAgent = makeMockExplorationAgent();
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       const sourceRoot = explorationAgent.run.mock.calls[0]![1];
       expect(sourceRoot).toBe("/my/project/src");
@@ -254,13 +238,11 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     it("passes allGroups summaries to each agent call for cross-group awareness", async () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const plan = makePlan([topic1, topic2]);
+      const groups = [group1, group2];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       const allGroupsArg = explorationAgent.run.mock.calls[0]![2] as Array<{
         id: string;
@@ -274,20 +256,18 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("passes the group object to agent.run", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
-      await runExploration(explorationAgent, plan, opts, onProgress);
+      await runExploration(explorationAgent, groups, opts, onProgress);
 
       expect(explorationAgent.run.mock.calls[0]![0]).toBe(group);
     });
 
     it("re-throws AuthExpiredError immediately", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
 
       const explorationAgent = {
@@ -297,14 +277,13 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       } as unknown as ExplorationAgent & { run: ReturnType<typeof vi.fn> };
 
       await expect(
-        runExploration(explorationAgent, plan, opts, onProgress),
+        runExploration(explorationAgent, groups, opts, onProgress),
       ).rejects.toThrow(AuthExpiredError);
     });
 
     it("preserves providerName on re-thrown AuthExpiredError", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
 
       const explorationAgent = {
@@ -315,7 +294,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       let caughtError: AuthExpiredError | undefined;
       try {
-        await runExploration(explorationAgent, plan, opts, onProgress);
+        await runExploration(explorationAgent, groups, opts, onProgress);
       } catch (err) {
         caughtError = err as AuthExpiredError;
       }
@@ -327,9 +306,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     it("handles all explorations failing gracefully", async () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const plan = makePlan([topic1, topic2]);
+      const groups = [group1, group2];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent({
         failGroupIds: ["user", "order"],
@@ -337,7 +314,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       const findings = await runExploration(
         explorationAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
@@ -356,8 +333,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
   describe("generateDocumentation with exploration agent (Phase A + B)", () => {
     it("runs exploration before documentation when exploration agent is provided", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
       const explorationAgent = makeMockExplorationAgent();
@@ -367,21 +343,19 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
         callOrder.push("explore");
         return makeExplorationFindings("user");
       });
-      docAgent.run.mockImplementation(async (topic: PlannedTopic) => {
+      docAgent.run.mockImplementation(async (group: FileGroup) => {
         callOrder.push("document");
-        return makeSuccessfulPage(topic);
+        return makeSuccessfulManifest(group);
       });
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
       );
 
-      // Exploration must run before any documentation (including TSG topics
-      // that enrichPlanWithTSGs adds from exploration findings).
       expect(callOrder[0]).toBe("explore");
       expect(callOrder.slice(1).every((c) => c === "document")).toBe(true);
       expect(callOrder.length).toBeGreaterThanOrEqual(2);
@@ -389,15 +363,14 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("passes explorationFindings array to GenerationContext", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
       const explorationAgent = makeMockExplorationAgent();
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
@@ -412,16 +385,14 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     it("passes groupFindings for the specific group in context", async () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const plan = makePlan([topic1, topic2]);
+      const groups = [group1, group2];
       const opts = makeCLIOptions({ concurrency: 1 });
       const docAgent = makeMockAgent();
       const explorationAgent = makeMockExplorationAgent();
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
@@ -441,9 +412,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
     it("sets groupFindings to undefined when no findings exist for a group", async () => {
       const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
       const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
-      const topic1 = makeTopic("user", "User", group1);
-      const topic2 = makeTopic("order", "Order", group2);
-      const plan = makePlan([topic1, topic2]);
+      const groups = [group1, group2];
       const opts = makeCLIOptions({ concurrency: 1 });
       const docAgent = makeMockAgent();
 
@@ -454,7 +423,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
@@ -470,24 +439,23 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("proceeds with documentation even when all explorations fail", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
       const explorationAgent = makeMockExplorationAgent({
         failGroupIds: ["user"],
       });
 
-      const { pages: result } = await generateDocumentation(
+      const { results } = await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
       );
 
-      expect(result).toHaveLength(1);
-      expect(result[0]!.status).toBe("generated");
+      expect(results).toHaveLength(1);
+      expect(results[0]!.status).toBe("generated");
 
       // Context should have empty explorationFindings
       const context = docAgent.run.mock.calls[0]![1] as any;
@@ -497,15 +465,14 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("emits exploration phase progress before generation phase", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
       const explorationAgent = makeMockExplorationAgent();
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
@@ -525,12 +492,11 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("skips exploration phase when no exploration agent is provided", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
 
-      await generateDocumentation(docAgent, plan, opts, onProgress);
+      await generateDocumentation(docAgent, groups, opts, onProgress);
 
       // No exploration phase should be emitted
       const explorationPhase = progressUpdates.find(
@@ -545,43 +511,36 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("populates existingDocs as empty array in context", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
 
-      await generateDocumentation(docAgent, plan, opts, onProgress);
+      await generateDocumentation(docAgent, groups, opts, onProgress);
 
       const context = docAgent.run.mock.calls[0]![1] as any;
       expect(context.existingDocs).toEqual([]);
     });
 
     it("multiple groups each get correct exploration findings in parallel", async () => {
-      const groups = ["a", "b", "c"].map((id) => {
-        const g = makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]);
-        return makeTopic(id, id.toUpperCase(), g);
-      });
-      const plan = makePlan(groups);
+      const groups = ["a", "b", "c"].map((id) =>
+        makeGroup(id, id.toUpperCase(), "vertical", [`${id}.ts`]),
+      );
       const opts = makeCLIOptions({ concurrency: 3 });
 
-      const findings = groups.map((t) => makeExplorationFindings(t.group.id));
+      const findings = groups.map((g) => makeExplorationFindings(g.id));
       const explorationAgent = makeMockExplorationAgent({ findings });
       const docAgent = makeMockAgent();
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
       );
 
-      // 3 module topics + TSG topics derived from exploration findings
-      expect(docAgent.run).toHaveBeenCalledTimes(
-        docAgent.run.mock.calls.length,
-      );
-      // At minimum the 3 module groups must be generated
-      expect(docAgent.run.mock.calls.length).toBeGreaterThanOrEqual(3);
+      // All 3 groups must be generated
+      expect(docAgent.run).toHaveBeenCalledTimes(3);
 
       // Each doc agent call should receive the full allFindings
       for (const call of docAgent.run.mock.calls) {
@@ -592,8 +551,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("propagates AuthExpiredError from exploration phase", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
 
@@ -606,7 +564,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       await expect(
         generateDocumentation(
           docAgent,
-          plan,
+          groups,
           opts,
           onProgress,
           explorationAgent,
@@ -619,8 +577,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("documentation retry uses same groupContext with findings", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const explorationAgent = makeMockExplorationAgent();
 
@@ -629,10 +586,10 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       const docAgent = {
         run: vi.fn(
           async (
-            topic: PlannedTopic,
-            context: any,
-          ): Promise<DocumentationPage> => {
-            if (topic.id === "user") {
+            group: FileGroup,
+            context: GenerationContext,
+          ): Promise<AgentManifest> => {
+            if (group.id === "user") {
               userCallCount++;
               contextSnapshots.push({
                 explorationFindings: [...context.explorationFindings],
@@ -642,25 +599,24 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
                 throw new Error("transient failure");
               }
             }
-            return makeSuccessfulPage(topic);
+            return makeSuccessfulManifest(group);
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      const { pages: result } = await generateDocumentation(
+      const { results } = await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
       );
 
-      // Result includes the "user" module page plus any TSG topics
-      expect(result.length).toBeGreaterThanOrEqual(1);
-      const userPage = result.find((p) => p.topicId === "user");
-      expect(userPage).toBeDefined();
-      expect(userPage!.status).toBe("generated");
-      // "user" topic: 1 failure + 1 retry = 2 calls for "user"
+      expect(results.length).toBeGreaterThanOrEqual(1);
+      const userResult = results.find((r) => r.groupId === "user");
+      expect(userResult).toBeDefined();
+      expect(userResult!.status).toBe("generated");
+      // "user" group: 1 failure + 1 retry = 2 calls for "user"
       expect(userCallCount).toBe(2);
 
       // Both attempts for "user" should have the same findings
@@ -672,8 +628,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
     it("handles exploration with verbose logging", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions({ verbose: true });
       const docAgent = makeMockAgent();
       const explorationAgent = makeMockExplorationAgent();
@@ -684,15 +639,16 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
 
       await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
         explorationAgent,
       );
 
       const stderrCalls = stderrSpy.mock.calls.map((c) => String(c[0]));
-      expect(stderrCalls.some((c) => c.includes("Phase A"))).toBe(true);
-      expect(stderrCalls.some((c) => c.includes("Phase B"))).toBe(true);
+      // Check that exploration and documentation phases are logged
+      expect(stderrCalls.some((c) => c.includes("Exploration"))).toBe(true);
+      expect(stderrCalls.some((c) => c.includes("Documentation"))).toBe(true);
 
       stderrSpy.mockRestore();
     });
@@ -703,50 +659,47 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
   describe("backward compatibility (no exploration agent)", () => {
     it("works identically to original when no exploration agent given", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
 
-      const { pages: result } = await generateDocumentation(
+      const { results } = await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
 
-      expect(result).toHaveLength(1);
-      expect(result[0]!.status).toBe("generated");
-      expect(result[0]!.topicId).toBe("user");
+      expect(results).toHaveLength(1);
+      expect(results[0]!.status).toBe("generated");
+      expect(results[0]!.groupId).toBe("user");
     });
 
     it("still handles retry logic without exploration agent", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
-      const docAgent = makeMockAgent({ failTopicIds: ["user"] });
+      const docAgent = makeMockAgent({ failGroupIds: ["user"] });
 
-      const { pages: result } = await generateDocumentation(
+      const { results } = await generateDocumentation(
         docAgent,
-        plan,
+        groups,
         opts,
         onProgress,
       );
 
-      expect(result).toHaveLength(1);
-      expect(result[0]!.status).toBe("failed");
+      expect(results).toHaveLength(1);
+      expect(results[0]!.status).toBe("failed");
       expect(docAgent.run).toHaveBeenCalledTimes(2);
     });
 
     it("still emits generation phase progress without exploration", async () => {
       const group = makeGroup("user", "User", "vertical", ["user.ts"]);
-      const topic = makeTopic("user", "User", group);
-      const plan = makePlan([topic]);
+      const groups = [group];
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
 
-      await generateDocumentation(docAgent, plan, opts, onProgress);
+      await generateDocumentation(docAgent, groups, opts, onProgress);
 
       const generationPhase = progressUpdates.find(
         (u) => u.phase === "generation",

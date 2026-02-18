@@ -108,9 +108,6 @@ export class ExplorationAgent {
       verbose(
         `[${tag}] Response: ${response.length.toLocaleString()} chars`,
       );
-      verbose(`[${tag}] --- LLM output ---`);
-      verbose(response);
-      verbose(`[${tag}] --- end ---`);
     }
 
     // 5. Parse JSON response

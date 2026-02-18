@@ -2,7 +2,6 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import type { SessionClient } from "../../../src/session.js";
 import type {
-  PlannedTopic,
   GenerationContext,
   FileGroup,
   FileInfo,
@@ -17,10 +16,10 @@ import type {
  * Tests for src/agents/documentation-agent.ts
  *
  * Covers:
- *   - buildPrompt: prompt construction from topic and context (no file contents)
+ *   - buildPrompt: prompt construction from FileGroup and GenerationContext
  *   - formatFindings: exploration findings formatting
  *   - summarizeCrossGroupFindings: cross-group context summarization
- *   - run(): full pipeline with mock client
+ *   - run(): full pipeline with mock client (returns AgentManifest)
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -35,25 +34,14 @@ function makeFile(path: string, absolutePath?: string): FileInfo {
   };
 }
 
-function makeGroup(files: FileInfo[]): FileGroup {
+function makeGroup(overrides?: Partial<FileGroup>): FileGroup {
+  const files = overrides?.files ?? [makeFile("auth.ts"), makeFile("user.ts")];
   return {
-    id: "test-group",
-    label: "Test Group",
-    type: "vertical",
+    id: overrides?.id ?? "test-group",
+    label: overrides?.label ?? "Test Group",
+    type: overrides?.type ?? "vertical",
     files,
-    directory: "src",
-  };
-}
-
-function makeTopic(overrides?: Partial<PlannedTopic>): PlannedTopic {
-  const files = overrides?.group?.files ?? [makeFile("auth.ts"), makeFile("user.ts")];
-  return {
-    id: overrides?.id ?? "test-topic",
-    title: overrides?.title ?? "Authentication",
-    group: overrides?.group ?? makeGroup(files),
-    outputPath: overrides?.outputPath ?? "features/auth.md",
-    level: overrides?.level ?? "module",
-    dependsOn: overrides?.dependsOn ?? [],
+    directory: overrides?.directory ?? "src",
   };
 }
 
@@ -73,15 +61,13 @@ function makeContext(overrides?: Partial<GenerationContext>): GenerationContext 
   return {
     projectName: overrides?.projectName ?? "my-project",
     sourceRoot: overrides?.sourceRoot ?? "/project/src",
+    destinationPath: overrides?.destinationPath ?? "/project/docs",
     allGroups: overrides?.allGroups ?? [
-      { id: "test-topic", label: "Authentication", files: ["auth.ts", "user.ts"] },
+      { id: "test-group", label: "Test Group", files: ["auth.ts", "user.ts"] },
     ],
-    completedPages: overrides?.completedPages ?? [],
-    template: overrides?.template ?? "# {title}\n\n## Overview\n\n## Related Files\n\n## Architecture\n\n## Concepts\n\n## Cross-References",
     explorationFindings: overrides?.explorationFindings ?? [],
     groupFindings: overrides?.groupFindings,
     existingDocs: overrides?.existingDocs ?? [],
-    tsgTopics: overrides?.tsgTopics,
   };
 }
 
@@ -115,7 +101,7 @@ function makeClient(overrides?: {
               parts: overrides?.responseParts ?? [
                 {
                   type: "text",
-                  text: "# Authentication\n\n## Overview\n\nAuth overview.\n\n## Related Files\n\n- `auth.ts` — Auth module\n\n## Architecture\n\nArchitecture details.\n\n## Concepts\n\nKey concepts.\n\n## Cross-References\n\n[User](./user.md) — User management",
+                  text: '{ "filesWritten": ["auth/test-group.md"] }',
                 },
               ],
             },
@@ -351,30 +337,30 @@ describe("DocumentationAgent.summarizeCrossGroupFindings", () => {
 
 describe("DocumentationAgent.buildPrompt", () => {
   it("should include documentation agent role in the prompt", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("documentation agent");
-    expect(prompt).toContain("answers the questions the code asks");
+    expect(prompt).toContain("answer the questions the code asks");
   });
 
-  it("should include topic title and group ID", () => {
-    const topic = makeTopic({ title: "User Management" });
+  it("should include group label and group ID", () => {
+    const group = makeGroup({ label: "User Management" });
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("User Management");
     expect(prompt).toContain("test-group");
   });
 
   it("should include file paths but NOT file contents", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     // File paths should be listed
     expect(prompt).toContain("`auth.ts`");
@@ -384,38 +370,38 @@ describe("DocumentationAgent.buildPrompt", () => {
   });
 
   it("should include source root", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext({ sourceRoot: "/home/dev/project" });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("**Source root**: /home/dev/project");
   });
 
-  it("should include topic level", () => {
-    const topic = makeTopic({ level: "overview" });
+  it("should include group type", () => {
+    const group = makeGroup({ type: "vertical" });
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("**Topic level**: overview");
+    expect(prompt).toContain("**Group type**: vertical");
+    expect(prompt).toContain("feature slice");
   });
 
-  it("should include the template", () => {
-    const topic = makeTopic();
-    const context = makeContext({ template: "# CUSTOM TEMPLATE\n## Section" });
+  it("should include destination path", () => {
+    const group = makeGroup();
+    const context = makeContext({ destinationPath: "/project/output/docs" });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("# CUSTOM TEMPLATE");
-    expect(prompt).toContain("## Section");
+    expect(prompt).toContain("/project/output/docs");
   });
 
   it("should include documentation quality standards", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("## Documentation quality standards");
     expect(prompt).toContain("Answer the questions the code asks");
@@ -427,10 +413,10 @@ describe("DocumentationAgent.buildPrompt", () => {
   });
 
   it("should include tool-based exploration instructions", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("## How to work");
     expect(prompt).toContain("Read files using tools");
@@ -439,7 +425,7 @@ describe("DocumentationAgent.buildPrompt", () => {
   });
 
   it("should include exploration findings when present", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const findings = makeFindings({
       summary: "Auth module uses JWT tokens.",
       questions: [
@@ -452,7 +438,7 @@ describe("DocumentationAgent.buildPrompt", () => {
     });
     const context = makeContext({ groupFindings: findings });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("## Exploration findings for this group");
     expect(prompt).toContain("Auth module uses JWT tokens.");
@@ -460,17 +446,17 @@ describe("DocumentationAgent.buildPrompt", () => {
   });
 
   it("should show fallback message when no group findings available", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext({ groupFindings: undefined });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("No exploration findings available");
     expect(prompt).toContain("Use tools to read and analyze");
   });
 
   it("should include cross-group context from all findings", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext({
       explorationFindings: [
         makeFindings({ groupId: "test-group", summary: "Current group" }),
@@ -489,7 +475,7 @@ describe("DocumentationAgent.buildPrompt", () => {
       ],
     });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("## Cross-group context");
     expect(prompt).toContain("db-group");
@@ -497,93 +483,85 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(prompt).toContain("PostgreSQL");
   });
 
-  it("should include other documentation pages when multiple groups exist", () => {
-    const topic = makeTopic({ id: "auth-topic" });
+  it("should include other documentation groups when multiple groups exist", () => {
+    const group = makeGroup({ id: "auth-group" });
     const context = makeContext({
       allGroups: [
-        { id: "auth-topic", label: "Auth", files: ["auth.ts"] },
-        { id: "user-topic", label: "User", files: ["user.ts", "profile.ts"] },
+        { id: "auth-group", label: "Auth", files: ["auth.ts"] },
+        { id: "user-group", label: "User", files: ["user.ts", "profile.ts"] },
       ],
     });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("Other documentation pages being generated");
+    expect(prompt).toContain("Other documentation groups being generated");
     expect(prompt).toContain("User");
     expect(prompt).toContain("user.ts, profile.ts");
   });
 
-  it("should omit other-pages section when only one group exists", () => {
-    const topic = makeTopic();
+  it("should omit other-groups section when only one group exists", () => {
+    const group = makeGroup();
     const context = makeContext({
-      allGroups: [{ id: "test-topic", label: "Auth", files: ["auth.ts"] }],
+      allGroups: [{ id: "test-group", label: "Test Group", files: ["auth.ts"] }],
     });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).not.toContain("Other documentation pages being generated");
+    expect(prompt).not.toContain("Other documentation groups being generated");
   });
 
-  it("should include completed pages when available", () => {
-    const topic = makeTopic();
+  it("should include existing docs when available", () => {
+    const group = makeGroup();
     const context = makeContext({
-      completedPages: [
-        { id: "user", title: "User Management", path: "features/user.md" },
+      existingDocs: [
+        { path: "features/user.md", content: "# User Management\n\nExisting content." },
       ],
     });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("Already completed pages");
-    expect(prompt).toContain("User Management");
+    expect(prompt).toContain("Existing documentation (merge context)");
     expect(prompt).toContain("features/user.md");
+    expect(prompt).toContain("# User Management");
   });
 
-  it("should omit completed pages section when none exist", () => {
-    const topic = makeTopic();
-    const context = makeContext({ completedPages: [] });
+  it("should omit existing docs section when none exist", () => {
+    const group = makeGroup();
+    const context = makeContext({ existingDocs: [] });
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).not.toContain("Already completed pages");
+    expect(prompt).not.toContain("Existing documentation (merge context)");
   });
 
-  it("should include output path in task section", () => {
-    const topic = makeTopic({ outputPath: "modules/auth.md" });
+  it("should include destination directory instructions", () => {
+    const group = makeGroup();
+    const context = makeContext({ destinationPath: "/project/docs" });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("## Destination directory");
+    expect(prompt).toContain("/project/docs");
+  });
+
+  it("should include output format instructions for JSON manifest", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("modules/auth.md");
-  });
-
-  it("should include output format instructions", () => {
-    const topic = makeTopic({ title: "Auth Module" });
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("## Output format");
-    expect(prompt).toContain("Do NOT wrap in code fences");
-    expect(prompt).toContain("# Auth Module");
-  });
-
-  it("should reference topic level in WHAT/WHY/HOW section", () => {
-    const topic = makeTopic({ level: "tsg" });
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("tsg-level document");
+    expect(prompt).toContain("filesWritten");
+    expect(prompt).toContain("JSON manifest");
   });
 
   // ── Quality Standard: Answer Every Question (T014) ──────────────────
 
   it("should include the 'Answer Every Question' quality standard section", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("## Quality Standard: Answer Every Question");
     expect(prompt).toContain("every question from the exploration findings");
@@ -592,273 +570,61 @@ describe("DocumentationAgent.buildPrompt", () => {
   });
 
   it("should instruct use of webfetch with officialDocsUrl for integration research", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("Use `webfetch` to research answers");
     expect(prompt).toContain("`officialDocsUrl`");
-    expect(prompt).toContain("official/authoritative sources");
   });
 
   it("should instruct addressing HOW not just WHAT for integrations", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("Address HOW, not just WHAT");
-    expect(prompt).toContain("HOW to");
-    expect(prompt).toContain("access, query, monitor, and troubleshoot");
+    expect(prompt).toContain("access, query, monitor,");
   });
 
   it("should instruct answering every operationalQuestions entry", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("Answer operational questions");
     expect(prompt).toContain("`operationalQuestions` entry");
   });
 
-  it("should include database integration guidance", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Database integrations");
-    expect(prompt).toContain("connection strings");
-    expect(prompt).toContain("Backup procedures");
-    expect(prompt).toContain("Connectivity troubleshooting");
-  });
-
-  it("should include monitoring integration guidance", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Monitoring integrations");
-    expect(prompt).toContain("monitoring dashboard");
-    expect(prompt).toContain("Useful queries specific to this application");
-    expect(prompt).toContain("Data retention");
-  });
-
-  it("should include secrets management guidance", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Secrets / credential management");
-    expect(prompt).toContain("rotate secrets");
-    expect(prompt).toContain("secret expires");
-  });
-
-  it("should include messaging integration guidance", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Messaging integrations");
-    expect(prompt).toContain("queue depth");
-    expect(prompt).toContain("replay failed messages");
-    expect(prompt).toContain("Retry semantics");
-  });
-
-  it("should include cloud service integration guidance", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Cloud service integrations");
-    expect(prompt).toContain("cloud console");
-    expect(prompt).toContain("monitor costs");
-  });
-
-  it("should include enhanced 'How to work' step 2 with webfetch and officialDocsUrl", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Answer EVERY question — no exceptions");
-    expect(prompt).toContain("`officialDocsUrl`");
-    expect(prompt).toContain("NEVER silently omit a question");
-  });
-
   // ── FR-006 / FR-007: No verbatim source code (T017) ─────────────────
 
   it("should include FR-006/FR-007 prohibition label in principle 3", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("No verbatim source code (FR-006 / FR-007)");
-    expect(prompt).toContain("Follow these rules strictly");
   });
 
-  it("should prohibit embedding verbatim project source code (FR-006)", () => {
-    const topic = makeTopic();
+  it("should include Google Markdown style guide in quality standards", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("MUST NOT embed verbatim project source code");
-    expect(prompt).toContain("Do NOT copy code from");
-    expect(prompt).toContain("`src/` or equivalent directories into fenced code blocks");
-  });
-
-  it("should require source file references by path link only (FR-007)", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("MUST reference source files by path link only");
-    expect(prompt).toContain("See [src/orchestrator.ts](src/orchestrator.ts)");
-    expect(prompt).toContain("Defined in src/orchestrator.ts:42");
-  });
-
-  it("should allow operational commands only in TSG pages", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("MAY include operational commands, queries, and diagnostic scripts");
-    expect(prompt).toContain('ONLY in TSG pages (pages where the topic level is "tsg")');
-    expect(prompt).toContain("Non-TSG pages");
-    expect(prompt).toContain("NEVER contain executable code blocks");
-  });
-
-  it("should instruct prose-based concept illustration instead of code copying", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("describe the pattern in prose rather");
-    expect(prompt).toContain("than copying code");
-    expect(prompt).toContain("instead of pasting a function body");
-  });
-
-  it("should include output format key rules for answering questions", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Key rules:");
-    expect(prompt).toContain("Every question from the exploration findings MUST be answered");
-    expect(prompt).toContain("address HOW to access, query, monitor, and troubleshoot");
-    expect(prompt).toContain("webfetch results from official docs");
-  });
-
-  // ── Google Markdown Style Guide (T026 / FR-010) ────────────────────
-
-  it("should include Google Markdown style guide as quality standard #4", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("4. **Google Markdown style guide**: Follow these rules:");
-  });
-
-  it("should require ATX-style headings only", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
+    expect(prompt).toContain("Google Markdown style guide");
     expect(prompt).toContain("ATX-style headings");
-    expect(prompt).toContain("`#` syntax");
-    expect(prompt).toContain("never Setext");
-  });
-
-  it("should require single H1 per page", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Single H1 per page");
-    expect(prompt).toContain("the document title");
-  });
-
-  it("should require informative link titles with example", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Informative link titles");
-    expect(prompt).toContain("[Database configuration](features/database.md)");
-    expect(prompt).toContain("[click here](features/database.md)");
-  });
-
-  it("should require 4-space indent for nested lists", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("4-space indent for nested lists");
-  });
-
-  it("should require Markdown over HTML", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Markdown over HTML");
-    expect(prompt).toContain("no HTML tags where Markdown suffices");
-  });
-
-  it("should require document layout with TOC for 4+ sections", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Document layout: title");
-    expect(prompt).toContain("introduction");
-    expect(prompt).toContain("body");
-    expect(prompt).toContain("table of contents");
-    expect(prompt).toContain("4+ sections");
-  });
-
-  it("should require short focused documents over monolithic pages", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("short, focused documents over monolithic pages");
-  });
-
-  it("should require blank lines before and after headings, lists, and code blocks", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("blank line before and after headings, lists, and code blocks");
   });
 
   it("should place Google style guide section before Mermaid diagrams section", () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     const styleGuideIdx = prompt.indexOf("Google Markdown style guide");
     const mermaidIdx = prompt.indexOf("Mermaid diagrams");
@@ -867,495 +633,59 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(styleGuideIdx).toBeLessThan(mermaidIdx);
   });
 
-  // ── Mermaid Diagrams (T030 / US6 / FR-011) ────────────────────────────
-
-  it("should instruct checking ComplexitySignal.diagramType before generating diagrams", () => {
-    const topic = makeTopic();
+  it("should include Mermaid diagram instructions", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("`ComplexitySignal`");
-    expect(prompt).toContain("`diagramType`");
-    expect(prompt).toContain("generate a diagram ONLY when one is present");
+    expect(prompt).toContain("Mermaid diagrams");
+    expect(prompt).toContain("ComplexitySignal");
   });
 
-  it("should list all five diagram types with correct Mermaid syntax", () => {
-    const topic = makeTopic();
+  it("should include diagram instructions in 'How to work'", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("`flowchart` → use `flowchart` or `graph` syntax");
-    expect(prompt).toContain("`sequence` → use `sequenceDiagram` syntax");
-    expect(prompt).toContain("`er` → use `erDiagram` syntax");
-    expect(prompt).toContain("`c4` → use C4 Mermaid extension syntax");
-    expect(prompt).toContain("`state` → use `stateDiagram-v2` syntax");
-  });
-
-  it("should require prose description accompanying every diagram", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Every diagram** MUST be accompanied by a prose description");
-    expect(prompt).toContain("never include a bare diagram without explanation");
-  });
-
-  it("should require diagrams be placed in the Architecture and Design section", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain('Place diagrams in the "Architecture and Design" section');
-  });
-
-  it("should prohibit diagrams for simple CRUD, single-file modules, and config-only files", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Do NOT generate diagrams");
-    expect(prompt).toContain("simple CRUD endpoints");
-    expect(prompt).toContain("single-file modules");
-    expect(prompt).toContain("configuration-only files");
-  });
-
-  it("should require fenced mermaid code blocks with correct syntax", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("fenced code blocks with the ```mermaid```");
-    expect(prompt).toContain("```mermaid`` on its own line");
-    expect(prompt).toContain("`````` on its own line");
-  });
-
-  it("should include diagram type mapping in the quality standards section", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    // Verify the diagram type instructions appear within quality standard #5
-    const standardIdx = prompt.indexOf("5. **Mermaid diagrams**");
-    const nextStandardIdx = prompt.indexOf("6. **Document style guides (FR-012)**");
-    expect(standardIdx).toBeGreaterThan(-1);
-    expect(nextStandardIdx).toBeGreaterThan(-1);
-
-    const section = prompt.slice(standardIdx, nextStandardIdx);
-    expect(section).toContain("Diagram types");
-    expect(section).toContain("`flowchart`");
-    expect(section).toContain("`sequenceDiagram`");
-    expect(section).toContain("`erDiagram`");
-    expect(section).toContain("`stateDiagram-v2`");
-  });
-
-  it("should include diagram instructions in 'How to work' step 4", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
     const howToWorkIdx = prompt.indexOf("## How to work");
     expect(howToWorkIdx).toBeGreaterThan(-1);
 
     const howToWork = prompt.slice(howToWorkIdx);
     expect(howToWork).toContain("Generate diagrams");
-    expect(howToWork).toContain("`diagramType`");
-    expect(howToWork).toContain("`sequenceDiagram`");
-    expect(howToWork).toContain("`erDiagram`");
-    expect(howToWork).toContain("`stateDiagram-v2`");
-    expect(howToWork).toContain('"Architecture');
-    expect(howToWork).toContain('Design"');
-    expect(howToWork).toContain("simple CRUD endpoints");
   });
 
-  it("should only generate diagrams when ComplexitySignal data supports it", () => {
-    const topic = makeTopic();
+  it("should include instructions to write files directly via edit tool", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("Only generate diagrams when `ComplexitySignal`");
-    expect(prompt).toContain("data in the exploration findings supports it");
+    expect(prompt).toContain("write files directly using the edit tool");
+    expect(prompt).toContain("Write files directly");
   });
 
-  // ── Style Guide Documentation (T037 / US7 / FR-012) ────────────────────
-
-  it("should include FR-012 label in quality standard #6", () => {
-    const topic = makeTopic();
+  it("should include file autonomy instructions", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("6. **Document style guides (FR-012)**");
+    expect(prompt).toContain("full autonomy");
+    expect(prompt).toContain("File naming");
+    expect(prompt).toContain("Directory structure");
+    expect(prompt).toContain("Number of files");
   });
 
-  it("should instruct documenting purpose, file location, and compliance for each style guide", () => {
-    const topic = makeTopic();
+  it("should include TSG inline writing instructions", () => {
+    const group = makeGroup();
     const context = makeContext();
 
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
+    const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("**Purpose**");
-    expect(prompt).toContain("**File location**");
-    expect(prompt).toContain("**Compliance instructions**");
-  });
-
-  it("should instruct creating a 'Development Standards' section for multiple style guides", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain('**"Development Standards"** section');
-    expect(prompt).toContain("Multiple style guides");
-  });
-
-  it("should include linter/formatter config documentation instructions", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Linter/formatter configs");
-    expect(prompt).toContain("`linter` or `formatter`");
-    expect(prompt).toContain("what rules are enforced");
-    expect(prompt).toContain("how to run the linting/formatting tool");
-    expect(prompt).toContain("`npx eslint .`");
-    expect(prompt).toContain("`npx prettier --check .`");
-    expect(prompt).toContain("auto-fix issues");
-    expect(prompt).toContain("IDE integration");
-  });
-
-  it("should include brand assets documentation instructions", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Brand assets");
-    expect(prompt).toContain("`brand`");
-    expect(prompt).toContain("logos, color palettes, typography, icons");
-    expect(prompt).toContain("usage guidelines");
-  });
-
-  it("should include design system / design tokens documentation instructions", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Design system / design tokens");
-    expect(prompt).toContain("`design-system`");
-    expect(prompt).toContain("token structure");
-    expect(prompt).toContain("how to consume the tokens");
-    expect(prompt).toContain("canonical source of truth");
-  });
-
-  it("should include coding style guide documentation instructions", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("Coding style guides");
-    expect(prompt).toContain("`coding-style`");
-    expect(prompt).toContain("key conventions enforced");
-    expect(prompt).toContain("how the style is enforced");
-  });
-
-  it("should instruct omitting style guide section when no styleGuides are in findings", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("NO `styleGuides` are in the findings");
-    expect(prompt).toContain("Omit the section entirely");
-    expect(prompt).toContain("Do NOT generate placeholder content");
-  });
-
-  it("should place style guide instructions between Mermaid diagrams and readable structure standards", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    const styleGuideIdx = prompt.indexOf("Document style guides (FR-012)");
-    const mermaidIdx = prompt.indexOf("5. **Mermaid diagrams**");
-    const readableIdx = prompt.indexOf("7. **Readable structure**");
-    expect(styleGuideIdx).toBeGreaterThan(-1);
-    expect(mermaidIdx).toBeGreaterThan(-1);
-    expect(readableIdx).toBeGreaterThan(-1);
-    expect(mermaidIdx).toBeLessThan(styleGuideIdx);
-    expect(styleGuideIdx).toBeLessThan(readableIdx);
-  });
-
-  it("should reference the styleGuides array from exploration findings", () => {
-    const topic = makeTopic();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    const standard6 = prompt.slice(
-      prompt.indexOf("6. **Document style guides (FR-012)**"),
-      prompt.indexOf("7. **Readable structure**"),
-    );
-    expect(standard6).toContain("`styleGuides`");
-    expect(standard6).toContain("exploration findings");
-  });
-
-  // ── Bidirectional TSG linking (T023 / FR-005) ──────────────────────
-
-  it("should include TSG linking section for feature pages when tsgTopics exist", () => {
-    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
-    const tsgTopic = makeTopic({
-      id: "database-connectivity",
-      title: "Database Connectivity Issues",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    tsgTopic.tsgSymptoms = ["Connection timeout", "Pool exhaustion"];
-    const context = makeContext({ tsgTopics: [tsgTopic] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("## Bidirectional linking: Feature/Layer → TSG pages");
-    expect(prompt).toContain("Troubleshooting");
-    expect(prompt).toContain("../tsgs/database-connectivity.md");
-  });
-
-  it("should list all available TSG pages with symptoms for feature pages", () => {
-    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
-    const tsg1 = makeTopic({
-      id: "db-conn",
-      title: "Database Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    tsg1.tsgSymptoms = ["Connection refused", "Timeout errors"];
-    const tsg2 = makeTopic({
-      id: "auth-fail",
-      title: "Authentication Failures",
-      outputPath: "tsgs/authentication-failures.md",
-      level: "tsg",
-    });
-    tsg2.tsgSymptoms = ["JWT expired"];
-    const context = makeContext({ tsgTopics: [tsg1, tsg2] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("**Database Connectivity**");
-    expect(prompt).toContain("tsgs/database-connectivity.md");
-    expect(prompt).toContain("Connection refused; Timeout errors");
-    expect(prompt).toContain("**Authentication Failures**");
-    expect(prompt).toContain("tsgs/authentication-failures.md");
-    expect(prompt).toContain("JWT expired");
-  });
-
-  it("should not include TSG linking section when tsgTopics is empty", () => {
-    const topic = makeTopic({ level: "module" });
-    const context = makeContext({ tsgTopics: [] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).not.toContain("Bidirectional linking");
-  });
-
-  it("should not include TSG linking section when tsgTopics is undefined", () => {
-    const topic = makeTopic({ level: "module" });
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).not.toContain("Bidirectional linking");
-  });
-
-  it("should include TSG → Feature/Layer linking section for TSG pages", () => {
-    const topic = makeTopic({
-      id: "db-conn",
-      title: "Database Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const context = makeContext({
-      allGroups: [
-        { id: "db-conn", label: "Database Connectivity", files: [] },
-        { id: "user-feature", label: "User Feature", files: ["user.ts"] },
-        { id: "services-layer", label: "Services Layer", files: ["services.ts"] },
-      ],
-    });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("## Bidirectional linking: TSG → Feature/Layer pages");
-    expect(prompt).toContain("Related Documentation");
-    expect(prompt).toContain("../features/user.md");
-    expect(prompt).toContain("../layers/services.md");
-  });
-
-  it("should list available feature/layer pages for TSG pages (excluding TSG groups)", () => {
-    const topic = makeTopic({
-      id: "auth-fail",
-      title: "Authentication Failures",
-      outputPath: "tsgs/authentication-failures.md",
-      level: "tsg",
-    });
-    const tsgTopic = makeTopic({
-      id: "auth-fail",
-      title: "Authentication Failures",
-      outputPath: "tsgs/authentication-failures.md",
-      level: "tsg",
-    });
-    const context = makeContext({
-      allGroups: [
-        { id: "auth-fail", label: "Authentication Failures", files: [] },
-        { id: "user-feature", label: "User Feature", files: ["user.ts"] },
-      ],
-      tsgTopics: [tsgTopic],
-    });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("**Available feature/layer pages to link back to**");
-    expect(prompt).toContain("**User Feature**");
-    // The TSG's own group should be filtered out
-    expect(prompt).not.toContain("**Authentication Failures** (auth-fail)");
-  });
-
-  it("should use relative path from features/ to tsgs/ in example", () => {
-    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
-    const tsg = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const context = makeContext({ tsgTopics: [tsg] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("../tsgs/database-connectivity.md");
-  });
-
-  it("should use relative path from tsgs/ to features/ in example for TSG pages", () => {
-    const topic = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("../features/user.md");
-    expect(prompt).toContain("../layers/services.md");
-  });
-
-  it("should include TSG symptoms in the available TSG list", () => {
-    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
-    const tsg = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    tsg.tsgSymptoms = ["Timeout", "Connection refused"];
-    const context = makeContext({ tsgTopics: [tsg] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("symptoms: Timeout; Connection refused");
-  });
-
-  it("should not include symptoms when tsgSymptoms is empty", () => {
-    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
-    const tsg = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    tsg.tsgSymptoms = [];
-    const context = makeContext({ tsgTopics: [tsg] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).not.toContain("symptoms:");
-  });
-
-  it("should include the relative path prefix for feature pages in TSG link instruction", () => {
-    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
-    const tsg = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const context = makeContext({ tsgTopics: [tsg] });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("`features/`");
-    expect(prompt).toContain("`tsgs/`");
-  });
-
-  it("should instruct TSG pages to link back with relative paths", () => {
-    const topic = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    expect(prompt).toContain("relative paths from `tsgs/`");
-    expect(prompt).toContain("`features/`");
-    expect(prompt).toContain("`layers/`");
-  });
-
-  it("should not show feature/layer listing for TSG when all groups are TSGs", () => {
-    const topic = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const tsgTopic1 = makeTopic({
-      id: "db-conn",
-      title: "DB Connectivity",
-      outputPath: "tsgs/database-connectivity.md",
-      level: "tsg",
-    });
-    const tsgTopic2 = makeTopic({
-      id: "auth-fail",
-      title: "Auth Failures",
-      outputPath: "tsgs/auth-failures.md",
-      level: "tsg",
-    });
-    const context = makeContext({
-      allGroups: [
-        { id: "db-conn", label: "DB Connectivity", files: [] },
-        { id: "auth-fail", label: "Auth Failures", files: [] },
-      ],
-      tsgTopics: [tsgTopic1, tsgTopic2],
-    });
-
-    const prompt = DocumentationAgent.buildPrompt(topic, context);
-
-    // The section header should still appear (it always shows for TSG pages),
-    // but no available feature/layer pages should be listed
-    expect(prompt).toContain("## Bidirectional linking: TSG → Feature/Layer pages");
-    expect(prompt).not.toContain("**Available feature/layer pages to link back to**");
+    expect(prompt).toContain("Write TSGs inline");
+    expect(prompt).toContain("tsgs/");
   });
 });
 
@@ -1366,11 +696,11 @@ describe("DocumentationAgent.run", () => {
     vi.restoreAllMocks();
   });
 
-  it("should create a session with the topic title", async () => {
-    const topic = makeTopic();
+  it("should create a session with the group label", async () => {
+    const group = makeGroup({ label: "Authentication" });
     const client = makeClient();
 
-    await new DocumentationAgent(client).run(topic, makeContext());
+    await new DocumentationAgent(client).run(group, makeContext());
 
     expect(client.session.create).toHaveBeenCalledWith({
       body: { title: "hemline: doc — Authentication" },
@@ -1378,10 +708,10 @@ describe("DocumentationAgent.run", () => {
   });
 
   it("should send a prompt to the session", async () => {
-    const topic = makeTopic();
+    const group = makeGroup({ label: "Authentication" });
     const client = makeClient();
 
-    await new DocumentationAgent(client).run(topic, makeContext());
+    await new DocumentationAgent(client).run(group, makeContext());
 
     expect(client.session.prompt).toHaveBeenCalledTimes(1);
     const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
@@ -1390,137 +720,95 @@ describe("DocumentationAgent.run", () => {
   });
 
   it("should pass agent: 'hemline-doc' to promptAndWait", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient();
 
-    await new DocumentationAgent(client).run(topic, makeContext());
+    await new DocumentationAgent(client).run(group, makeContext());
 
     const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
     expect(call.body.agent).toBe("hemline-doc");
   });
 
-  it("should NOT read file contents from disk", async () => {
-    const topic = makeTopic();
+  it("should NOT embed file contents in the prompt", async () => {
+    const group = makeGroup();
     const client = makeClient();
 
     // The prompt should NOT contain file content — only paths
-    const prompt = DocumentationAgent.buildPrompt(topic, makeContext());
+    const prompt = DocumentationAgent.buildPrompt(group, makeContext());
     expect(prompt).not.toContain("## Source Files");
     expect(prompt).not.toContain("```\nexport ");
 
     // run() should succeed without needing real files on disk
-    const page = await new DocumentationAgent(client).run(topic, makeContext());
-    expect(page.status).toBe("generated");
+    const result = await new DocumentationAgent(client).run(group, makeContext());
+    expect(result.filesWritten).toBeDefined();
   });
 
-  it("should return a DocumentationPage with correct fields", async () => {
-    const topic = makeTopic();
-    const client = makeClient();
-
-    const page = await new DocumentationAgent(client).run(topic, makeContext());
-
-    expect(page.topicId).toBe("test-topic");
-    expect(page.title).toBe("Authentication");
-    expect(page.outputPath).toBe("features/auth.md");
-    expect(page.status).toBe("generated");
-    expect(page.error).toBeUndefined();
-    expect(page.content.length).toBeGreaterThan(0);
-  });
-
-  it("should parse sections from the response", async () => {
-    const topic = makeTopic();
+  it("should return an AgentManifest with filesWritten", async () => {
+    const group = makeGroup();
     const client = makeClient({
       responseParts: [
-        { type: "text", text: "# Title\n\n## Overview\n\nSome overview.\n\n## Details\n\nSome details." },
+        {
+          type: "text",
+          text: '{ "filesWritten": ["auth/test-group.md", "tsgs/test-troubleshooting.md"] }',
+        },
       ],
     });
 
-    const page = await new DocumentationAgent(client).run(topic, makeContext());
+    const manifest = await new DocumentationAgent(client).run(group, makeContext());
 
-    expect(page.sections.length).toBeGreaterThanOrEqual(2);
-    expect(page.sections[0]!.heading).toBe("Overview");
-    expect(page.sections[1]!.heading).toBe("Details");
+    expect(manifest.filesWritten).toEqual(["auth/test-group.md", "tsgs/test-troubleshooting.md"]);
   });
 
-  it("should parse related files from the response", async () => {
-    const topic = makeTopic();
+  it("should return empty filesWritten for empty response", async () => {
+    const group = makeGroup();
     const client = makeClient({
-      responseParts: [
-        { type: "text", text: "# Auth\n\n## Related Files\n\n- `auth.ts` — Auth module\n- `user.ts` — User module\n\n## Other\n\nContent." },
-      ],
+      responseParts: [{ type: "text", text: "" }],
     });
 
-    const page = await new DocumentationAgent(client).run(topic, makeContext());
+    const manifest = await new DocumentationAgent(client).run(group, makeContext());
 
-    expect(page.relatedFiles).toContain("auth.ts");
-    expect(page.relatedFiles).toContain("user.ts");
-  });
-
-  it("should parse cross-references from the response", async () => {
-    const topic = makeTopic();
-    const client = makeClient({
-      responseParts: [
-        { type: "text", text: "# Auth\n\n## Overview\n\nContent.\n\n## Cross-References\n\n[User Module](./user.md) — User management" },
-      ],
-    });
-
-    const page = await new DocumentationAgent(client).run(topic, makeContext());
-
-    expect(page.crossReferences.length).toBeGreaterThanOrEqual(1);
-    expect(page.crossReferences[0]!.fromPageId).toBe("test-topic");
-    expect(page.crossReferences[0]!.concept).toBe("User management");
+    expect(manifest.filesWritten).toEqual([]);
   });
 
   it("should throw when session creation fails with error", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient({
       createResult: { data: undefined, error: "API error" },
     });
 
     await expect(
-      new DocumentationAgent(client).run(topic, makeContext()),
+      new DocumentationAgent(client).run(group, makeContext()),
     ).rejects.toThrow("Failed to create session");
   });
 
   it("should throw when session creation throws", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient({
       createError: new Error("Network failure"),
     });
 
     await expect(
-      new DocumentationAgent(client).run(topic, makeContext()),
+      new DocumentationAgent(client).run(group, makeContext()),
     ).rejects.toThrow("Network failure");
   });
 
   it("should throw when prompt fails", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient({
       promptError: new Error("Prompt timeout"),
     });
 
     await expect(
-      new DocumentationAgent(client).run(topic, makeContext()),
+      new DocumentationAgent(client).run(group, makeContext()),
     ).rejects.toThrow("Prompt timeout");
   });
 
-  it("should throw on empty response", async () => {
-    const topic = makeTopic();
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "" }],
-    });
-
-    await expect(
-      new DocumentationAgent(client).run(topic, makeContext()),
-    ).rejects.toThrow("Empty response");
-  });
-
   it("should call verbose callback when provided", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient();
     const verbose = vi.fn();
 
-    await new DocumentationAgent(client).run(topic, makeContext(), verbose);
+    await new DocumentationAgent(client).run(group, makeContext(), verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -1529,21 +817,21 @@ describe("DocumentationAgent.run", () => {
   });
 
   it("should handle response with non-text parts gracefully", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient({
       responseParts: [
         { type: "image", text: undefined },
-        { type: "text", text: "# Auth\n\n## Overview\n\nReal content here." },
+        { type: "text", text: '{ "filesWritten": ["auth/overview.md"] }' },
       ],
     });
 
-    const page = await new DocumentationAgent(client).run(topic, makeContext());
+    const manifest = await new DocumentationAgent(client).run(group, makeContext());
 
-    expect(page.content).toContain("Real content here.");
+    expect(manifest.filesWritten).toContain("auth/overview.md");
   });
 
   it("should include exploration findings in the prompt when present in context", async () => {
-    const topic = makeTopic();
+    const group = makeGroup();
     const client = makeClient();
     const findings = makeFindings({
       summary: "Handles JWT-based auth.",
@@ -1557,11 +845,27 @@ describe("DocumentationAgent.run", () => {
     });
     const context = makeContext({ groupFindings: findings });
 
-    await new DocumentationAgent(client).run(topic, context);
+    await new DocumentationAgent(client).run(group, context);
 
     const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
     const promptText = call.body.parts[0].text;
     expect(promptText).toContain("Handles JWT-based auth.");
     expect(promptText).toContain("How are tokens refreshed?");
+  });
+
+  it("should extract filesWritten from JSON in fenced code block", async () => {
+    const group = makeGroup();
+    const client = makeClient({
+      responseParts: [
+        {
+          type: "text",
+          text: 'Here is the manifest:\n```json\n{ "filesWritten": ["infra/services.md"] }\n```',
+        },
+      ],
+    });
+
+    const manifest = await new DocumentationAgent(client).run(group, makeContext());
+
+    expect(manifest.filesWritten).toEqual(["infra/services.md"]);
   });
 });

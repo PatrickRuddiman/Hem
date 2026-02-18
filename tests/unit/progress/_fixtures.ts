@@ -70,7 +70,6 @@ export function createProgressState(
     totalPages: 0,
     groupStatuses: [],
     explorationStatuses: [],
-    dedupResult: undefined,
     indexFiles: [],
     completedSessions: 0,
     failedSessions: 0,
@@ -83,32 +82,27 @@ export function createProgressState(
 
 export const sampleGroupStatuses: GroupStatus[] = [
   {
-    topicId: "user-feature",
-    outputPath: "features/user.md",
+    groupId: "user-feature",
     label: "UserController, UserService, UserModel",
     status: "completed",
   },
   {
-    topicId: "order-feature",
-    outputPath: "features/order.md",
+    groupId: "order-feature",
     label: "OrderController, OrderService",
     status: "completed",
   },
   {
-    topicId: "services-layer",
-    outputPath: "layers/services.md",
+    groupId: "services-layer",
     label: "Generating...",
     status: "generating",
   },
   {
-    topicId: "notification-feature",
-    outputPath: "features/notification.md",
+    groupId: "notification-feature",
     label: "NotificationService",
     status: "queued",
   },
   {
-    topicId: "payment-feature",
-    outputPath: "features/payment.md",
+    groupId: "payment-feature",
     label: "PaymentController",
     status: "failed",
   },
@@ -116,32 +110,27 @@ export const sampleGroupStatuses: GroupStatus[] = [
 
 export const sampleExplorationStatuses: GroupStatus[] = [
   {
-    topicId: "user-feature",
-    outputPath: "features/user.md",
+    groupId: "user-feature",
     label: "User Feature",
     status: "completed",
   },
   {
-    topicId: "order-feature",
-    outputPath: "features/order.md",
+    groupId: "order-feature",
     label: "Order Feature",
     status: "completed",
   },
   {
-    topicId: "services-layer",
-    outputPath: "layers/services.md",
+    groupId: "services-layer",
     label: "Services Layer",
     status: "generating",
   },
   {
-    topicId: "notification-feature",
-    outputPath: "features/notification.md",
+    groupId: "notification-feature",
     label: "Notification Feature",
     status: "queued",
   },
   {
-    topicId: "payment-feature",
-    outputPath: "features/payment.md",
+    groupId: "payment-feature",
     label: "Payment Feature",
     status: "failed",
   },
