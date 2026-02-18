@@ -16,7 +16,7 @@
  *   7. If --api-key → inject via injectApiKey()
  *   8. detectAuthState()
  *   9. If no credentials and no model override → handleFirstRun()
- *  10. Pipeline: discovery → grouping → planning → generation → dedup → indexing → complete
+ *  10. Pipeline: discovery → grouping → planning → generation → merge → dedup → indexing → complete
  *
  * Reference: FR-001, FR-022a, contracts/cli-interface.md lines 7-33, 36-41,
  *            193-215, plan.md lines 93-134, 141-152.
@@ -57,7 +57,8 @@ import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ArchitectureAgent } from "./agents/architecture-agent.js";
 import { DeduplicationAgent } from "./agents/deduplication-agent.js";
 import { createPlan } from "./planner.js";
-import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
+import { createOrchestrator, generateDocumentation, runMergePhase, getExitCode } from "./orchestrator.js";
+import { MergeAgent } from "./agents/merge-agent.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
@@ -107,6 +108,7 @@ export interface Dependencies {
   createPlan: typeof createPlan;
   createOrchestrator: typeof createOrchestrator;
   generateDocumentation: typeof generateDocumentation;
+  runMergePhase: typeof runMergePhase;
   renderDashboard: (initialState: ProgressState, verbose?: boolean) => ReturnType<typeof renderDashboard>;
   createDedupIndex: typeof createDedupIndex;
   embedSections: typeof embedSections;
@@ -137,6 +139,7 @@ export const defaultDeps: Dependencies = {
   createPlan,
   createOrchestrator,
   generateDocumentation,
+  runMergePhase,
   renderDashboard,
   createDedupIndex,
   embedSections,
@@ -482,7 +485,42 @@ export async function handleGenerate(
       pages = genResult.pages;
       explorationFindings = genResult.explorationFindings;
 
-      // ── Step 10e: Dedup phase ──────────────────────────────────────────
+      // ── Step 10e: Merge phase (conditional) ────────────────────────────
+      // If the destination directory already contains documentation, run the
+      // MergeAgent to decide how to combine existing and generated content.
+      // Only runs when existing docs are present. Merge failures are non-fatal
+      // — if the merge fails, we keep the generated content as-is.
+      // Reference: FR-008, FR-009, spec.md US4, plan.md Phase 6.
+      if (genResult.existingDocs.length > 0) {
+        try {
+          const mergeAgent = new MergeAgent(orchestrator.client as any);
+          pages = await deps.runMergePhase(
+            mergeAgent,
+            pages,
+            genResult.existingDocs,
+            absoluteDestination,
+            resolve(cliOptions.source),
+            cliOptions.concurrency,
+            (partial) => updateState(partial),
+            verboseLog,
+          );
+        } catch (mergeError: unknown) {
+          // T046: Auth expiry during merge — propagate immediately.
+          if (mergeError instanceof AuthExpiredError) {
+            throw mergeError;
+          }
+          // Merge is best-effort — log a warning but don't fail the run.
+          const mergeMessage =
+            mergeError instanceof Error
+              ? mergeError.message
+              : String(mergeError);
+          updateState({
+            warnings: [`Merge phase failed: ${mergeMessage}`],
+          });
+        }
+      }
+
+      // ── Step 10f: Dedup phase (Phase 7) ────────────────────────────────
       // Post-generation deduplication pass: detect duplicated concepts across
       // pages and consolidate with cross-reference links. This is a P2 quality
       // enhancement — if it fails, we log a warning and continue (docs are
@@ -533,7 +571,7 @@ export async function handleGenerate(
         });
       }
 
-      // ── Step 10f: Indexing phase ──────────────────────────────────────
+      // ── Step 10g: Indexing phase (Phase 8) ─────────────────────────────
       // Generate structural navigation documents: index.md, architecture.md,
       // topic-index.md. These tie all generated pages into a coherent hierarchy.
       // If indexing fails, log a warning but still report success for the
@@ -586,7 +624,7 @@ export async function handleGenerate(
       await orchestrator.shutdown();
     }
 
-    // ── Step 10g: Complete phase ───────────────────────────────────────
+    // ── Step 10h: Complete phase ──────────────────────────────────────
     const completedAt = Date.now();
     const failedPages = pages.filter((p) => p.status === "failed");
     const warnings = failedPages.map(

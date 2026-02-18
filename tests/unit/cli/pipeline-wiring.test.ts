@@ -137,7 +137,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         }),
         generateDocumentation: vi.fn().mockImplementation(async () => {
           callOrder.push("generateDocumentation");
-          return { pages: createMockPages(), explorationFindings: [] };
+          return { pages: createMockPages(), explorationFindings: [], existingDocs: [] };
         }),
         createDedupIndex: vi.fn().mockImplementation(async () => {
           callOrder.push("createDedupIndex");
@@ -281,7 +281,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   describe("exit codes", () => {
     it("should not set exitCode when all pages succeed (exit code 0)", async () => {
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPages(), explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPages(), explorationFindings: [], existingDocs: [] }),
       });
 
       await handleGenerate(
@@ -295,7 +295,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
 
     it("should set exitCode to 2 when all pages fail", async () => {
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPagesWithFailure(), explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPagesWithFailure(), explorationFindings: [], existingDocs: [] }),
       });
 
       await handleGenerate(
@@ -322,7 +322,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         },
       ];
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: mixedPages, explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mixedPages, explorationFindings: [], existingDocs: [] }),
       });
 
       await handleGenerate(
@@ -475,7 +475,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
     it("should include failure warnings in the complete state update", async () => {
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPagesWithFailure(), explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPagesWithFailure(), explorationFindings: [], existingDocs: [] }),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 

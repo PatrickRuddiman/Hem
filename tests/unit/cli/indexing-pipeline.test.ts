@@ -126,7 +126,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     it("should call generateTableOfContents with plan and pages", async () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [], existingDocs: [] }),
       });
 
       await handleGenerate(
@@ -169,7 +169,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
         createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [], existingDocs: [] }),
       });
 
       await handleGenerate(
@@ -208,7 +208,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     it("should call generateTopicIndex with pages", async () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [], existingDocs: [] }),
       });
 
       await handleGenerate(
