@@ -1,11 +1,15 @@
 import { describe, it, expect } from "vitest";
 import type {
+  AgentPermissionConfig,
   AuthState,
   CLIOptions,
+  CodeQuestion,
+  ComplexitySignal,
   ConnectedProvider,
   CrossReference,
   DocumentationPage,
   DocumentationPlan,
+  ExplorationFindings,
   FileGroup,
   FileInfo,
   FreeModelInfo,
@@ -13,10 +17,14 @@ import type {
   GenerationSession,
   GroupStatus,
   HierarchyNode,
+  IntegrationDiscovery,
+  MergeDecision,
   ModelSelection,
   PageSection,
   PlannedTopic,
   ProgressState,
+  StyleGuideReference,
+  TSGPage,
   UserPreferences,
 } from "../../src/types.js";
 
@@ -411,5 +419,311 @@ describe("types", () => {
     };
     expect(opts.model).toBe("anthropic/claude-sonnet-4");
     expect(opts.apiKey).toBe("sk-ant-xxx");
+  });
+
+  // ── CodeQuestion ─────────────────────────────────────────────────
+
+  it("should accept a valid CodeQuestion", () => {
+    const q: CodeQuestion = {
+      question: "Where is the telemetry data stored?",
+      context: "Call to `AddApplicationInsights()` in `startup.ts:42`",
+      category: "operational",
+      suggestedSource: "Azure Application Insights docs",
+    };
+    expect(q.category).toBe("operational");
+  });
+
+  it("should accept CodeQuestion without suggestedSource", () => {
+    const q: CodeQuestion = {
+      question: "Why is retry logic custom?",
+      context: "Retry loop in orchestrator.ts:120",
+      category: "architectural",
+    };
+    expect(q.suggestedSource).toBeUndefined();
+  });
+
+  it("should accept all CodeQuestion category values", () => {
+    const categories: CodeQuestion["category"][] = [
+      "operational",
+      "conceptual",
+      "architectural",
+      "troubleshooting",
+    ];
+    expect(categories).toHaveLength(4);
+  });
+
+  // ── IntegrationDiscovery ─────────────────────────────────────────
+
+  it("should accept a valid IntegrationDiscovery", () => {
+    const discovery: IntegrationDiscovery = {
+      name: "PostgreSQL",
+      type: "database",
+      sourceLocations: ["src/db/connection.ts", "src/db/migrations.ts"],
+      officialDocsUrl: "https://www.postgresql.org/docs/",
+      operationalQuestions: ["How to access the dashboard?"],
+    };
+    expect(discovery.type).toBe("database");
+    expect(discovery.sourceLocations).toHaveLength(2);
+  });
+
+  it("should accept IntegrationDiscovery without officialDocsUrl", () => {
+    const discovery: IntegrationDiscovery = {
+      name: "Custom Queue",
+      type: "messaging",
+      sourceLocations: ["src/queue/index.ts"],
+      operationalQuestions: [],
+    };
+    expect(discovery.officialDocsUrl).toBeUndefined();
+  });
+
+  it("should accept all IntegrationDiscovery type values", () => {
+    const types: IntegrationDiscovery["type"][] = [
+      "cloud-service",
+      "database",
+      "messaging",
+      "auth",
+      "monitoring",
+      "storage",
+      "other",
+    ];
+    expect(types).toHaveLength(7);
+  });
+
+  // ── ComplexitySignal ─────────────────────────────────────────────
+
+  it("should accept a valid ComplexitySignal", () => {
+    const signal: ComplexitySignal = {
+      type: "database-schema",
+      description: "5 database tables with foreign key relationships",
+      involvedFiles: ["src/models/user.ts", "src/models/order.ts"],
+      diagramType: "er",
+    };
+    expect(signal.type).toBe("database-schema");
+    expect(signal.diagramType).toBe("er");
+  });
+
+  it("should accept all ComplexitySignal type values", () => {
+    const types: ComplexitySignal["type"][] = [
+      "multi-service",
+      "database-schema",
+      "data-flow",
+      "infrastructure",
+      "state-machine",
+    ];
+    expect(types).toHaveLength(5);
+  });
+
+  it("should accept all ComplexitySignal diagramType values", () => {
+    const diagrams: ComplexitySignal["diagramType"][] = [
+      "flowchart",
+      "sequence",
+      "er",
+      "c4",
+      "state",
+    ];
+    expect(diagrams).toHaveLength(5);
+  });
+
+  // ── StyleGuideReference ──────────────────────────────────────────
+
+  it("should accept a valid StyleGuideReference", () => {
+    const ref: StyleGuideReference = {
+      name: "ESLint config",
+      filePath: ".eslintrc.json",
+      type: "linter",
+      description: "Enforces coding style and catches common errors",
+    };
+    expect(ref.type).toBe("linter");
+  });
+
+  it("should accept all StyleGuideReference type values", () => {
+    const types: StyleGuideReference["type"][] = [
+      "coding-style",
+      "brand",
+      "design-system",
+      "linter",
+      "formatter",
+      "other",
+    ];
+    expect(types).toHaveLength(6);
+  });
+
+  // ── ExplorationFindings ──────────────────────────────────────────
+
+  it("should accept a valid ExplorationFindings", () => {
+    const findings: ExplorationFindings = {
+      groupId: "user-feature",
+      questions: [
+        {
+          question: "How are users authenticated?",
+          context: "jwt.verify call in auth.ts:15",
+          category: "conceptual",
+        },
+      ],
+      integrations: [
+        {
+          name: "Redis",
+          type: "storage",
+          sourceLocations: ["src/cache.ts"],
+          operationalQuestions: ["How to flush the cache?"],
+        },
+      ],
+      complexitySignals: [
+        {
+          type: "data-flow",
+          description: "Request pipeline with 4 middleware stages",
+          involvedFiles: ["src/middleware/index.ts"],
+          diagramType: "flowchart",
+        },
+      ],
+      crossGroupDependencies: ["auth-feature", "db-layer"],
+      styleGuides: [
+        {
+          name: "Prettier config",
+          filePath: ".prettierrc",
+          type: "formatter",
+          description: "Code formatting rules",
+        },
+      ],
+      summary:
+        "The user feature handles registration, login, and profile management.",
+    };
+    expect(findings.groupId).toBe("user-feature");
+    expect(findings.questions).toHaveLength(1);
+    expect(findings.integrations).toHaveLength(1);
+    expect(findings.complexitySignals).toHaveLength(1);
+    expect(findings.crossGroupDependencies).toHaveLength(2);
+    expect(findings.styleGuides).toHaveLength(1);
+  });
+
+  it("should accept ExplorationFindings with empty arrays", () => {
+    const findings: ExplorationFindings = {
+      groupId: "simple-util",
+      questions: [],
+      integrations: [],
+      complexitySignals: [],
+      crossGroupDependencies: [],
+      styleGuides: [],
+      summary: "Simple utility functions.",
+    };
+    expect(findings.questions).toHaveLength(0);
+    expect(findings.integrations).toHaveLength(0);
+  });
+
+  // ── MergeDecision ────────────────────────────────────────────────
+
+  it("should accept a valid MergeDecision with use-generated action", () => {
+    const decision: MergeDecision = {
+      outputPath: "features/user.md",
+      action: "use-generated",
+      rationale: "No existing documentation found",
+      preservedSections: [],
+      updatedSections: [],
+      addedSections: ["Overview", "Architecture"],
+    };
+    expect(decision.action).toBe("use-generated");
+    expect(decision.addedSections).toHaveLength(2);
+  });
+
+  it("should accept MergeDecision with merge action and content", () => {
+    const decision: MergeDecision = {
+      outputPath: "features/auth.md",
+      action: "merge",
+      existingContent: "# Auth\n\nOld content.",
+      mergedContent: "# Auth\n\nMerged content.",
+      rationale: "Existing docs have valuable custom sections",
+      preservedSections: ["Custom Notes"],
+      updatedSections: ["Overview"],
+      addedSections: ["Architecture"],
+    };
+    expect(decision.action).toBe("merge");
+    expect(decision.existingContent).toBeDefined();
+    expect(decision.mergedContent).toBeDefined();
+  });
+
+  it("should accept all MergeDecision action values", () => {
+    const actions: MergeDecision["action"][] = [
+      "use-generated",
+      "preserve-existing",
+      "merge",
+      "mark-deprecated",
+      "remove",
+    ];
+    expect(actions).toHaveLength(5);
+  });
+
+  // ── AgentPermissionConfig ────────────────────────────────────────
+
+  it("should accept AgentPermissionConfig with simple permissions", () => {
+    const config: AgentPermissionConfig = {
+      agentName: "hemline-explore",
+      edit: "deny",
+      bash: "deny",
+      webfetch: "allow",
+    };
+    expect(config.agentName).toBe("hemline-explore");
+    expect(config.edit).toBe("deny");
+  });
+
+  it("should accept AgentPermissionConfig with glob-pattern bash permissions", () => {
+    const config: AgentPermissionConfig = {
+      agentName: "hemline-generate",
+      edit: "deny",
+      bash: {
+        "cat *": "allow",
+        "ls *": "allow",
+        "rm *": "deny",
+      },
+      webfetch: "deny",
+    };
+    expect(config.bash).toEqual({
+      "cat *": "allow",
+      "ls *": "allow",
+      "rm *": "deny",
+    });
+  });
+
+  it("should accept all AgentPermissionConfig edit values", () => {
+    const edits: AgentPermissionConfig["edit"][] = ["allow", "deny"];
+    expect(edits).toHaveLength(2);
+  });
+
+  it("should accept all AgentPermissionConfig webfetch values", () => {
+    const vals: AgentPermissionConfig["webfetch"][] = ["allow", "deny"];
+    expect(vals).toHaveLength(2);
+  });
+
+  // ── TSGPage ──────────────────────────────────────────────────────
+
+  it("should accept a valid TSGPage", () => {
+    const page: TSGPage = {
+      topicId: "db-connectivity-tsg",
+      title: "Database Connectivity Troubleshooting",
+      content: "# Database Connectivity Troubleshooting\n\n## Symptoms\n...",
+      outputPath: "tsgs/database-connectivity.md",
+      relatedFeatureIds: ["user-feature", "order-feature"],
+      symptoms: ["Connection timeout", "ECONNREFUSED"],
+      commands: ["pg_isready -h localhost", "docker ps"],
+    };
+    expect(page.topicId).toBe("db-connectivity-tsg");
+    expect(page.outputPath).toContain("tsgs/");
+    expect(page.symptoms).toHaveLength(2);
+    expect(page.commands).toHaveLength(2);
+    expect(page.relatedFeatureIds).toHaveLength(2);
+  });
+
+  it("should accept TSGPage with empty arrays", () => {
+    const page: TSGPage = {
+      topicId: "generic-tsg",
+      title: "Generic Guide",
+      content: "# Guide",
+      outputPath: "tsgs/generic.md",
+      relatedFeatureIds: [],
+      symptoms: [],
+      commands: [],
+    };
+    expect(page.relatedFeatureIds).toHaveLength(0);
+    expect(page.symptoms).toHaveLength(0);
+    expect(page.commands).toHaveLength(0);
   });
 });
