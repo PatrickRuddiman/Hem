@@ -867,6 +867,124 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(styleGuideIdx).toBeLessThan(mermaidIdx);
   });
 
+  // ── Mermaid Diagrams (T030 / US6 / FR-011) ────────────────────────────
+
+  it("should instruct checking ComplexitySignal.diagramType before generating diagrams", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("`ComplexitySignal`");
+    expect(prompt).toContain("`diagramType`");
+    expect(prompt).toContain("generate a diagram ONLY when one is present");
+  });
+
+  it("should list all five diagram types with correct Mermaid syntax", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("`flowchart` → use `flowchart` or `graph` syntax");
+    expect(prompt).toContain("`sequence` → use `sequenceDiagram` syntax");
+    expect(prompt).toContain("`er` → use `erDiagram` syntax");
+    expect(prompt).toContain("`c4` → use C4 Mermaid extension syntax");
+    expect(prompt).toContain("`state` → use `stateDiagram-v2` syntax");
+  });
+
+  it("should require prose description accompanying every diagram", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Every diagram** MUST be accompanied by a prose description");
+    expect(prompt).toContain("never include a bare diagram without explanation");
+  });
+
+  it("should require diagrams be placed in the Architecture and Design section", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain('Place diagrams in the "Architecture and Design" section');
+  });
+
+  it("should prohibit diagrams for simple CRUD, single-file modules, and config-only files", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Do NOT generate diagrams");
+    expect(prompt).toContain("simple CRUD endpoints");
+    expect(prompt).toContain("single-file modules");
+    expect(prompt).toContain("configuration-only files");
+  });
+
+  it("should require fenced mermaid code blocks with correct syntax", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("fenced code blocks with the ```mermaid```");
+    expect(prompt).toContain("```mermaid`` on its own line");
+    expect(prompt).toContain("`````` on its own line");
+  });
+
+  it("should include diagram type mapping in the quality standards section", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    // Verify the diagram type instructions appear within quality standard #5
+    const standardIdx = prompt.indexOf("5. **Mermaid diagrams**");
+    const nextStandardIdx = prompt.indexOf("6. **Document style guides**");
+    expect(standardIdx).toBeGreaterThan(-1);
+    expect(nextStandardIdx).toBeGreaterThan(-1);
+
+    const section = prompt.slice(standardIdx, nextStandardIdx);
+    expect(section).toContain("Diagram types");
+    expect(section).toContain("`flowchart`");
+    expect(section).toContain("`sequenceDiagram`");
+    expect(section).toContain("`erDiagram`");
+    expect(section).toContain("`stateDiagram-v2`");
+  });
+
+  it("should include diagram instructions in 'How to work' step 4", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    const howToWorkIdx = prompt.indexOf("## How to work");
+    expect(howToWorkIdx).toBeGreaterThan(-1);
+
+    const howToWork = prompt.slice(howToWorkIdx);
+    expect(howToWork).toContain("Generate diagrams");
+    expect(howToWork).toContain("`diagramType`");
+    expect(howToWork).toContain("`sequenceDiagram`");
+    expect(howToWork).toContain("`erDiagram`");
+    expect(howToWork).toContain("`stateDiagram-v2`");
+    expect(howToWork).toContain('"Architecture');
+    expect(howToWork).toContain('Design"');
+    expect(howToWork).toContain("simple CRUD endpoints");
+  });
+
+  it("should only generate diagrams when ComplexitySignal data supports it", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Only generate diagrams when `ComplexitySignal`");
+    expect(prompt).toContain("data in the exploration findings supports it");
+  });
+
   // ── Bidirectional TSG linking (T023 / FR-005) ──────────────────────
 
   it("should include TSG linking section for feature pages when tsgTopics exist", () => {
