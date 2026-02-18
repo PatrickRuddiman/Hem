@@ -575,6 +575,133 @@ describe("DocumentationAgent.buildPrompt", () => {
 
     expect(prompt).toContain("tsg-level document");
   });
+
+  // ── Quality Standard: Answer Every Question (T014) ──────────────────
+
+  it("should include the 'Answer Every Question' quality standard section", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("## Quality Standard: Answer Every Question");
+    expect(prompt).toContain("every question from the exploration findings");
+    expect(prompt).toContain("MUST be answered in the generated documentation");
+    expect(prompt).toContain("NEVER silently skip a question");
+  });
+
+  it("should instruct use of webfetch with officialDocsUrl for integration research", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Use `webfetch` to research answers");
+    expect(prompt).toContain("`officialDocsUrl`");
+    expect(prompt).toContain("official/authoritative sources");
+  });
+
+  it("should instruct addressing HOW not just WHAT for integrations", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Address HOW, not just WHAT");
+    expect(prompt).toContain("HOW to");
+    expect(prompt).toContain("access, query, monitor, and troubleshoot");
+  });
+
+  it("should instruct answering every operationalQuestions entry", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Answer operational questions");
+    expect(prompt).toContain("`operationalQuestions` entry");
+  });
+
+  it("should include database integration guidance", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Database integrations");
+    expect(prompt).toContain("connection strings");
+    expect(prompt).toContain("Backup procedures");
+    expect(prompt).toContain("Connectivity troubleshooting");
+  });
+
+  it("should include monitoring integration guidance", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Monitoring integrations");
+    expect(prompt).toContain("monitoring dashboard");
+    expect(prompt).toContain("Useful queries specific to this application");
+    expect(prompt).toContain("Data retention");
+  });
+
+  it("should include secrets management guidance", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Secrets / credential management");
+    expect(prompt).toContain("rotate secrets");
+    expect(prompt).toContain("secret expires");
+  });
+
+  it("should include messaging integration guidance", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Messaging integrations");
+    expect(prompt).toContain("queue depth");
+    expect(prompt).toContain("replay failed messages");
+    expect(prompt).toContain("Retry semantics");
+  });
+
+  it("should include cloud service integration guidance", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Cloud service integrations");
+    expect(prompt).toContain("cloud console");
+    expect(prompt).toContain("monitor costs");
+  });
+
+  it("should include enhanced 'How to work' step 2 with webfetch and officialDocsUrl", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Answer EVERY question — no exceptions");
+    expect(prompt).toContain("`officialDocsUrl`");
+    expect(prompt).toContain("NEVER silently omit a question");
+  });
+
+  it("should include output format key rules for answering questions", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Key rules:");
+    expect(prompt).toContain("Every question from the exploration findings MUST be answered");
+    expect(prompt).toContain("address HOW to access, query, monitor, and troubleshoot");
+    expect(prompt).toContain("webfetch results from official docs");
+  });
 });
 
 // ── run() ───────────────────────────────────────────────────────────────

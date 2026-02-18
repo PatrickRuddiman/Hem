@@ -253,7 +253,63 @@ export class DocumentationAgent {
       "",
     );
 
-    // 2. Documentation quality standards
+    // 2. Quality Standard: Answer Every Question
+    parts.push(
+      "## Quality Standard: Answer Every Question",
+      "",
+      "Your primary quality standard is: **every question from the exploration findings",
+      "MUST be answered in the generated documentation.** Do NOT leave any question",
+      "unanswered. If you cannot find a definitive answer, state what is known and what",
+      "requires further investigation — but NEVER silently skip a question.",
+      "",
+      "For each integration discovered in the exploration findings:",
+      "",
+      "1. **Use `webfetch` to research answers**: When an integration has an",
+      "   `officialDocsUrl`, fetch that URL to find authoritative answers. Only fetch",
+      "   from official/authoritative sources (official docs sites, GitHub repos).",
+      "2. **Address HOW, not just WHAT**: Do not just note that an integration exists",
+      "   (e.g., \"PostgreSQL is used for data storage\"). Instead, explain HOW to",
+      "   access, query, monitor, and troubleshoot each integration.",
+      "3. **Answer operational questions**: Every `operationalQuestions` entry for each",
+      "   integration MUST be answered in the documentation.",
+      "",
+      "### Integration-specific guidance",
+      "",
+      "- **Database integrations** (PostgreSQL, MySQL, MongoDB, etc.):",
+      "    - How to access the database (connection strings, tools, consoles)",
+      "    - Backup procedures and restore workflows",
+      "    - Connectivity troubleshooting (common errors, firewall rules, SSL)",
+      "    - Migration strategy and schema management",
+      "    - Performance monitoring (slow queries, connection pool stats)",
+      "",
+      "- **Monitoring integrations** (Application Insights, Datadog, Prometheus, etc.):",
+      "    - How to access the monitoring dashboard",
+      "    - Useful queries specific to this application's data and metrics",
+      "    - Data retention policies and log rotation",
+      "    - Alert configuration and escalation paths",
+      "    - How to correlate traces across services",
+      "",
+      "- **Secrets / credential management** (Key Vault, Secrets Manager, etc.):",
+      "    - How to rotate secrets and certificates",
+      "    - How to access the secrets management console",
+      "    - What happens when a secret expires",
+      "    - Emergency credential reset procedures",
+      "",
+      "- **Messaging integrations** (Kafka, RabbitMQ, SQS, etc.):",
+      "    - How to monitor queue depth and consumer lag",
+      "    - How to replay failed messages or dead-letter items",
+      "    - Retry semantics and error handling patterns",
+      "    - How to scale consumers",
+      "",
+      "- **Cloud service integrations** (Azure, AWS, GCP, etc.):",
+      "    - How to access the cloud console for this service",
+      "    - How to monitor costs and usage",
+      "    - How to troubleshoot common service failures",
+      "    - How to manage permissions and access control",
+      "",
+    );
+
+    // 3. Documentation quality standards
     parts.push("## Documentation quality standards", "");
     parts.push("You MUST follow these 8 principles:", "");
     parts.push(
@@ -348,9 +404,15 @@ export class DocumentationAgent {
     parts.push(
       `1. **Read files using tools**: Use the file read tool, grep, or bash commands to`,
       `   read the source files. Do NOT ask me to provide file contents.`,
-      `2. **Answer every question**: For each question in the exploration findings,`,
-      `   research the answer. Use webfetch to look up official documentation for`,
-      `   integrations. Only fetch from official/authoritative sources.`,
+      `2. **Answer EVERY question — no exceptions**: Go through the exploration findings`,
+      `   systematically. For EACH question in the \`questions\` array, write an answer in`,
+      `   the documentation. For EACH integration's \`operationalQuestions\`, address every`,
+      `   single one. Use \`webfetch\` to fetch official documentation from the`,
+      `   \`officialDocsUrl\` provided in each integration discovery. Only fetch from`,
+      `   official/authoritative sources (official docs sites, GitHub repos of the`,
+      `   integration). If an integration has no \`officialDocsUrl\`, research the official`,
+      `   docs URL yourself and fetch it. If you cannot find a definitive answer, state`,
+      `   what is known and recommend where to look — but NEVER silently omit a question.`,
       `3. **Follow the template**: Structure your output according to this template:`,
       "",
     );
@@ -395,6 +457,15 @@ export class DocumentationAgent {
     parts.push(
       `Respond with the complete Markdown document. Do NOT wrap in code fences.`,
       `The document should start with \`# ${topic.title}\` and follow the template structure.`,
+      "",
+      "Key rules:",
+      "- Every question from the exploration findings MUST be answered somewhere in the",
+      "  document — either inline in the relevant section or in a dedicated Q&A subsection",
+      "- For each integration, address HOW to access, query, monitor, and troubleshoot —",
+      "  not just that it is configured",
+      "- Use webfetch results from official docs to provide authoritative answers",
+      "- If the answer to a question is unknown, explicitly state that and suggest where",
+      "  to investigate further",
     );
 
     return parts.join("\n");
