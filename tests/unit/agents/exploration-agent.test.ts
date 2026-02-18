@@ -327,6 +327,101 @@ describe("ExplorationAgent.buildPrompt", () => {
     expect(prompt).toContain("reproduce their implementation code");
   });
 
+  // ── Style Guide Discovery (T036 — US7, FR-012) ──
+
+  it("should instruct systematic search for style guides in step 6", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Find style guides");
+    expect(prompt).toContain("Systematically search for style guides");
+    expect(prompt).toContain("StyleGuideReference");
+  });
+
+  it("should instruct looking for .editorconfig files as coding-style", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("`.editorconfig`");
+    expect(prompt).toContain('type: "coding-style"');
+  });
+
+  it("should instruct looking for ESLint configuration files as linter", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("ESLint config");
+    expect(prompt).toContain(".eslintrc.*");
+    expect(prompt).toContain("eslint.config.*");
+    expect(prompt).toContain('type: "linter"');
+  });
+
+  it("should instruct looking for Prettier configuration files as formatter", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Prettier config");
+    expect(prompt).toContain(".prettierrc.*");
+    expect(prompt).toContain("prettier.config.*");
+    expect(prompt).toContain('type: "formatter"');
+  });
+
+  it("should instruct looking for Stylelint configuration files as linter", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Stylelint config");
+    expect(prompt).toContain(".stylelintrc.*");
+  });
+
+  it("should instruct looking for brand asset directories", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Brand asset directories");
+    expect(prompt).toContain("assets/brand/");
+    expect(prompt).toContain("public/brand/");
+    expect(prompt).toContain('type: "brand"');
+  });
+
+  it("should instruct looking for design token files", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Design token files");
+    expect(prompt).toContain("tokens.json");
+    expect(prompt).toContain("design-tokens.*");
+    expect(prompt).toContain('type: "design-system"');
+  });
+
+  it("should instruct looking for style guide documents (STYLE_GUIDE.md, BRAND.md, CONTRIBUTING.md)", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("STYLE_GUIDE.md");
+    expect(prompt).toContain("BRAND.md");
+    expect(prompt).toContain("CONTRIBUTING.md");
+  });
+
+  it("should instruct returning empty styleGuides array when none found (no placeholders)", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("empty `styleGuides` array");
+    expect(prompt).toContain("do NOT");
+    expect(prompt).toContain("generate placeholders");
+  });
+
+  it("should require populating name, filePath, type, and description for each style guide", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("`name`");
+    expect(prompt).toContain("`filePath`");
+    expect(prompt).toContain("`type`");
+    expect(prompt).toContain("`description`");
+  });
+
   // ── Google Markdown Style Guide (T025 — FR-010) ──
 
   it("should include a Style Guide Reference section", () => {
