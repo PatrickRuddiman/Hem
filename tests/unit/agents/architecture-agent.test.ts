@@ -543,6 +543,102 @@ describe("ArchitectureAgent.buildPrompt", () => {
     expect(prompt).toContain("instead of pasting a function body");
   });
 
+  // ── Google Markdown Style Guide (T027 / FR-010) ────────────────────
+
+  it("should include Google Markdown style guide as quality standard #5", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("5. **Google Markdown style guide**: Follow these rules:");
+  });
+
+  it("should require ATX-style headings only", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("ATX-style headings");
+    expect(prompt).toContain("`#` syntax");
+    expect(prompt).toContain("never Setext");
+  });
+
+  it("should require single H1 per page", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Single H1 per page");
+    expect(prompt).toContain("the document title");
+  });
+
+  it("should require informative link titles with example", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Informative link titles");
+    expect(prompt).toContain("[Database configuration](features/database.md)");
+    expect(prompt).toContain("[click here](features/database.md)");
+  });
+
+  it("should require 4-space indent for nested lists", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("4-space indent for nested lists");
+  });
+
+  it("should require Markdown over HTML", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Markdown over HTML");
+    expect(prompt).toContain("no HTML tags where Markdown suffices");
+  });
+
+  it("should require document layout with TOC for 4+ sections", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Document layout: title");
+    expect(prompt).toContain("introduction");
+    expect(prompt).toContain("body");
+    expect(prompt).toContain("table of contents");
+    expect(prompt).toContain("4+ sections");
+  });
+
+  it("should require short focused documents over monolithic pages", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("short, focused documents over monolithic pages");
+  });
+
+  it("should require blank lines before and after headings, lists, and code blocks", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("blank line before and after headings, lists, and code blocks");
+  });
+
+  it("should place Google style guide before readable structure standard", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    const styleGuideIdx = prompt.indexOf("Google Markdown style guide");
+    const readableIdx = prompt.indexOf("Readable structure");
+    expect(styleGuideIdx).toBeGreaterThan(-1);
+    expect(readableIdx).toBeGreaterThan(-1);
+    expect(styleGuideIdx).toBeLessThan(readableIdx);
+  });
+
   it("should include exploration findings section", () => {
     const params = makeParams();
 
