@@ -221,6 +221,64 @@ describe("ExplorationAgent.buildPrompt", () => {
     expect(prompt).toContain("architectural");
     expect(prompt).toContain("troubleshooting");
   });
+
+  it("should include quality standard #1: answer the questions code asks", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Quality Standard: Answer the Questions Code Asks");
+    expect(prompt).toContain("documentation must go beyond surface-level");
+    expect(prompt).toContain("Simply noting that an integration exists");
+  });
+
+  it("should require at least 2 operational questions per integration", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("at least 2 operational questions");
+    expect(prompt).toContain("operationalQuestions");
+  });
+
+  it("should instruct categorization of questions", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Categorize each question as `operational`, `conceptual`, `architectural`");
+    expect(prompt).toContain("`category` field");
+  });
+
+  it("should instruct suggesting sources for answers", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("Suggest sources where answers might be found");
+    expect(prompt).toContain("suggestedSource");
+    expect(prompt).toContain("Azure Application");
+    expect(prompt).toContain("AWS Secrets Manager");
+  });
+
+  it("should include integration-specific operational question examples", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    // Database examples
+    expect(prompt).toContain("How do I access the database?");
+    expect(prompt).toContain("How do backups work?");
+    // Monitoring examples
+    expect(prompt).toContain("How do I access the dashboard?");
+    // Secrets examples
+    expect(prompt).toContain("How do I rotate secrets?");
+  });
+
+  it("should define all four question categories with descriptions", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("`operational` — accessing, querying, monitoring, rotating credentials");
+    expect(prompt).toContain("`conceptual` — understanding design choices, patterns, limitations");
+    expect(prompt).toContain("`architectural` — system-level fit, dependencies, failure impact");
+    expect(prompt).toContain("`troubleshooting` — diagnosing failures, reading logs, recovery steps");
+  });
 });
 
 // ── parseResponse ───────────────────────────────────────────────────────
