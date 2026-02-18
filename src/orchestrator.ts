@@ -17,9 +17,10 @@
  * Reference: FR-005, FR-006, FR-007, plan.md lines 249-271, lines 96-119, lines 289-308.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, basename, resolve, join } from "node:path";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { dirname, basename, resolve, join, relative } from "node:path";
 import pLimit from "p-limit";
+import fg from "fast-glob";
 import type {
   ModelSelection,
   CLIOptions,
@@ -240,6 +241,85 @@ export async function createOrchestrator(
         `  Run with --verbose for detailed logs.`,
     );
   }
+}
+
+// ── Existing Docs Detection ────────────────────────────────────────────
+
+/**
+ * Scans the destination directory for existing `.md` files and reads
+ * their content.
+ *
+ * Used before the merge phase to determine whether existing documentation
+ * needs to be merged with newly generated content rather than overwritten.
+ *
+ * @param destinationPath - Absolute path to the documentation destination.
+ * @param verbose         - Optional verbose logger.
+ * @returns An array of `{ path, content }` for each existing `.md` file.
+ *          Returns an empty array if the destination doesn't exist or
+ *          contains no `.md` files.
+ *
+ * Reference: FR-008, FR-009, spec.md US4, plan.md Phase 6.
+ */
+export async function scanExistingDocs(
+  destinationPath: string,
+  verbose?: (msg: string) => void,
+): Promise<Array<{ path: string; content: string }>> {
+  const absoluteDestination = resolve(destinationPath);
+
+  if (verbose) {
+    verbose(`[orchestrator] Scanning for existing docs in: ${absoluteDestination}`);
+  }
+
+  let mdFiles: string[];
+  try {
+    mdFiles = await fg("**/*.md", {
+      cwd: absoluteDestination,
+      absolute: false,
+      onlyFiles: true,
+      dot: false,
+    });
+  } catch {
+    // Destination directory doesn't exist yet — no existing docs to merge.
+    if (verbose) {
+      verbose("[orchestrator] Destination directory does not exist; skipping existing docs scan");
+    }
+    return [];
+  }
+
+  if (mdFiles.length === 0) {
+    if (verbose) {
+      verbose("[orchestrator] No existing .md files found in destination");
+    }
+    return [];
+  }
+
+  if (verbose) {
+    verbose(`[orchestrator] Found ${mdFiles.length} existing .md file(s)`);
+  }
+
+  const existingDocs: Array<{ path: string; content: string }> = [];
+
+  for (const relPath of mdFiles) {
+    const absPath = join(absoluteDestination, relPath);
+    try {
+      const content = await readFile(absPath, "utf-8");
+      existingDocs.push({ path: relPath, content });
+    } catch (err: unknown) {
+      // If a single file can't be read, log and skip it — don't abort.
+      if (verbose) {
+        const msg = err instanceof Error ? err.message : String(err);
+        verbose(`[orchestrator] Could not read existing doc "${relPath}": ${msg}`);
+      }
+    }
+  }
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Successfully read ${existingDocs.length}/${mdFiles.length} existing doc(s)`,
+    );
+  }
+
+  return existingDocs;
 }
 
 // ── Phase A: Parallel Exploration ──────────────────────────────────────
@@ -473,9 +553,11 @@ export async function generateAndWriteDoc(
  * @param onProgress         - Callback to update progress state.
  * @param explorationAgent   - Optional exploration agent for Phase A.
  * @returns An object with `pages` (all DocumentationPage results including
- *          any that failed) and `explorationFindings` from Phase A.
+ *          any that failed), `explorationFindings` from Phase A, and
+ *          `existingDocs` detected in the destination directory.
  *
- * Reference: FR-005, FR-006, FR-013, US8, plan.md lines 96-119, 268-294.
+ * Reference: FR-005, FR-006, FR-008, FR-009, FR-013, US4, US8,
+ *   plan.md lines 96-119, 152-156, 268-294.
  */
 export async function generateDocumentation(
   agent: DocumentationAgent,
@@ -483,7 +565,11 @@ export async function generateDocumentation(
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
   explorationAgent?: ExplorationAgent,
-): Promise<{ pages: DocumentationPage[]; explorationFindings: ExplorationFindings[] }> {
+): Promise<{
+  pages: DocumentationPage[];
+  explorationFindings: ExplorationFindings[];
+  existingDocs: Array<{ path: string; content: string }>;
+}> {
   const destinationPath = resolve(options.destination);
   const projectName = basename(resolve(options.source));
 
@@ -777,7 +863,25 @@ export async function generateDocumentation(
     });
   }
 
-  return { pages, explorationFindings: allFindings };
+  // ── Existing docs detection ──────────────────────────────────────
+  // Scan destination for existing .md files. This data is used by
+  // the merge phase (Phase 6, T034) to decide whether to merge,
+  // preserve, or replace existing documentation.
+  // Reference: FR-008, FR-009, spec.md US4.
+
+  const existingDocs = await scanExistingDocs(destinationPath, verbose);
+
+  // Attach to context so downstream phases (merge) have access.
+  context.existingDocs = existingDocs;
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Existing docs detection: ${existingDocs.length} file(s) found` +
+        (existingDocs.length > 0 ? " — merge phase will run" : " — merge phase will be skipped"),
+    );
+  }
+
+  return { pages, explorationFindings: allFindings, existingDocs };
 }
 
 // ── Exit Code ──────────────────────────────────────────────────────────
