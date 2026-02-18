@@ -662,3 +662,273 @@ describe("progress — LogDashboard (T049)", () => {
     ]);
   });
 });
+
+// ══════════════════════════════════════════════════════════════════════
+// Exploration Phase Logging Tests (T038)
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — LogDashboard exploration phase (T038)", () => {
+  it("logs exploration phase transition with group count", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+          { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
+          { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+          { topicId: "d", outputPath: "d.md", label: "D", status: "completed" },
+        ],
+      }),
+      log,
+    );
+
+    dashboard.updateState({ phase: "generation" });
+
+    expect(log).toHaveBeenCalledWith("[exploration] 4/4 groups explored");
+  });
+
+  it("logs exploration phase transition with failed count", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+          { topicId: "b", outputPath: "b.md", label: "B", status: "failed" },
+          { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+        ],
+      }),
+      log,
+    );
+
+    dashboard.updateState({ phase: "generation" });
+
+    expect(log).toHaveBeenCalledWith("[exploration] 2/3 groups explored (1 failed)");
+  });
+
+  it("logs exploration group start", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "exploration" }),
+      log,
+    );
+
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[exploration] Starting User Feature...");
+  });
+
+  it("logs exploration group completion", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+        ],
+      }),
+      log,
+    );
+    // Mark as started first
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "user-feature", outputPath: "features/user.md", label: "User Feature", status: "completed" },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[exploration] Completed User Feature");
+  });
+
+  it("logs exploration group failure", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          { topicId: "payment-feature", outputPath: "features/payment.md", label: "Payment Feature", status: "generating" },
+        ],
+      }),
+      log,
+    );
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "payment-feature", outputPath: "features/payment.md", label: "Payment Feature", status: "generating" },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "payment-feature", outputPath: "features/payment.md", label: "Payment Feature", status: "failed" },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[exploration] Failed Payment Feature");
+  });
+
+  it("does not log the same exploration group start twice", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "exploration" }),
+      log,
+    );
+
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
+    ];
+
+    dashboard.updateState({ explorationStatuses: statuses });
+    dashboard.updateState({ explorationStatuses: statuses });
+
+    const startLogs = log.mock.calls.filter(
+      (c) => c[0] === "[exploration] Starting A...",
+    );
+    expect(startLogs).toHaveLength(1);
+  });
+
+  it("does not log the same exploration group completion twice", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "exploration" }),
+      log,
+    );
+
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+    ];
+
+    dashboard.updateState({ explorationStatuses: statuses });
+    dashboard.updateState({ explorationStatuses: statuses });
+
+    const completeLogs = log.mock.calls.filter(
+      (c) => c[0] === "[exploration] Completed A",
+    );
+    expect(completeLogs).toHaveLength(1);
+  });
+
+  it("suppresses exploration phase log when verbose is true", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        ],
+      }),
+      log,
+      true, // verbose
+    );
+
+    dashboard.updateState({ phase: "generation" });
+
+    const explorationLogs = log.mock.calls.filter(
+      (c) => typeof c[0] === "string" && (c[0] as string).startsWith("[exploration]"),
+    );
+    expect(explorationLogs).toHaveLength(0);
+  });
+
+  it("still emits exploration group status changes when verbose is true", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "exploration" }),
+      log,
+      true, // verbose
+    );
+
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "user", outputPath: "features/user.md", label: "User Feature", status: "generating" },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[exploration] Starting User Feature...");
+  });
+
+  it("includes exploration phase in full pipeline lifecycle", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "discovery",
+        startedAt: 1000000,
+      }),
+      log,
+    );
+
+    // discovery -> grouping
+    dashboard.updateState({
+      phase: "grouping",
+      totalFiles: 47,
+      binaryFilesSkipped: 0,
+    });
+    // grouping -> planning
+    dashboard.updateState({
+      phase: "planning",
+      totalGroups: 12,
+      featureGroups: 8,
+      layerGroups: 4,
+    });
+    // planning -> exploration
+    dashboard.updateState({
+      phase: "exploration",
+      totalPages: 14,
+      explorationStatuses: [],
+    });
+    // exploration group starts
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A Group", status: "generating" },
+      ],
+    });
+    // exploration group completes
+    dashboard.updateState({
+      explorationStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A Group", status: "completed" },
+      ],
+    });
+    // exploration -> generation
+    dashboard.updateState({ phase: "generation" });
+    // generation -> dedup
+    dashboard.updateState({ phase: "dedup" });
+    // dedup -> merge
+    dashboard.updateState({
+      phase: "merge",
+      dedupResult: { duplicatesFound: 2 },
+    });
+    // merge -> indexing
+    dashboard.updateState({
+      phase: "indexing",
+      mergeResult: { preserved: 1, updated: 2, added: 3 },
+    });
+    // indexing -> complete
+    dashboard.updateState({
+      phase: "complete",
+      indexFiles: ["index.md"],
+      completedAt: 1154000,
+    });
+
+    expect(log.mock.calls.map((c) => c[0])).toEqual([
+      "[discovery] Found 47 files",
+      "[grouping] 12 groups (8 feature, 4 layer)",
+      "[planning] 14 documentation pages planned",
+      "[exploration] Starting A Group...",
+      "[exploration] Completed A Group",
+      "[exploration] 1/1 groups explored",
+      "[dedup] 2 duplicate concepts consolidated",
+      "[merge] Preserved: 1 | Updated: 2 | Added: 3",
+      "[indexing] Generated index.md",
+      "Done: 14 pages generated in 2m 34s",
+    ]);
+  });
+});

@@ -515,6 +515,27 @@ const PIPELINE_PHASES: PhaseInfo[] = [
     description: (s) => `${s.totalPages} documentation pages planned`,
   },
   {
+    key: "exploration",
+    label: "exploration",
+    description: (s) => {
+      const total = s.explorationStatuses.length;
+      if (total === 0) return "Pending";
+      const completed = s.explorationStatuses.filter(
+        (g) => g.status === "completed",
+      ).length;
+      const failed = s.explorationStatuses.filter(
+        (g) => g.status === "failed",
+      ).length;
+      const active = s.explorationStatuses.filter(
+        (g) => g.status === "generating",
+      ).length;
+      const base = `Exploring: ${completed}/${total} groups complete`;
+      if (failed > 0) return `${base} (${failed} failed)`;
+      if (active > 0) return `${base} (${active} active)`;
+      return base;
+    },
+  },
+  {
     key: "generation",
     label: "generation",
     description: (s) => {
@@ -708,6 +729,35 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
   }
 }
 
+// ── ExplorationDashboard ─────────────────────────────────────────────
+
+/** Props for the ExplorationDashboard component. */
+export interface ExplorationDashboardProps {
+  /** Per-group status entries for exploration. */
+  explorationStatuses: GroupStatus[];
+}
+
+/**
+ * Renders the exploration phase dashboard showing per-group exploration progress.
+ *
+ * Displays a summary count header (e.g., "Exploring: 3/8 groups complete")
+ * followed by a `GroupRow` for each group using the same visual style as
+ * the generation phase dashboard.
+ *
+ * Reference: T038 — exploration phase display in Ink dashboard.
+ */
+export function ExplorationDashboard({
+  explorationStatuses,
+}: ExplorationDashboardProps): React.ReactElement {
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {explorationStatuses.map((group) => (
+        <GroupRow key={group.topicId} group={group} />
+      ))}
+    </Box>
+  );
+}
+
 // ── GenerationDashboard ──────────────────────────────────────────────
 
 /** Props for the GenerationDashboard component. */
@@ -886,6 +936,12 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
         );
       })}
 
+      {state.phase === "exploration" && state.explorationStatuses.length > 0 && (
+        <ExplorationDashboard
+          explorationStatuses={state.explorationStatuses}
+        />
+      )}
+
       {state.phase === "generation" && state.groupStatuses.length > 0 && (
         <GenerationDashboard
           groupStatuses={state.groupStatuses}
@@ -932,6 +988,9 @@ export class LogDashboard {
   /** Track which generation groups we've already logged as started/completed/failed. */
   private loggedGroupStarts = new Set<string>();
   private loggedGroupCompletions = new Set<string>();
+  /** Track which exploration groups we've already logged as started/completed/failed. */
+  private loggedExplorationStarts = new Set<string>();
+  private loggedExplorationCompletions = new Set<string>();
 
   constructor(
     initialState: ProgressState,
@@ -950,6 +1009,7 @@ export class LogDashboard {
   updateState(partial: Partial<ProgressState>): void {
     const prevPhase = this.state.phase;
     const prevGroupStatuses = this.state.groupStatuses;
+    const prevExplorationStatuses = this.state.explorationStatuses;
 
     // Merge the new state.
     this.state = { ...this.state, ...partial };
@@ -962,6 +1022,11 @@ export class LogDashboard {
     // ── Generation group status changes ───────────────────────────
     if (partial.groupStatuses !== undefined) {
       this.logGroupChanges(prevGroupStatuses);
+    }
+
+    // ── Exploration group status changes ──────────────────────────
+    if (partial.explorationStatuses !== undefined) {
+      this.logExplorationChanges(prevExplorationStatuses);
     }
   }
 
@@ -989,6 +1054,20 @@ export class LogDashboard {
         case "planning":
           this.log(`[planning] ${s.totalPages} documentation pages planned`);
           break;
+        case "exploration": {
+          const total = s.explorationStatuses.length;
+          const completed = s.explorationStatuses.filter(
+            (g) => g.status === "completed",
+          ).length;
+          const failed = s.explorationStatuses.filter(
+            (g) => g.status === "failed",
+          ).length;
+          if (total > 0) {
+            const base = `[exploration] ${completed}/${total} groups explored`;
+            this.log(failed > 0 ? `${base} (${failed} failed)` : base);
+          }
+          break;
+        }
         case "dedup":
           if (s.dedupResult) {
             this.log(
@@ -1050,6 +1129,35 @@ export class LogDashboard {
         // Find corresponding label for the error context.
         this.log(`[generation] Failed ${group.outputPath}: ${group.label}`);
         this.loggedGroupCompletions.add(group.topicId);
+      }
+    }
+  }
+
+  /** Emit log lines for exploration groups that started, completed, or failed since last update. */
+  private logExplorationChanges(prevStatuses: GroupStatus[]): void {
+    for (const group of this.state.explorationStatuses) {
+      if (
+        group.status === "generating" &&
+        !this.loggedExplorationStarts.has(group.topicId)
+      ) {
+        this.log(`[exploration] Starting ${group.label}...`);
+        this.loggedExplorationStarts.add(group.topicId);
+      }
+
+      if (
+        group.status === "completed" &&
+        !this.loggedExplorationCompletions.has(group.topicId)
+      ) {
+        this.log(`[exploration] Completed ${group.label}`);
+        this.loggedExplorationCompletions.add(group.topicId);
+      }
+
+      if (
+        group.status === "failed" &&
+        !this.loggedExplorationCompletions.has(group.topicId)
+      ) {
+        this.log(`[exploration] Failed ${group.label}`);
+        this.loggedExplorationCompletions.add(group.topicId);
       }
     }
   }

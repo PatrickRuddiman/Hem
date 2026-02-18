@@ -69,6 +69,7 @@ export function createProgressState(
     layerGroups: 0,
     totalPages: 0,
     groupStatuses: [],
+    explorationStatuses: [],
     dedupResult: undefined,
     indexFiles: [],
     completedSessions: 0,
@@ -109,6 +110,39 @@ export const sampleGroupStatuses: GroupStatus[] = [
     topicId: "payment-feature",
     outputPath: "features/payment.md",
     label: "PaymentController",
+    status: "failed",
+  },
+];
+
+export const sampleExplorationStatuses: GroupStatus[] = [
+  {
+    topicId: "user-feature",
+    outputPath: "features/user.md",
+    label: "User Feature",
+    status: "completed",
+  },
+  {
+    topicId: "order-feature",
+    outputPath: "features/order.md",
+    label: "Order Feature",
+    status: "completed",
+  },
+  {
+    topicId: "services-layer",
+    outputPath: "layers/services.md",
+    label: "Services Layer",
+    status: "generating",
+  },
+  {
+    topicId: "notification-feature",
+    outputPath: "features/notification.md",
+    label: "Notification Feature",
+    status: "queued",
+  },
+  {
+    topicId: "payment-feature",
+    outputPath: "features/payment.md",
+    label: "Payment Feature",
     status: "failed",
   },
 ];

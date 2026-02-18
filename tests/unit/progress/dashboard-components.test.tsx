@@ -6,6 +6,7 @@ import {
   PhaseRow,
   GroupRow,
   GenerationDashboard,
+  ExplorationDashboard,
   Summary,
   App,
   formatElapsed,
@@ -15,12 +16,13 @@ import type {
   PhaseRowProps,
   GroupRowProps,
   GenerationDashboardProps,
+  ExplorationDashboardProps,
   SummaryProps,
   AppProps,
   DashboardHandle,
 } from "../../../src/progress.js";
 import type { ProgressState, GroupStatus } from "../../../src/types.js";
-import { createProgressState, sampleGroupStatuses } from "./_fixtures.js";
+import { createProgressState, sampleGroupStatuses, sampleExplorationStatuses } from "./_fixtures.js";
 
 /*
  * Tests for src/progress.tsx — Pipeline Dashboard Components (T024, T031)
@@ -137,7 +139,7 @@ describe("progress — PhaseRow", () => {
   });
 
   it("renders different phase labels correctly", () => {
-    const phases = ["discovery", "grouping", "planning", "generation", "dedup", "merge", "indexing"];
+    const phases = ["discovery", "grouping", "planning", "exploration", "generation", "dedup", "merge", "indexing"];
     for (const phase of phases) {
       const { lastFrame } = render(
         <PhaseRow label={phase} description="test" status="done" />,
@@ -441,6 +443,7 @@ describe("progress — App", () => {
     expect(frame).toContain("[discovery]");
     expect(frame).toContain("[grouping]");
     expect(frame).toContain("[planning]");
+    expect(frame).toContain("[exploration]");
     expect(frame).toContain("[generation]");
     expect(frame).toContain("[dedup]");
     expect(frame).toContain("[merge]");
@@ -934,6 +937,13 @@ describe("progress — dashboard type exports", () => {
     expect(props.initialState.phase).toBe("discovery");
   });
 
+  it("exports ExplorationDashboardProps interface", () => {
+    const props: ExplorationDashboardProps = {
+      explorationStatuses: [],
+    };
+    expect(props.explorationStatuses).toEqual([]);
+  });
+
   it("exports DashboardHandle interface", () => {
     const handle: DashboardHandle = {
       updateState: vi.fn(),
@@ -1112,5 +1122,299 @@ describe("progress — merge phase display (T035)", () => {
     // Merge should appear after dedup and before indexing
     expect(mergePos).toBeGreaterThan(dedupPos);
     expect(indexPos).toBeGreaterThan(mergePos);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// Exploration Phase Display Tests (T038)
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — ExplorationDashboard (T038)", () => {
+  it("renders all exploration group rows", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("features/user.md");
+    expect(frame).toContain("features/order.md");
+    expect(frame).toContain("layers/services.md");
+    expect(frame).toContain("features/notification.md");
+    expect(frame).toContain("features/payment.md");
+  });
+
+  it("shows completed exploration groups with checkmarks", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u2713");
+  });
+
+  it("shows queued exploration groups", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Queued");
+  });
+
+  it("shows failed exploration groups with cross", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u2717");
+    expect(frame).toContain("Failed");
+  });
+
+  it("renders empty exploration list gracefully", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={[]} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toBeDefined();
+  });
+});
+
+describe("progress — exploration phase in App (T038)", () => {
+  it("renders exploration phase row with label", () => {
+    const state = createProgressState({ phase: "exploration" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[exploration]");
+  });
+
+  it("shows exploration phase as active when phase is exploration", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: sampleExplorationStatuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[exploration]");
+    // Generation should be pending
+    expect(frame).toContain("[generation]");
+  });
+
+  it("renders exploration dashboard during exploration phase", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: sampleExplorationStatuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("features/user.md");
+    expect(frame).toContain("features/order.md");
+    expect(frame).toContain("layers/services.md");
+  });
+
+  it("does not render exploration dashboard in discovery phase", () => {
+    const state = createProgressState({ phase: "discovery" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).not.toContain("Generating...");
+  });
+
+  it("does not render exploration dashboard in generation phase", () => {
+    const state = createProgressState({
+      phase: "generation",
+      explorationStatuses: sampleExplorationStatuses,
+      groupStatuses: [],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    // No group rows should appear since generation groupStatuses is empty
+    expect(frame).not.toContain("Generating...");
+  });
+
+  it("shows exploration summary count with active groups", () => {
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+      { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
+      { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+      { topicId: "d", outputPath: "d.md", label: "D", status: "generating" },
+      { topicId: "e", outputPath: "e.md", label: "E", status: "generating" },
+      { topicId: "f", outputPath: "f.md", label: "F", status: "queued" },
+      { topicId: "g", outputPath: "g.md", label: "G", status: "queued" },
+      { topicId: "h", outputPath: "h.md", label: "H", status: "queued" },
+    ];
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: statuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 3/8 groups complete (2 active)");
+  });
+
+  it("shows exploration summary count without active when none generating", () => {
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+      { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
+      { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+      { topicId: "d", outputPath: "d.md", label: "D", status: "queued" },
+      { topicId: "e", outputPath: "e.md", label: "E", status: "queued" },
+    ];
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: statuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 3/5 groups complete");
+    expect(frame).not.toContain("active");
+  });
+
+  it("shows exploration summary with failed count", () => {
+    const statuses: GroupStatus[] = [
+      { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+      { topicId: "b", outputPath: "b.md", label: "B", status: "failed" },
+      { topicId: "c", outputPath: "c.md", label: "C", status: "failed" },
+      { topicId: "d", outputPath: "d.md", label: "D", status: "completed" },
+    ];
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: statuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 2/4 groups complete (2 failed)");
+  });
+
+  it("shows previous phases as done when in exploration phase", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      totalFiles: 47,
+      binaryFilesSkipped: 3,
+      totalGroups: 12,
+      featureGroups: 8,
+      layerGroups: 4,
+      totalPages: 14,
+      explorationStatuses: sampleExplorationStatuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Found 47 files (3 binary skipped)");
+    expect(frame).toContain("12 groups (8 feature, 4 layer)");
+    expect(frame).toContain("14 documentation pages planned");
+    expect(frame).toContain("[exploration]");
+    expect(frame).toContain("[generation]");
+  });
+
+  it("updates exploration statuses dynamically via state setter", async () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "queued" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "queued" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "queued" },
+      ],
+    });
+    let setter: ((partial: Partial<ProgressState>) => void) | undefined;
+    const onStateRef = vi.fn((s: (partial: Partial<ProgressState>) => void) => {
+      setter = s;
+    });
+
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+
+    // Initially all queued
+    expect(lastFrame()!).toContain("Exploring: 0/3 groups complete");
+
+    // Simulate exploration progressing
+    setter!({
+      explorationStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+        { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
+        { topicId: "c", outputPath: "c.md", label: "C", status: "queued" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(lastFrame()!).toContain("Exploring: 1/3 groups complete (1 active)");
+  });
+
+  it("renders exploration phase between planning and generation in pipeline order", () => {
+    const state = createProgressState({
+      phase: "complete",
+      totalPages: 10,
+      completedSessions: 10,
+      startedAt: 1000000,
+      completedAt: 1060000,
+      explorationStatuses: [
+        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    const planningPos = frame.indexOf("[planning]");
+    const explorationPos = frame.indexOf("[exploration]");
+    const generationPos = frame.indexOf("[generation]");
+
+    expect(planningPos).toBeGreaterThan(-1);
+    expect(explorationPos).toBeGreaterThan(-1);
+    expect(generationPos).toBeGreaterThan(-1);
+    expect(explorationPos).toBeGreaterThan(planningPos);
+    expect(generationPos).toBeGreaterThan(explorationPos);
+  });
+
+  it("shows Pending for exploration description when no statuses", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: [],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[exploration]");
   });
 });
