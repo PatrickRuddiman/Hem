@@ -146,11 +146,11 @@ export function extractMarkdown(
 /**
  * Parses `relatedFiles` from generated Markdown content.
  *
- * Looks for the "Related Files" section and extracts file paths from
- * backtick-quoted entries (e.g., `` `src/user/controller.ts` ``).
+ * Looks for the "Source Files" or "Related Files" section and extracts file
+ * paths from backtick-quoted entries (e.g., `` `src/user/controller.ts` ``).
  *
  * @param content - The generated Markdown content.
- * @returns Array of relative file paths found in the Related Files section.
+ * @returns Array of relative file paths found in the Source Files section.
  */
 export function parseRelatedFiles(content: string): string[] {
   const files: string[] = [];
@@ -158,8 +158,8 @@ export function parseRelatedFiles(content: string): string[] {
   let inSection = false;
 
   for (const line of lines) {
-    // Detect start of Related Files section
-    if (/^##\s+Related Files/i.test(line)) {
+    // Detect start of Source Files / Related Files section
+    if (/^##\s+(Source|Related) Files/i.test(line)) {
       inSection = true;
       continue;
     }
@@ -269,8 +269,8 @@ export function extractConcepts(content: string): string[] {
 /**
  * Parses cross-references from the generated Markdown.
  *
- * Looks for links in the "Cross-References" section and creates
- * `CrossReference` objects from them.
+ * Looks for links in the "Related Documentation" or "Cross-References"
+ * section and creates `CrossReference` objects from them.
  *
  * @param content - The full Markdown content.
  * @param fromPageId - The topic ID of the current page.
@@ -285,7 +285,7 @@ export function parseCrossReferences(
   let inSection = false;
 
   for (const line of lines) {
-    if (/^##\s+Cross-References/i.test(line)) {
+    if (/^##\s+(Related Documentation|Cross-References)/i.test(line)) {
       inSection = true;
       continue;
     }

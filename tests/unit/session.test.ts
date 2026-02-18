@@ -98,7 +98,7 @@ function makeContext(overrides?: Partial<GenerationContext>): GenerationContext 
 }
 
 /** Default markdown response for mock clients. */
-const DEFAULT_RESPONSE_TEXT = `# User\n\n## Overview\nManages users.\n\n## Related Files\n- \`user/controller.ts\` — HTTP handlers\n- \`user/service.ts\` — Business logic\n\n## Detailed Explanation\nThe User module handles user management.\n\n## Usage Examples\n\`\`\`typescript\nimport { UserService } from './user/service';\n\`\`\`\n\n## Cross-References\n- [Controllers](layers/controllers-layer.md) — Controller patterns\n`;
+const DEFAULT_RESPONSE_TEXT = `# User\n\n## Overview\n\nManages users.\n\n## Source Files\n\n- \`user/controller.ts\` — HTTP handlers\n- \`user/service.ts\` — Business logic\n\n## Architecture and Design\n\nThe User module follows a controller-service pattern.\n\n## Key Concepts\n\n- **UserService**: Core user management service\n\n## Related Documentation\n\n- [Controllers](layers/controllers-layer.md) — Controller patterns\n`;
 
 /** Creates a mock SessionClient that returns configurable responses. */
 function makeMockClient(overrides?: {
@@ -138,21 +138,24 @@ function makeMockClient(overrides?: {
 const SAMPLE_MARKDOWN = `# User
 
 ## Overview
+
 Manages users.
 
-## Related Files
+## Source Files
+
 - \`user/controller.ts\` — HTTP handlers
 - \`user/service.ts\` — Business logic
 
-## Detailed Explanation
+## Architecture and Design
+
 The User module handles user management with \`UserService\` and \`UserController\`.
 
-## Usage Examples
-\`\`\`typescript
-import { UserService } from './user/service';
-\`\`\`
+## Key Concepts
 
-## Cross-References
+- **UserService**: Core user management service
+
+## Related Documentation
+
 - [Controllers](layers/controllers-layer.md) — Controller patterns
 - [Services](layers/services-layer.md) — Service architecture
 `;
@@ -213,8 +216,8 @@ describe("session", () => {
 
       expect(prompt).toContain("`user/controller.ts`");
       expect(prompt).toContain("`user/service.ts`");
-      // Should NOT embed file contents
-      expect(prompt).not.toContain("## Source Files");
+      // Should use tools to read files, not embed file contents
+      expect(prompt).toContain("Read files using tools");
     });
 
     it("should include other documentation pages when multiple groups exist", () => {
@@ -409,15 +412,15 @@ describe("session", () => {
   // ── parseRelatedFiles ───────────────────────────────────────────────
 
   describe("parseRelatedFiles", () => {
-    it("should extract file paths from Related Files section", () => {
+    it("should extract file paths from Source Files section", () => {
       const result = parseRelatedFiles(SAMPLE_MARKDOWN);
 
       expect(result).toContain("user/controller.ts");
       expect(result).toContain("user/service.ts");
     });
 
-    it("should return empty array when no Related Files section", () => {
-      const content = "# Title\n\n## Overview\nNo related files section.";
+    it("should return empty array when no Source Files section", () => {
+      const content = "# Title\n\n## Overview\nNo source files section.";
 
       const result = parseRelatedFiles(content);
 
@@ -426,19 +429,28 @@ describe("session", () => {
 
     it("should stop at the next heading", () => {
       const content =
-        "## Related Files\n- `a.ts` — desc\n\n## Detailed Explanation\n- `b.ts` — not a file\n";
+        "## Source Files\n- `a.ts` — desc\n\n## Architecture and Design\n- `b.ts` — not a file\n";
 
       const result = parseRelatedFiles(content);
 
       expect(result).toEqual(["a.ts"]);
     });
 
-    it("should handle empty Related Files section", () => {
-      const content = "## Related Files\n*No related files.*\n\n## Overview\n";
+    it("should handle empty Source Files section", () => {
+      const content = "## Source Files\n*No source files.*\n\n## Overview\n";
 
       const result = parseRelatedFiles(content);
 
       expect(result).toEqual([]);
+    });
+
+    it("should also match legacy Related Files heading", () => {
+      const content =
+        "## Related Files\n- `legacy.ts` — legacy file\n\n## Overview\n";
+
+      const result = parseRelatedFiles(content);
+
+      expect(result).toEqual(["legacy.ts"]);
     });
   });
 
@@ -464,12 +476,12 @@ describe("session", () => {
     it("should extract concepts from backtick-quoted terms", () => {
       const sections = parseSections(SAMPLE_MARKDOWN);
 
-      const explanation = sections.find(
-        (s) => s.heading === "Detailed Explanation",
+      const archDesign = sections.find(
+        (s) => s.heading === "Architecture and Design",
       );
-      expect(explanation).toBeDefined();
-      expect(explanation!.concepts).toContain("UserService");
-      expect(explanation!.concepts).toContain("UserController");
+      expect(archDesign).toBeDefined();
+      expect(archDesign!.concepts).toContain("UserService");
+      expect(archDesign!.concepts).toContain("UserController");
     });
 
     it("should set vectorId to undefined", () => {
@@ -553,7 +565,7 @@ describe("session", () => {
   // ── parseCrossReferences ────────────────────────────────────────────
 
   describe("parseCrossReferences", () => {
-    it("should parse markdown links from Cross-References section", () => {
+    it("should parse markdown links from Related Documentation section", () => {
       const refs = parseCrossReferences(SAMPLE_MARKDOWN, "user-feature");
 
       expect(refs).toHaveLength(2);
@@ -562,7 +574,7 @@ describe("session", () => {
       expect(refs[0]!.concept).toBe("Controller patterns");
     });
 
-    it("should return empty array when no Cross-References section", () => {
+    it("should return empty array when no Related Documentation section", () => {
       const content = "# Title\n\n## Overview\nNo refs.";
 
       const refs = parseCrossReferences(content, "user-feature");
@@ -572,7 +584,7 @@ describe("session", () => {
 
     it("should extract anchors from paths", () => {
       const content =
-        "## Cross-References\n- [User Model](features/user.md#user-model) — Data modeling\n";
+        "## Related Documentation\n- [User Model](features/user.md#user-model) — Data modeling\n";
 
       const refs = parseCrossReferences(content, "order-feature");
 
@@ -583,7 +595,7 @@ describe("session", () => {
 
     it("should handle em-dash separator", () => {
       const content =
-        "## Cross-References\n- [Auth](features/auth.md) — Authentication flow\n";
+        "## Related Documentation\n- [Auth](features/auth.md) — Authentication flow\n";
 
       const refs = parseCrossReferences(content, "user-feature");
 
@@ -593,7 +605,7 @@ describe("session", () => {
 
     it("should handle hyphen separator", () => {
       const content =
-        "## Cross-References\n- [Auth](features/auth.md) - Authentication flow\n";
+        "## Related Documentation\n- [Auth](features/auth.md) - Authentication flow\n";
 
       const refs = parseCrossReferences(content, "user-feature");
 
@@ -603,11 +615,21 @@ describe("session", () => {
 
     it("should stop at next heading", () => {
       const content =
-        "## Cross-References\n- [Auth](features/auth.md) — Auth flow\n\n## Footer\n- [Ignore](x.md) — skip\n";
+        "## Related Documentation\n- [Auth](features/auth.md) — Auth flow\n\n## Footer\n- [Ignore](x.md) — skip\n";
 
       const refs = parseCrossReferences(content, "test");
 
       expect(refs).toHaveLength(1);
+    });
+
+    it("should also match legacy Cross-References heading", () => {
+      const content =
+        "## Cross-References\n- [Auth](features/auth.md) — Auth flow\n";
+
+      const refs = parseCrossReferences(content, "test");
+
+      expect(refs).toHaveLength(1);
+      expect(refs[0]!.concept).toBe("Auth flow");
     });
   });
 

@@ -2,36 +2,24 @@
  * Documentation page templates for hemline.
  *
  * Provides a standardized template for every generated documentation page
- * per FR-016 and specs/001-hemline-cli/contracts/cli-interface.md (lines 67-89).
+ * per FR-004, FR-006, FR-007, FR-010, FR-016, FR-018 and
+ * specs/002-doc-quality-standards/contracts/page-template.md.
  *
- * Template sections:
+ * Template sections (WHAT/WHY/HOW structure):
  *   1. Title (H1)
- *   2. Overview — brief description
- *   3. Related Files — bullet list with paths and descriptions
- *   4. Detailed Explanation — in-depth code explanation
- *   5. Usage Examples — TypeScript code blocks
- *   6. Cross-References — links to related pages
+ *   2. Overview — WHAT this is and WHY it exists
+ *   3. Source Files — bullet list of paths (no code)
+ *   4. Architecture and Design — HOW it works
+ *   5. Key Concepts — domain terminology and entities
+ *   6. Integration Details — operational integration info (optional)
+ *   7. Troubleshooting — links to TSG pages (optional)
+ *   8. Related Documentation — links to related pages
  */
 
-/** Data required to fill a documentation page template. */
-export interface PageTemplateData {
-  /** Page title rendered as H1. */
-  title: string;
-  /** Brief description of what this module/feature/layer does. */
-  overview: string;
-  /** Source files documented on this page. */
-  relatedFiles: Array<{ path: string; description: string }>;
-  /** In-depth explanation of the code, design decisions, and behavior. */
-  explanation: string;
-  /** Practical usage examples (TypeScript). */
-  examples: string;
-  /** Links to related documentation pages. */
-  crossReferences: Array<{
-    title: string;
-    path: string;
-    description: string;
-  }>;
-}
+import type { PageTemplateData } from "./types.js";
+
+// Re-export so existing imports from templates.ts still work.
+export type { PageTemplateData } from "./types.js";
 
 /**
  * Returns the documentation page template string.
@@ -39,32 +27,44 @@ export interface PageTemplateData {
  * The template contains placeholder tokens (`{title}`, `{overview}`, etc.)
  * that are filled in by {@link formatPageFromTemplate}.
  *
- * Sections match the contract in cli-interface.md lines 67-89:
+ * Sections follow the WHAT/WHY/HOW structure defined in the
+ * page-template contract (002-doc-quality-standards):
  *   - Title (H1)
- *   - Overview
- *   - Related Files
- *   - Detailed Explanation
- *   - Usage Examples
- *   - Cross-References
+ *   - Overview (WHAT/WHY)
+ *   - Source Files
+ *   - Architecture and Design (HOW) + optional diagrams
+ *   - Key Concepts
+ *   - Integration Details (conditional)
+ *   - Troubleshooting (conditional)
+ *   - Related Documentation
  */
 export function getPageTemplate(): string {
   return `# {title}
 
 ## Overview
+
 {overview}
 
-## Related Files
-{relatedFiles}
+## Source Files
 
-## Detailed Explanation
-{explanation}
+{sourceFiles}
 
-## Usage Examples
-\`\`\`typescript
-{examples}
-\`\`\`
+## Architecture and Design
 
-## Cross-References
+{architectureDesign}
+
+{diagrams}
+
+## Key Concepts
+
+{keyConcepts}
+
+{integrationDetails}
+
+{troubleshooting}
+
+## Related Documentation
+
 {crossReferences}
 `;
 }
@@ -76,37 +76,57 @@ export function getPageTemplate(): string {
  * @returns A complete Markdown string ready for writing to disk.
  */
 export function formatPageFromTemplate(data: PageTemplateData): string {
-  const relatedFilesSection =
+  const sourceFilesSection =
     data.relatedFiles.length > 0
       ? data.relatedFiles
           .map((f) => `- \`${f.path}\` — ${f.description}`)
           .join("\n")
-      : "*No related files.*";
+      : "*No source files.*";
+
+  const diagramsSection =
+    data.diagrams != null && data.diagrams.length > 0
+      ? `\n${data.diagrams}\n`
+      : "";
+
+  const integrationDetailsSection =
+    data.integrationDetails != null && data.integrationDetails.length > 0
+      ? `## Integration Details\n\n${data.integrationDetails}\n`
+      : "";
+
+  const troubleshootingSection =
+    data.tsgLinks.length > 0
+      ? `## Troubleshooting\n\n${data.tsgLinks
+          .map((link) => `- [${link.title}](${link.path})`)
+          .join("\n")}\n`
+      : "";
 
   const crossReferencesSection =
     data.crossReferences.length > 0
       ? data.crossReferences
           .map((ref) => `- [${ref.title}](${ref.path}) — ${ref.description}`)
           .join("\n")
-      : "*No cross-references.*";
+      : "*No related documentation.*";
 
   return `# ${data.title}
 
 ## Overview
+
 ${data.overview}
 
-## Related Files
-${relatedFilesSection}
+## Source Files
 
-## Detailed Explanation
-${data.explanation}
+${sourceFilesSection}
 
-## Usage Examples
-\`\`\`typescript
-${data.examples}
-\`\`\`
+## Architecture and Design
 
-## Cross-References
+${data.architectureDesign}
+${diagramsSection}
+## Key Concepts
+
+${data.keyConcepts}
+
+${integrationDetailsSection}${troubleshootingSection}## Related Documentation
+
 ${crossReferencesSection}
 `;
 }
