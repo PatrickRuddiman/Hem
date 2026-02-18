@@ -25,5 +25,6 @@ This phase embeds the Google Markdown style guide rules into all four content-pr
 
 ## Completion
 
-- [ ] Verify all modified agent files compile with `npx tsc --noEmit`
+- [x] Verify all modified agent files compile with `npx tsc --noEmit`
+  > **Verified**: Ran `npx tsc --noEmit` on the full project — all 4 agent files (exploration-agent.ts, documentation-agent.ts, architecture-agent.ts, merge-agent.ts) compile cleanly with zero errors. All 1706 tests pass.
 - [ ] Verify `npm run build` succeeds
