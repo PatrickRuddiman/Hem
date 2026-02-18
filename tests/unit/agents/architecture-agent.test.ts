@@ -530,7 +530,7 @@ describe("ArchitectureAgent.buildPrompt", () => {
 
     expect(prompt).toContain("## How to work");
     expect(prompt).toContain("Read key files");
-    expect(prompt).toContain("Synthesize across groups");
+    expect(prompt).toContain("Synthesize questions across groups");
     expect(prompt).toContain("Generate diagrams");
     expect(prompt).toContain("Link to detail pages");
   });
@@ -640,6 +640,124 @@ describe("ArchitectureAgent.buildPrompt", () => {
     expect(prompt).toContain("Infrastructure");
     expect(prompt).toContain("Entity relationships");
     expect(prompt).toContain("prose description");
+  });
+
+  // ── Quality Standard #1: Synthesize Questions Across the System ──
+
+  it("should include quality standard heading for synthesizing questions", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## Quality Standard: Synthesize Questions Across the System");
+  });
+
+  it("should include primary quality standard principle about synthesizing operational questions", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("the architecture overview must synthesize");
+    expect(prompt).toContain("operational questions from ALL exploration groups");
+    expect(prompt).toContain("system-wide view");
+    expect(prompt).toContain("cross-cutting patterns");
+    expect(prompt).toContain("link to feature pages for detailed");
+  });
+
+  it("should instruct agent to synthesize operational questions across groups", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("### Synthesize operational questions across groups");
+    expect(prompt).toContain("operationalQuestions");
+    expect(prompt).toContain("system-wide patterns");
+    expect(prompt).toContain("Do NOT duplicate detailed answers");
+  });
+
+  it("should include cross-cutting concerns section with specific examples", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("### Address cross-cutting concerns");
+    expect(prompt).toContain("Secrets rotation");
+    expect(prompt).toContain("Monitoring and observability");
+    expect(prompt).toContain("Database access");
+    expect(prompt).toContain("Error handling and resilience");
+    expect(prompt).toContain("Authentication and authorization");
+  });
+
+  it("should include link-to-detail-pages instructions with relative path examples", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("### Link to detail pages, don't duplicate");
+    expect(prompt).toContain("feature page that");
+    expect(prompt).toContain("OVERVIEW");
+    expect(prompt).toContain("DEPTH");
+    expect(prompt).toContain("relative paths");
+  });
+
+  it("should include 'Answer the questions the code asks' as rule #1 in documentation quality standards", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("1. **Answer the questions the code asks**");
+    expect(prompt).toContain("Synthesize operational, conceptual");
+    expect(prompt).toContain("cross-cutting");
+    expect(prompt).toContain("Link to feature pages for detailed answers");
+  });
+
+  it("should include how-to-work step for synthesizing questions across groups", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Synthesize questions across groups");
+    expect(prompt).toContain("Review ALL operational and architectural");
+    expect(prompt).toContain("system-wide patterns");
+  });
+
+  it("should include how-to-work step for addressing cross-cutting concerns", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Address cross-cutting concerns");
+    expect(prompt).toContain("secrets rotation, monitoring strategy, shared databases, authentication");
+  });
+
+  it("should include Cross-Cutting Concerns section in document structure template", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## Cross-Cutting Concerns");
+    expect(prompt).toContain("monitoring strategy, secrets management, shared databases");
+  });
+
+  it("should include output format key rules about synthesis and cross-cutting concerns", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Synthesize operational questions from ALL groups");
+    expect(prompt).toContain("Address cross-cutting concerns");
+    expect(prompt).toContain("do NOT duplicate content");
+  });
+
+  it("should instruct linking to feature pages rather than duplicating in how-to-work", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    // Step 4: Link to detail pages
+    expect(prompt).toContain("Do NOT duplicate detailed");
+    expect(prompt).toContain("system-level context");
+    expect(prompt).toContain("feature page for the full answer");
   });
 });
 

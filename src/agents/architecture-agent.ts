@@ -158,32 +158,87 @@ export class ArchitectureAgent {
       "",
     );
 
-    // 2. Documentation quality standards
+    // 2. Quality Standard: Synthesize Questions Across the System
+    parts.push(
+      "## Quality Standard: Synthesize Questions Across the System",
+      "",
+    );
+    parts.push(
+      `Your primary quality standard is: **the architecture overview must synthesize`,
+      `operational questions from ALL exploration groups into a system-wide view,`,
+      `identify cross-cutting patterns, and link to feature pages for detailed`,
+      `answers.** The architecture page is the reader's entry point — it must surface`,
+      `system-wide concerns that no single feature page addresses on its own.`,
+      "",
+      `### Synthesize operational questions across groups`,
+      "",
+      `- Review the \`operationalQuestions\` and \`questions\` arrays from EVERY group's`,
+      `  exploration findings.`,
+      `- Identify **system-wide patterns**: e.g., "All services use Azure Application`,
+      `  Insights for monitoring", "Every microservice connects to the same PostgreSQL`,
+      `  cluster", "Secrets are managed centrally via AWS Secrets Manager".`,
+      `- Surface these patterns in dedicated architecture sections (e.g., "Monitoring`,
+      `  Strategy", "Data Layer", "Secrets Management").`,
+      `- Do NOT duplicate detailed answers — link to the specific feature page where`,
+      `  the full answer lives. For example: "For Application Insights query examples,`,
+      `  see [Monitoring](./features/monitoring.md)."`,
+      "",
+      `### Address cross-cutting concerns`,
+      "",
+      `- For each concern that spans multiple groups, explain the SYSTEM-LEVEL approach:`,
+      `  - **Secrets rotation**: How does the system handle secrets rotation across all`,
+      `    services? Is there a centralized rotation policy?`,
+      `  - **Monitoring and observability**: Is there a unified dashboard? How are traces`,
+      `    correlated across services?`,
+      `  - **Database access**: Do multiple services share a database? How are migrations`,
+      `    coordinated?`,
+      `  - **Error handling and resilience**: Is there a system-wide retry policy? How do`,
+      `    circuit breakers work across the system?`,
+      `  - **Authentication and authorization**: Is there a shared auth provider? How do`,
+      `    services validate tokens?`,
+      "",
+      `### Link to detail pages, don't duplicate`,
+      "",
+      `- For every component or integration mentioned, link to the feature page that`,
+      `  contains the detailed answer. The architecture page provides the OVERVIEW;`,
+      `  feature pages provide the DEPTH.`,
+      `- Use relative paths: e.g., \`[Authentication](./features/auth.md)\``,
+      `- If a question is best answered in a feature page, say so explicitly:`,
+      `  "For credential rotation procedures, see [Secrets Management](./features/secrets.md)."`,
+      "",
+    );
+
+    // 3. Documentation quality standards
     parts.push("## Documentation quality standards", "");
     parts.push("Follow these rules:", "");
     parts.push(
-      `1. **WHAT and WHY first**: The overview page must start by explaining WHAT the`,
+      `1. **Answer the questions the code asks**: Synthesize operational, conceptual,`,
+      `   architectural, and troubleshooting questions from all exploration groups into`,
+      `   the architecture overview. Identify system-wide patterns and cross-cutting`,
+      `   concerns. Link to feature pages for detailed answers — do not duplicate content.`,
+      "",
+      `2. **WHAT and WHY first**: The overview page must start by explaining WHAT the`,
       `   application is and WHY it exists — in terms a non-technical stakeholder can`,
       `   understand.`,
       "",
-      `2. **System-level diagrams**: Generate Mermaid diagrams for:`,
+      `3. **System-level diagrams**: Generate Mermaid diagrams for:`,
       `   - **Service topology**: How services/modules interact (flowchart or C4)`,
       `   - **Data flow**: How data moves through the system (sequence or flowchart)`,
       `   - **Infrastructure**: Cloud resources, databases, message queues (flowchart)`,
       `   - **Entity relationships**: Database schema (ER diagram) — only if 5+ tables`,
       `   Every diagram MUST have a prose description explaining what it depicts.`,
       "",
-      `3. **No verbatim source code**: Reference source files by path, never embed code.`,
+      `4. **No verbatim source code**: Reference source files by path, never embed code.`,
       "",
-      `4. **Google Markdown style guide**: ATX headings, single H1, informative links,`,
+      `5. **Google Markdown style guide**: ATX headings, single H1, informative links,`,
       `   4-space list nesting, Markdown over HTML.`,
       "",
-      `5. **Readable structure**: The architecture overview should be scannable.`,
+      `6. **Readable structure**: The architecture overview should be scannable.`,
       `   Use clear headings for each architectural concern.`,
       "",
     );
 
-    // 3. Task description
+    // 4. Task description
     parts.push("## Your task", "");
     parts.push(
       `Generate the architecture overview for **${projectName}**.`,
@@ -192,7 +247,7 @@ export class ArchitectureAgent {
       "",
     );
 
-    // 4. Exploration findings
+    // 5. Exploration findings
     parts.push("## Exploration findings", "");
     if (allFindings.length > 0) {
       parts.push(
@@ -207,12 +262,12 @@ export class ArchitectureAgent {
       );
     }
 
-    // 5. File groups in this project
+    // 6. File groups in this project
     parts.push("## File groups in this project", "");
     parts.push(ArchitectureAgent.formatGroupSummaries(allGroupSummaries));
     parts.push("");
 
-    // 6. Generated page summaries (for component index linking)
+    // 7. Generated page summaries (for component index linking)
     const successfulPages = pages.filter(
       (p) => p.status !== "failed" && p.content.length > 0,
     );
@@ -227,27 +282,35 @@ export class ArchitectureAgent {
       parts.push("");
     }
 
-    // 7. How to work — tool-based exploration instructions
+    // 8. How to work — tool-based exploration instructions
     parts.push("## How to work", "");
     parts.push(
       `1. **Read key files**: Use tools to read entry points, configuration files, and`,
       `   any infrastructure-as-code files. Focus on understanding the system's`,
       `   boundaries and connections.`,
       "",
-      `2. **Synthesize across groups**: The exploration findings come from individual`,
-      `   groups. Your job is to synthesize a SYSTEM-LEVEL view — how all the pieces`,
-      `   fit together.`,
+      `2. **Synthesize questions across groups**: Review ALL operational and architectural`,
+      `   questions from every group's exploration findings. Identify system-wide patterns`,
+      `   — e.g., shared monitoring platforms, common database clusters, centralized`,
+      `   secrets management. Surface cross-cutting concerns that no single feature page`,
+      `   addresses alone.`,
       "",
       `3. **Generate diagrams**: Create Mermaid diagrams for every complexity signal`,
       `   found. Also generate a system-level service topology diagram even if no`,
       `   specific complexity signal was raised.`,
       "",
       `4. **Link to detail pages**: For each component or module mentioned, link to`,
-      `   the relevant documentation page using relative paths.`,
+      `   the relevant documentation page using relative paths. Do NOT duplicate detailed`,
+      `   answers from feature pages — instead, provide the system-level context and link`,
+      `   to the feature page for the full answer.`,
+      "",
+      `5. **Address cross-cutting concerns**: For concerns that span multiple services`,
+      `   (secrets rotation, monitoring strategy, shared databases, authentication),`,
+      `   explain the system-wide approach and link to relevant feature pages for details.`,
       "",
     );
 
-    // 8. Document structure
+    // 9. Document structure
     parts.push("## Document structure", "");
     parts.push(
       "Follow this structure:",
@@ -291,17 +354,27 @@ export class ArchitectureAgent {
       `## Key Design Decisions`,
       `(Major architectural choices and their rationale)`,
       "",
+      `## Cross-Cutting Concerns`,
+      `(System-wide patterns: monitoring strategy, secrets management, shared databases,`,
+      `authentication approach. Link to feature pages for details.)`,
+      "",
       `## Component Index`,
       `(Table or list linking to each feature/module documentation page)`,
       `\`\`\``,
       "",
     );
 
-    // 9. Output format
+    // 10. Output format
     parts.push("## Output format", "");
     parts.push(
       `Respond with the complete Markdown document. Do NOT wrap in code fences.`,
       `Start with \`# ${projectName} — Architecture Overview\`.`,
+      "",
+      `Key rules:`,
+      `- Synthesize operational questions from ALL groups — identify system-wide patterns`,
+      `- Address cross-cutting concerns (secrets rotation, monitoring, shared databases)`,
+      `- Link to feature pages for detailed answers — do NOT duplicate content`,
+      `- Every Mermaid diagram MUST have an accompanying prose description`,
     );
 
     return parts.join("\n");
