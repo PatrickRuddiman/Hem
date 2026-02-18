@@ -202,7 +202,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
     createPlan: vi.fn().mockReturnValue(createMockPlan()),
     createOrchestrator: vi.fn().mockResolvedValue(createMockOrchestrator()),
-    generateDocumentation: vi.fn().mockResolvedValue(createMockPages()),
+    generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPages(), explorationFindings: [] }),
     renderDashboard: vi.fn().mockReturnValue(createMockDashboard()),
     createDedupIndex: vi.fn().mockResolvedValue(createMockDedupIndex()),
     embedSections: vi.fn().mockResolvedValue(undefined),

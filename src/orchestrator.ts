@@ -472,7 +472,8 @@ export async function generateAndWriteDoc(
  * @param options            - CLI options including source/destination paths.
  * @param onProgress         - Callback to update progress state.
  * @param explorationAgent   - Optional exploration agent for Phase A.
- * @returns All `DocumentationPage[]` results (including any that failed).
+ * @returns An object with `pages` (all DocumentationPage results including
+ *          any that failed) and `explorationFindings` from Phase A.
  *
  * Reference: FR-005, FR-006, FR-013, US8, plan.md lines 96-119, 268-294.
  */
@@ -482,7 +483,7 @@ export async function generateDocumentation(
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
   explorationAgent?: ExplorationAgent,
-): Promise<DocumentationPage[]> {
+): Promise<{ pages: DocumentationPage[]; explorationFindings: ExplorationFindings[] }> {
   const destinationPath = resolve(options.destination);
   const projectName = basename(resolve(options.source));
 
@@ -775,7 +776,7 @@ export async function generateDocumentation(
     });
   }
 
-  return pages;
+  return { pages, explorationFindings: allFindings };
 }
 
 // ── Exit Code ──────────────────────────────────────────────────────────

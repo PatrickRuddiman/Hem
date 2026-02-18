@@ -1,13 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { ArchitectureAgent } from "../../../src/agents/architecture-agent.js";
+import {
+  ArchitectureAgent,
+  type ArchPromptParams,
+  type ArchGroupSummary,
+} from "../../../src/agents/architecture-agent.js";
 import type { SessionClient } from "../../../src/session.js";
 import type {
-  DocumentationPlan,
   DocumentationPage,
   HierarchyNode,
-  PlannedTopic,
-  FileGroup,
-  FileInfo,
+  ExplorationFindings,
 } from "../../../src/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
 
@@ -17,73 +18,65 @@ import { AuthExpiredError } from "../../../src/auth.js";
  * Covers:
  *   - renderHierarchy: plain-text tree rendering from HierarchyNode
  *   - extractMarkdown: markdown extraction from response parts
- *   - buildPrompt: prompt construction from plan and pages
+ *   - formatAllFindings: formatting exploration findings for the prompt
+ *   - formatGroupSummaries: formatting group summaries for the prompt
+ *   - buildPrompt: prompt construction from ArchPromptParams
  *   - run(): full pipeline with mock client, error handling, AuthExpiredError propagation
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-function makeFile(path: string): FileInfo {
+function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
-    path,
-    absolutePath: `/project/src/${path}`,
-    extension: path.includes(".") ? "." + path.split(".").pop()! : "",
-    size: 100,
-    isBinary: false,
-  };
-}
-
-function makeGroup(id: string, label: string, files: string[]): FileGroup {
-  return {
-    id,
-    label,
-    type: "vertical",
-    files: files.map((f) => makeFile(f)),
-    directory: "src",
-  };
-}
-
-function makeTopic(
-  id: string,
-  title: string,
-  group: FileGroup,
-  outputPath: string,
-): PlannedTopic {
-  return {
-    id,
-    title,
-    group,
-    outputPath,
-    level: "module",
-    dependsOn: [],
-  };
-}
-
-function makeHierarchy(overrides?: Partial<HierarchyNode>): HierarchyNode {
-  return {
-    id: overrides?.id ?? "root",
-    label: overrides?.label ?? "Project",
-    children: overrides?.children ?? [],
-    outputPath: overrides?.outputPath ?? null,
-  };
-}
-
-function makePlan(overrides?: Partial<DocumentationPlan>): DocumentationPlan {
-  const group1 = makeGroup("auth-group", "Auth", ["auth.ts"]);
-  const group2 = makeGroup("user-group", "User", ["user.ts"]);
-  return {
-    title: overrides?.title ?? "My Project",
-    groups: overrides?.groups ?? [
-      makeTopic("auth", "Authentication", group1, "features/auth.md"),
-      makeTopic("user", "User Management", group2, "features/user.md"),
+    groupId: overrides?.groupId ?? "auth-group",
+    summary: overrides?.summary ?? "Authentication module with OAuth2 and JWT support.",
+    questions: overrides?.questions ?? [
+      {
+        question: "How are JWT tokens refreshed?",
+        context: "Token refresh logic in auth.ts",
+        category: "operational",
+      },
     ],
-    hierarchy: overrides?.hierarchy ?? makeHierarchy({
-      children: [
-        makeHierarchy({ id: "auth", label: "Authentication", outputPath: "features/auth.md" }),
-        makeHierarchy({ id: "user", label: "User Management", outputPath: "features/user.md" }),
-      ],
-    }),
-    totalFiles: overrides?.totalFiles ?? 2,
+    integrations: overrides?.integrations ?? [
+      {
+        name: "Auth0",
+        type: "auth",
+        sourceLocations: ["src/auth/provider.ts"],
+        officialDocsUrl: "https://auth0.com/docs",
+        operationalQuestions: ["How to rotate client secrets?"],
+      },
+    ],
+    complexitySignals: overrides?.complexitySignals ?? [
+      {
+        type: "data-flow",
+        description: "OAuth2 authorization code flow with PKCE",
+        involvedFiles: ["src/auth/oauth.ts", "src/auth/callback.ts"],
+        diagramType: "sequence",
+      },
+    ],
+    crossGroupDependencies: overrides?.crossGroupDependencies ?? ["user-group"],
+    styleGuides: overrides?.styleGuides ?? [],
+  };
+}
+
+function makeEmptyFindings(groupId: string): ExplorationFindings {
+  return {
+    groupId,
+    summary: `Group ${groupId} summary.`,
+    questions: [],
+    integrations: [],
+    complexitySignals: [],
+    crossGroupDependencies: [],
+    styleGuides: [],
+  };
+}
+
+function makeGroupSummary(overrides?: Partial<ArchGroupSummary>): ArchGroupSummary {
+  return {
+    id: overrides?.id ?? "auth-group",
+    label: overrides?.label ?? "Authentication",
+    outputPath: overrides?.outputPath ?? "features/auth.md",
+    files: overrides?.files ?? ["src/auth.ts", "src/auth/provider.ts"],
   };
 }
 
@@ -103,6 +96,34 @@ function makePage(
     crossReferences: [],
     status,
     error: undefined,
+  };
+}
+
+function makeHierarchy(overrides?: Partial<HierarchyNode>): HierarchyNode {
+  return {
+    id: overrides?.id ?? "root",
+    label: overrides?.label ?? "Project",
+    children: overrides?.children ?? [],
+    outputPath: overrides?.outputPath ?? null,
+  };
+}
+
+function makeParams(overrides?: Partial<ArchPromptParams>): ArchPromptParams {
+  return {
+    projectName: overrides?.projectName ?? "My Project",
+    sourceRoot: overrides?.sourceRoot ?? "/home/user/project/src",
+    destinationRoot: overrides?.destinationRoot ?? "/home/user/project/docs",
+    allFindings: overrides?.allFindings ?? [makeFindings()],
+    allGroupSummaries: overrides?.allGroupSummaries ?? [
+      makeGroupSummary(),
+      makeGroupSummary({
+        id: "user-group",
+        label: "User Management",
+        outputPath: "features/user.md",
+        files: ["src/user.ts"],
+      }),
+    ],
+    pages: overrides?.pages ?? [],
   };
 }
 
@@ -136,7 +157,7 @@ function makeClient(overrides?: {
               parts: overrides?.responseParts ?? [
                 {
                   type: "text",
-                  text: "# My Project — Architecture Overview\n\n## System Overview\n\nOverview content.\n\n## Key Components\n\nComponents here.",
+                  text: "# My Project — Architecture Overview\n\n## What is My Project?\n\nOverview content.\n\n## System Architecture\n\nComponents here.",
                 },
               ],
             },
@@ -295,110 +316,330 @@ describe("ArchitectureAgent.extractMarkdown", () => {
   });
 });
 
+// ── formatAllFindings ───────────────────────────────────────────────────
+
+describe("ArchitectureAgent.formatAllFindings", () => {
+  it("should format a single group's findings with summary", () => {
+    const findings = [makeFindings({ groupId: "auth-group" })];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("### Group: auth-group");
+    expect(result).toContain("**Summary**: Authentication module");
+  });
+
+  it("should format integrations with name, type, and files", () => {
+    const findings = [makeFindings()];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("**Auth0** (auth)");
+    expect(result).toContain("Files: src/auth/provider.ts");
+  });
+
+  it("should include official docs URL for integrations", () => {
+    const findings = [makeFindings()];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("Official docs: https://auth0.com/docs");
+  });
+
+  it("should include operational questions for integrations", () => {
+    const findings = [makeFindings()];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("How to rotate client secrets?");
+  });
+
+  it("should format complexity signals with type and diagram suggestion", () => {
+    const findings = [makeFindings()];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("[data-flow]");
+    expect(result).toContain("OAuth2 authorization code flow");
+    expect(result).toContain("Suggested diagram: sequence");
+  });
+
+  it("should include cross-group dependencies", () => {
+    const findings = [makeFindings({ crossGroupDependencies: ["user-group", "db-group"] })];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("**Cross-group dependencies**: user-group, db-group");
+  });
+
+  it("should format multiple groups' findings", () => {
+    const findings = [
+      makeFindings({ groupId: "auth-group" }),
+      makeEmptyFindings("user-group"),
+    ];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("### Group: auth-group");
+    expect(result).toContain("### Group: user-group");
+  });
+
+  it("should include architectural and operational questions", () => {
+    const findings = [makeFindings({
+      questions: [
+        { question: "Arch question?", context: "ctx1", category: "architectural" },
+        { question: "Ops question?", context: "ctx2", category: "operational" },
+        { question: "Conceptual q?", context: "ctx3", category: "conceptual" },
+      ],
+    })];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("Arch question?");
+    expect(result).toContain("Ops question?");
+    // Conceptual questions are filtered out for the architecture view
+    expect(result).not.toContain("Conceptual q?");
+  });
+
+  it("should include style guides when present", () => {
+    const findings = [makeFindings({
+      styleGuides: [
+        {
+          name: "ESLint Config",
+          type: "linter",
+          filePath: ".eslintrc.json",
+          description: "Project linting rules",
+        },
+      ],
+    })];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("**ESLint Config** (linter) — .eslintrc.json");
+  });
+
+  it("should skip empty sections for groups with no findings", () => {
+    const findings = [makeEmptyFindings("empty-group")];
+
+    const result = ArchitectureAgent.formatAllFindings(findings);
+
+    expect(result).toContain("### Group: empty-group");
+    expect(result).toContain("**Summary**:");
+    expect(result).not.toContain("**Integrations**");
+    expect(result).not.toContain("**Complexity signals**");
+    expect(result).not.toContain("**Cross-group dependencies**");
+    expect(result).not.toContain("**Architectural questions**");
+  });
+});
+
+// ── formatGroupSummaries ────────────────────────────────────────────────
+
+describe("ArchitectureAgent.formatGroupSummaries", () => {
+  it("should format a single group with label, id, outputPath, and files", () => {
+    const groups = [makeGroupSummary()];
+
+    const result = ArchitectureAgent.formatGroupSummaries(groups);
+
+    expect(result).toContain("**Authentication** (auth-group)");
+    expect(result).toContain("`features/auth.md`");
+    expect(result).toContain("Files: src/auth.ts, src/auth/provider.ts");
+  });
+
+  it("should format multiple groups", () => {
+    const groups = [
+      makeGroupSummary({ id: "auth-group", label: "Auth" }),
+      makeGroupSummary({ id: "user-group", label: "User", outputPath: "features/user.md", files: ["src/user.ts"] }),
+    ];
+
+    const result = ArchitectureAgent.formatGroupSummaries(groups);
+
+    expect(result).toContain("**Auth** (auth-group)");
+    expect(result).toContain("**User** (user-group)");
+    expect(result).toContain("`features/user.md`");
+  });
+
+  it("should return 'No file groups defined.' for empty groups", () => {
+    const result = ArchitectureAgent.formatGroupSummaries([]);
+
+    expect(result).toBe("No file groups defined.");
+  });
+});
+
 // ── buildPrompt ─────────────────────────────────────────────────────────
 
 describe("ArchitectureAgent.buildPrompt", () => {
-  it("should include the project title", () => {
-    const plan = makePlan({ title: "hemline" });
-    const pages: DocumentationPage[] = [];
+  it("should include the project name", () => {
+    const params = makeParams({ projectName: "hemline" });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
     expect(prompt).toContain("hemline");
   });
 
-  it("should include file groups with labels and file paths", () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+  it("should include sourceRoot", () => {
+    const params = makeParams({ sourceRoot: "/home/user/project/src" });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
+    expect(prompt).toContain("**Source root**: /home/user/project/src");
+  });
+
+  it("should include documentation quality standards", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## Documentation quality standards");
+    expect(prompt).toContain("WHAT and WHY first");
+    expect(prompt).toContain("System-level diagrams");
+    expect(prompt).toContain("No verbatim source code");
+    expect(prompt).toContain("Google Markdown style guide");
+  });
+
+  it("should include exploration findings section", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## Exploration findings");
+    expect(prompt).toContain("Auth0");
+    expect(prompt).toContain("data-flow");
+  });
+
+  it("should show no-findings message when allFindings is empty", () => {
+    const params = makeParams({ allFindings: [] });
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("No exploration findings available");
+  });
+
+  it("should include file group summaries", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## File groups in this project");
     expect(prompt).toContain("Authentication");
-    expect(prompt).toContain("auth.ts");
     expect(prompt).toContain("User Management");
-    expect(prompt).toContain("user.ts");
   });
 
-  it("should include the hierarchy tree", () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+  it("should include how-to-work section with tool instructions", () => {
+    const params = makeParams();
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("Documentation Hierarchy");
-    expect(prompt).toContain("features/auth.md");
-    expect(prompt).toContain("features/user.md");
+    expect(prompt).toContain("## How to work");
+    expect(prompt).toContain("Read key files");
+    expect(prompt).toContain("Synthesize across groups");
+    expect(prompt).toContain("Generate diagrams");
+    expect(prompt).toContain("Link to detail pages");
   });
 
-  it("should include page summaries for successful pages", () => {
-    const plan = makePlan();
-    const pages = [
-      makePage("auth", "Authentication module handles login, logout, and token refresh flows.", "features/auth.md"),
-    ];
+  it("should include document structure template", () => {
+    const params = makeParams({ projectName: "hemline" });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("Generated Page Summaries");
-    expect(prompt).toContain("Authentication module handles login");
+    expect(prompt).toContain("## Document structure");
+    expect(prompt).toContain("# hemline — Architecture Overview");
+    expect(prompt).toContain("## What is hemline?");
+    expect(prompt).toContain("## Why does it exist?");
+    expect(prompt).toContain("## System Architecture");
+    expect(prompt).toContain("## Data Flow");
+    expect(prompt).toContain("## Infrastructure");
+    expect(prompt).toContain("## Key Design Decisions");
+    expect(prompt).toContain("## Component Index");
+  });
+
+  it("should include output format instructions", () => {
+    const params = makeParams({ projectName: "hemline" });
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## Output format");
+    expect(prompt).toContain("Do NOT wrap in code fences");
+    expect(prompt).toContain("# hemline — Architecture Overview");
+  });
+
+  it("should include generated page summaries for successful pages", () => {
+    const params = makeParams({
+      pages: [
+        makePage("auth", "Authentication handles login flows.", "features/auth.md"),
+      ],
+    });
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("## Generated documentation pages");
+    expect(prompt).toContain("Authentication handles login flows.");
   });
 
   it("should truncate page summaries to 200 chars", () => {
-    const plan = makePlan();
     const longContent = "A".repeat(300);
-    const pages = [makePage("auth", longContent, "features/auth.md")];
+    const params = makeParams({
+      pages: [makePage("auth", longContent, "features/auth.md")],
+    });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
-    // Summary should be the first 200 chars + "..."
     expect(prompt).toContain("A".repeat(200) + "...");
     expect(prompt).not.toContain("A".repeat(201));
   });
 
   it("should exclude failed pages from summaries", () => {
-    const plan = makePlan();
-    const pages = [
-      makePage("auth", "Good content.", "features/auth.md", "generated"),
-      makePage("user", "Failed content.", "features/user.md", "failed"),
-    ];
+    const params = makeParams({
+      pages: [
+        makePage("auth", "Good content.", "features/auth.md", "generated"),
+        makePage("user", "Failed content.", "features/user.md", "failed"),
+      ],
+    });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
     expect(prompt).toContain("Good content.");
     expect(prompt).not.toContain("Failed content.");
   });
 
   it("should exclude empty pages from summaries", () => {
-    const plan = makePlan();
-    const pages = [
-      makePage("auth", "Good content.", "features/auth.md"),
-      makePage("user", "", "features/user.md"),
-    ];
+    const params = makeParams({
+      pages: [
+        makePage("auth", "Good content.", "features/auth.md"),
+        makePage("user", "", "features/user.md"),
+      ],
+    });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
     expect(prompt).toContain("Good content.");
   });
 
   it("should omit page summaries section when no successful pages", () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams({ pages: [] });
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).not.toContain("Generated Page Summaries");
+    expect(prompt).not.toContain("## Generated documentation pages");
   });
 
-  it("should include instructions for architecture document structure", () => {
-    const plan = makePlan({ title: "hemline" });
-    const pages: DocumentationPage[] = [];
+  it("should include the architecture agent system role", () => {
+    const params = makeParams();
 
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("System Overview");
-    expect(prompt).toContain("Key Components");
-    expect(prompt).toContain("Component Interactions");
-    expect(prompt).toContain("Links to Detailed Documentation");
-    expect(prompt).toContain("hemline — Architecture Overview");
+    expect(prompt).toContain("architecture documentation agent");
+    expect(prompt).toContain("mental model");
+  });
+
+  it("should include Mermaid diagram instructions in quality standards", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Service topology");
+    expect(prompt).toContain("Data flow");
+    expect(prompt).toContain("Infrastructure");
+    expect(prompt).toContain("Entity relationships");
+    expect(prompt).toContain("prose description");
   });
 });
 
@@ -406,127 +647,118 @@ describe("ArchitectureAgent.buildPrompt", () => {
 
 describe("ArchitectureAgent.run", () => {
   it("should create a session with the correct title", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient();
 
-    await new ArchitectureAgent(client).run(plan, pages);
+    await new ArchitectureAgent(client).run(params);
 
     expect(client.session.create).toHaveBeenCalledWith({
       body: { title: "hemline: architecture overview" },
     });
   });
 
-  it("should send a prompt to the session", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+  it("should send a prompt to the session with agent: hemline-arch", async () => {
+    const params = makeParams();
     const client = makeClient();
 
-    await new ArchitectureAgent(client).run(plan, pages);
+    await new ArchitectureAgent(client).run(params);
 
     expect(client.session.prompt).toHaveBeenCalledTimes(1);
     const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
     expect(call.path.id).toBe("session-123");
     expect(call.body.parts[0].text).toContain("My Project");
+    expect(call.body.agent).toBe("hemline-arch");
   });
 
   it("should return the generated markdown content", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       responseParts: [
         { type: "text", text: "# Architecture\n\n## System Overview\n\nOverview." },
       ],
     });
 
-    const result = await new ArchitectureAgent(client).run(plan, pages);
+    const result = await new ArchitectureAgent(client).run(params);
 
     expect(result).toContain("# Architecture");
     expect(result).toContain("System Overview");
   });
 
   it("should strip markdown fences from response", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       responseParts: [
         { type: "text", text: "```markdown\n# Architecture\n\nContent.\n```" },
       ],
     });
 
-    const result = await new ArchitectureAgent(client).run(plan, pages);
+    const result = await new ArchitectureAgent(client).run(params);
 
     expect(result).toBe("# Architecture\n\nContent.");
     expect(result).not.toContain("```");
   });
 
   it("should throw when session creation fails with error", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       createResult: { data: undefined, error: "API error" },
     });
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow("Failed to create session for architecture overview");
   });
 
   it("should throw when session creation throws", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       createError: new Error("Network failure"),
     });
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow("Network failure");
   });
 
   it("should propagate AuthExpiredError from session creation throw", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       createError: new AuthExpiredError("provider", "expired"),
     });
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow(AuthExpiredError);
   });
 
   it("should throw when prompt fails", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       promptError: new Error("Prompt timeout"),
     });
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow("Prompt timeout");
   });
 
   it("should throw on empty response", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       responseParts: [{ type: "text", text: "" }],
     });
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow("Empty response");
   });
 
   it("should call verbose callback when provided", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient();
     const verbose = vi.fn();
 
-    await new ArchitectureAgent(client).run(plan, pages, verbose);
+    await new ArchitectureAgent(client).run(params, verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -536,8 +768,7 @@ describe("ArchitectureAgent.run", () => {
   });
 
   it("should handle response with mixed part types", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       responseParts: [
         { type: "image" },
@@ -546,26 +777,24 @@ describe("ArchitectureAgent.run", () => {
       ],
     });
 
-    const result = await new ArchitectureAgent(client).run(plan, pages);
+    const result = await new ArchitectureAgent(client).run(params);
 
     expect(result).toBe("# Real Architecture");
   });
 
   it("should throw AuthExpiredError when createResult.error indicates auth failure", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client = makeClient({
       createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
     });
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow(AuthExpiredError);
   });
 
   it("should throw AuthExpiredError when session creation throws isAuthExpired error", async () => {
-    const plan = makePlan();
-    const pages: DocumentationPage[] = [];
+    const params = makeParams();
     const client: SessionClient = {
       session: {
         create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
@@ -575,7 +804,37 @@ describe("ArchitectureAgent.run", () => {
     };
 
     await expect(
-      new ArchitectureAgent(client).run(plan, pages),
+      new ArchitectureAgent(client).run(params),
     ).rejects.toThrow(AuthExpiredError);
+  });
+
+  it("should include exploration findings in the prompt sent to the LLM", async () => {
+    const params = makeParams({
+      allFindings: [makeFindings({ groupId: "test-group" })],
+    });
+    const client = makeClient();
+
+    await new ArchitectureAgent(client).run(params);
+
+    const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    const promptText = call.body.parts[0].text;
+    expect(promptText).toContain("test-group");
+    expect(promptText).toContain("Auth0");
+  });
+
+  it("should include group summaries in the prompt sent to the LLM", async () => {
+    const params = makeParams({
+      allGroupSummaries: [
+        makeGroupSummary({ id: "g1", label: "Controllers", outputPath: "layers/controllers.md" }),
+      ],
+    });
+    const client = makeClient();
+
+    await new ArchitectureAgent(client).run(params);
+
+    const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    const promptText = call.body.parts[0].text;
+    expect(promptText).toContain("Controllers");
+    expect(promptText).toContain("layers/controllers.md");
   });
 });

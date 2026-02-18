@@ -37,7 +37,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = makeMockAgent();
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -55,7 +55,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = makeMockAgent();
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -79,7 +79,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = makeMockAgent();
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -296,7 +296,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = makeMockAgent({ failTopicIds: ["user-feature"] });
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -345,7 +345,7 @@ describe("orchestrator", () => {
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -515,7 +515,7 @@ describe("orchestrator", () => {
         failTopicIds: ["user-feature", "order-feature"],
       });
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -543,7 +543,7 @@ describe("orchestrator", () => {
         run: vi.fn().mockRejectedValue("string error"),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -652,7 +652,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = makeMockAgent();
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,
@@ -674,7 +674,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = makeMockAgent();
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         mockAgent,
         plan,
         opts,

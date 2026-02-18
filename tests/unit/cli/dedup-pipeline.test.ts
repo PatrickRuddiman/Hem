@@ -136,7 +136,7 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
         createDedupIndex: vi.fn().mockResolvedValue(mockIndex),
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -155,7 +155,7 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
         createDedupIndex: vi.fn().mockResolvedValue(mockIndex),
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -490,7 +490,7 @@ describe("CLI entry point — dedup pipeline wiring (T037)", () => {
       const mockDashboard = createMockDashboard();
       const originalPages = createMockPages();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(originalPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: originalPages, explorationFindings: [] }),
         createDedupIndex: vi.fn().mockRejectedValue(new Error("dedup boom")),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });

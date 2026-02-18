@@ -2,12 +2,15 @@
  * LLM-assisted architecture overview generation agent for hemline.
  *
  * Uses an OpenCode session to generate the top-level `architecture.md`
- * document from the documentation plan, file groups, and page summaries.
+ * document from exploration findings, file group summaries, and page
+ * summaries.
  *
  * The agent:
- *   1. Builds a prompt from the plan hierarchy and page summaries.
- *   2. Sends the prompt to an OpenCode session.
- *   3. Extracts and returns the generated Markdown.
+ *   1. Builds a prompt with exploration findings, quality standards,
+ *      and tool-based exploration instructions.
+ *   2. Sends the prompt to an OpenCode session with `agent: "hemline-arch"`.
+ *   3. The LLM reads key files via tools at runtime.
+ *   4. Extracts and returns the generated Markdown.
  */
 
 import { promptAndWait, type SessionClient } from "../session.js";
@@ -15,8 +18,30 @@ import type {
   DocumentationPlan,
   DocumentationPage,
   HierarchyNode,
+  ExplorationFindings,
 } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
+
+// ── Types ───────────────────────────────────────────────────────────────
+
+/** Group summary for architecture prompt input. */
+export interface ArchGroupSummary {
+  id: string;
+  label: string;
+  outputPath: string;
+  files: string[];
+}
+
+/** Parameters for the architecture overview prompt. */
+export interface ArchPromptParams {
+  projectName: string;
+  sourceRoot: string;
+  destinationRoot: string;
+  allFindings: ExplorationFindings[];
+  allGroupSummaries: ArchGroupSummary[];
+  /** Generated documentation pages for component index linking. */
+  pages: DocumentationPage[];
+}
 
 // ── Agent ───────────────────────────────────────────────────────────────
 
@@ -30,21 +55,19 @@ export class ArchitectureAgent {
   /**
    * Run the architecture overview generation pipeline.
    *
-   * @param plan    - The documentation plan containing hierarchy and groups.
-   * @param pages   - All generated documentation pages.
+   * @param params  - All inputs needed for the architecture prompt.
    * @param verbose - Optional logging callback (writes to stderr).
    * @returns The generated Markdown content for `architecture.md`.
    * @throws If session creation, prompting, or response extraction fails.
    */
   async run(
-    plan: DocumentationPlan,
-    pages: DocumentationPage[],
+    params: ArchPromptParams,
     verbose?: (msg: string) => void,
   ): Promise<string> {
     const tag = "arch-agent";
 
     // 1. Build prompt
-    const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+    const prompt = ArchitectureAgent.buildPrompt(params);
     if (verbose) {
       verbose(`[${tag}] Prompt: ${prompt.length.toLocaleString()} chars`);
     }
@@ -81,12 +104,12 @@ export class ArchitectureAgent {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }
 
-    // 3. Send prompt and wait for response
+    // 3. Send prompt and wait for response — use hemline-arch agent
     const responseParts = await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose },
+      { verbose, agent: "hemline-arch" },
     );
 
     // 4. Extract Markdown from response
@@ -113,43 +136,88 @@ export class ArchitectureAgent {
   // ── Static helpers (pure functions, easy to unit test) ───────────────
 
   /**
-   * Builds the architecture overview prompt from the plan and pages.
+   * Builds the architecture overview prompt from exploration findings
+   * and group summaries per the architecture-agent-prompt contract.
    */
-  static buildPrompt(
-    plan: DocumentationPlan,
-    pages: DocumentationPage[],
-  ): string {
+  static buildPrompt(params: ArchPromptParams): string {
+    const {
+      projectName,
+      sourceRoot,
+      allFindings,
+      allGroupSummaries,
+      pages,
+    } = params;
+
     const parts: string[] = [];
 
     // 1. System-level instructions
     parts.push(
-      `You are a technical documentation writer.`,
-      `Generate an architecture overview document in Markdown for the "${plan.title}" project.`,
-      `Output ONLY the Markdown content — no preamble, no explanation, no code fences around the entire document.`,
+      `You are an architecture documentation agent. Your job is to generate a`,
+      `comprehensive architecture overview that gives readers a mental model of the`,
+      `entire system before they dive into individual feature or module pages.`,
       "",
     );
 
-    // 2. File groups with labels and file paths
-    parts.push("## File Groups", "");
-    for (const group of plan.groups) {
-      const filePaths = group.group.files.map((f) => f.path).join(", ");
+    // 2. Documentation quality standards
+    parts.push("## Documentation quality standards", "");
+    parts.push("Follow these rules:", "");
+    parts.push(
+      `1. **WHAT and WHY first**: The overview page must start by explaining WHAT the`,
+      `   application is and WHY it exists — in terms a non-technical stakeholder can`,
+      `   understand.`,
+      "",
+      `2. **System-level diagrams**: Generate Mermaid diagrams for:`,
+      `   - **Service topology**: How services/modules interact (flowchart or C4)`,
+      `   - **Data flow**: How data moves through the system (sequence or flowchart)`,
+      `   - **Infrastructure**: Cloud resources, databases, message queues (flowchart)`,
+      `   - **Entity relationships**: Database schema (ER diagram) — only if 5+ tables`,
+      `   Every diagram MUST have a prose description explaining what it depicts.`,
+      "",
+      `3. **No verbatim source code**: Reference source files by path, never embed code.`,
+      "",
+      `4. **Google Markdown style guide**: ATX headings, single H1, informative links,`,
+      `   4-space list nesting, Markdown over HTML.`,
+      "",
+      `5. **Readable structure**: The architecture overview should be scannable.`,
+      `   Use clear headings for each architectural concern.`,
+      "",
+    );
+
+    // 3. Task description
+    parts.push("## Your task", "");
+    parts.push(
+      `Generate the architecture overview for **${projectName}**.`,
+      "",
+      `**Source root**: ${sourceRoot}`,
+      "",
+    );
+
+    // 4. Exploration findings
+    parts.push("## Exploration findings", "");
+    if (allFindings.length > 0) {
       parts.push(
-        `- **${group.title}** (${group.group.type}): ${filePaths}`,
+        "The exploration phase discovered these findings across all file groups:",
+        "",
+      );
+      parts.push(ArchitectureAgent.formatAllFindings(allFindings));
+    } else {
+      parts.push(
+        "No exploration findings available. Use tools to read and analyze the source files directly.",
+        "",
       );
     }
+
+    // 5. File groups in this project
+    parts.push("## File groups in this project", "");
+    parts.push(ArchitectureAgent.formatGroupSummaries(allGroupSummaries));
     parts.push("");
 
-    // 3. Documentation plan hierarchy
-    parts.push("## Documentation Hierarchy", "");
-    parts.push(ArchitectureAgent.renderHierarchy(plan.hierarchy, 0));
-    parts.push("");
-
-    // 4. Page summaries (first 200 chars of content)
+    // 6. Generated page summaries (for component index linking)
     const successfulPages = pages.filter(
       (p) => p.status !== "failed" && p.content.length > 0,
     );
     if (successfulPages.length > 0) {
-      parts.push("## Generated Page Summaries", "");
+      parts.push("## Generated documentation pages", "");
       for (const page of successfulPages) {
         const summary = page.content.slice(0, 200).replace(/\n/g, " ");
         parts.push(
@@ -159,21 +227,177 @@ export class ArchitectureAgent {
       parts.push("");
     }
 
-    // 5. Final instructions
-    parts.push("## Instructions", "");
+    // 7. How to work — tool-based exploration instructions
+    parts.push("## How to work", "");
     parts.push(
-      `Generate an \`architecture.md\` document that serves as the top-level entry point for this project's documentation.`,
+      `1. **Read key files**: Use tools to read entry points, configuration files, and`,
+      `   any infrastructure-as-code files. Focus on understanding the system's`,
+      `   boundaries and connections.`,
       "",
-      "The document MUST include:",
-      "1. **System Overview** — A high-level description of what the project does and its purpose.",
-      "2. **Key Components/Modules** — Describe each major component or module, what it does, and its responsibilities.",
-      "3. **Component Interactions** — Explain how the components interact with each other (data flow, dependencies, communication patterns).",
-      '4. **Links to Detailed Documentation** — Include relative Markdown links to the generated documentation pages (use `./` prefix for relative paths).',
+      `2. **Synthesize across groups**: The exploration findings come from individual`,
+      `   groups. Your job is to synthesize a SYSTEM-LEVEL view — how all the pieces`,
+      `   fit together.`,
       "",
-      "Keep the document concise but comprehensive. Use Markdown headings (H1 for title, H2 for sections, H3 for subsections).",
-      `The title should be: "# ${plan.title} — Architecture Overview"`,
+      `3. **Generate diagrams**: Create Mermaid diagrams for every complexity signal`,
+      `   found. Also generate a system-level service topology diagram even if no`,
+      `   specific complexity signal was raised.`,
+      "",
+      `4. **Link to detail pages**: For each component or module mentioned, link to`,
+      `   the relevant documentation page using relative paths.`,
+      "",
     );
 
+    // 8. Document structure
+    parts.push("## Document structure", "");
+    parts.push(
+      "Follow this structure:",
+      "",
+      `\`\`\`markdown`,
+      `# ${projectName} — Architecture Overview`,
+      "",
+      `## What is ${projectName}?`,
+      `(WHAT the application is, in one paragraph, accessible to non-technical readers)`,
+      "",
+      `## Why does it exist?`,
+      `(WHY this application was built — the problem it solves)`,
+      "",
+      `## System Architecture`,
+      `(High-level description of the overall architecture)`,
+      "",
+      "```mermaid",
+      `(System topology diagram)`,
+      "```",
+      "",
+      `(Prose explanation of the diagram)`,
+      "",
+      `## Data Flow`,
+      `(How data moves through the system)`,
+      "",
+      "```mermaid",
+      `(Data flow diagram — if applicable)`,
+      "```",
+      "",
+      `(Prose explanation)`,
+      "",
+      `## Infrastructure`,
+      `(Cloud resources, databases, external services)`,
+      "",
+      "```mermaid",
+      `(Infrastructure diagram — if applicable)`,
+      "```",
+      "",
+      `(Prose explanation)`,
+      "",
+      `## Key Design Decisions`,
+      `(Major architectural choices and their rationale)`,
+      "",
+      `## Component Index`,
+      `(Table or list linking to each feature/module documentation page)`,
+      `\`\`\``,
+      "",
+    );
+
+    // 9. Output format
+    parts.push("## Output format", "");
+    parts.push(
+      `Respond with the complete Markdown document. Do NOT wrap in code fences.`,
+      `Start with \`# ${projectName} — Architecture Overview\`.`,
+    );
+
+    return parts.join("\n");
+  }
+
+  /**
+   * Formats all exploration findings for the architecture prompt.
+   * Synthesizes a cross-group view of integrations, complexity signals,
+   * and dependencies.
+   */
+  static formatAllFindings(allFindings: ExplorationFindings[]): string {
+    const parts: string[] = [];
+
+    for (const findings of allFindings) {
+      parts.push(`### Group: ${findings.groupId}`);
+      parts.push("");
+      parts.push(`**Summary**: ${findings.summary}`);
+      parts.push("");
+
+      if (findings.integrations.length > 0) {
+        parts.push("**Integrations**:");
+        for (const integ of findings.integrations) {
+          parts.push(`- **${integ.name}** (${integ.type})`);
+          parts.push(`  Files: ${integ.sourceLocations.join(", ")}`);
+          if (integ.officialDocsUrl) {
+            parts.push(`  Official docs: ${integ.officialDocsUrl}`);
+          }
+          if (integ.operationalQuestions.length > 0) {
+            for (const oq of integ.operationalQuestions) {
+              parts.push(`  - ${oq}`);
+            }
+          }
+        }
+        parts.push("");
+      }
+
+      if (findings.complexitySignals.length > 0) {
+        parts.push("**Complexity signals** (diagrams needed):");
+        for (const sig of findings.complexitySignals) {
+          parts.push(`- [${sig.type}] ${sig.description}`);
+          parts.push(`  Suggested diagram: ${sig.diagramType}`);
+          parts.push(`  Files: ${sig.involvedFiles.join(", ")}`);
+        }
+        parts.push("");
+      }
+
+      if (findings.crossGroupDependencies.length > 0) {
+        parts.push(
+          `**Cross-group dependencies**: ${findings.crossGroupDependencies.join(", ")}`,
+        );
+        parts.push("");
+      }
+
+      if (findings.questions.length > 0) {
+        parts.push("**Architectural questions**:");
+        for (const q of findings.questions.filter(
+          (q) => q.category === "architectural",
+        )) {
+          parts.push(`- ${q.question}`);
+          parts.push(`  Context: ${q.context}`);
+        }
+        // Also include operational questions for infrastructure awareness
+        for (const q of findings.questions.filter(
+          (q) => q.category === "operational",
+        )) {
+          parts.push(`- ${q.question}`);
+          parts.push(`  Context: ${q.context}`);
+        }
+        parts.push("");
+      }
+
+      if (findings.styleGuides.length > 0) {
+        parts.push("**Style guides**:");
+        for (const sg of findings.styleGuides) {
+          parts.push(`- **${sg.name}** (${sg.type}) — ${sg.filePath}`);
+        }
+        parts.push("");
+      }
+    }
+
+    return parts.join("\n");
+  }
+
+  /**
+   * Formats file group summaries as a list for the prompt.
+   */
+  static formatGroupSummaries(groups: ArchGroupSummary[]): string {
+    if (groups.length === 0) return "No file groups defined.";
+
+    const parts: string[] = [];
+    for (const group of groups) {
+      parts.push(
+        `- **${group.label}** (${group.id}) → \`${group.outputPath}\``,
+      );
+      parts.push(`  Files: ${group.files.join(", ")}`);
+    }
     return parts.join("\n");
   }
 

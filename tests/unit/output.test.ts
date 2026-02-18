@@ -11,7 +11,7 @@ import {
   generateTopicIndex,
   writeTopicIndex,
 } from "../../src/output.js";
-import { ArchitectureAgent } from "../../src/agents/architecture-agent.js";
+import { ArchitectureAgent, type ArchPromptParams } from "../../src/agents/architecture-agent.js";
 import type {
   DocumentationPlan,
   DocumentationPage,
@@ -721,157 +721,144 @@ describe("output", () => {
       };
     }
 
+    function makeArchParams(overrides: Partial<ArchPromptParams> = {}): ArchPromptParams {
+      const defaultPlan = makePlan();
+      return {
+        projectName: overrides.projectName ?? defaultPlan.title,
+        sourceRoot: overrides.sourceRoot ?? "/project/src",
+        destinationRoot: overrides.destinationRoot ?? "/project/docs",
+        allFindings: overrides.allFindings ?? [],
+        allGroupSummaries: overrides.allGroupSummaries ?? defaultPlan.groups.map((topic) => ({
+          id: topic.id,
+          label: topic.title,
+          outputPath: topic.outputPath,
+          files: topic.group.files.map((f) => f.path),
+        })),
+        pages: overrides.pages ?? [],
+      };
+    }
+
     it("should include the project title in the prompt", () => {
-      const plan = makePlan({ title: "Acme Corp" });
-      const pages = [makePage()];
+      const params = makeArchParams({ projectName: "Acme Corp" });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain('"Acme Corp"');
+      expect(prompt).toContain("**Acme Corp**");
     });
 
     it("should include file groups with labels and file paths", () => {
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("## File Groups");
+      expect(prompt).toContain("## File groups in this project");
       expect(prompt).toContain("**Test Page**");
       expect(prompt).toContain("src/test.ts");
     });
 
-    it("should include the documentation hierarchy", () => {
-      const plan = makePlan();
-      const pages = [makePage()];
+    it("should include documentation quality standards", () => {
+      const params = makeArchParams();
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("## Documentation Hierarchy");
-      expect(prompt).toContain("Root");
-      expect(prompt).toContain("Features");
-      expect(prompt).toContain("Test Page");
+      expect(prompt).toContain("## Documentation quality standards");
+      expect(prompt).toContain("WHAT and WHY first");
+      expect(prompt).toContain("No verbatim source code");
+      expect(prompt).toContain("Google Markdown style guide");
     });
 
     it("should include page summaries (first 200 chars of content)", () => {
       const longContent = "# Long Page\n\n" + "A".repeat(300);
-      const plan = makePlan();
-      const pages = [makePage({ content: longContent })];
+      const params = makeArchParams({
+        pages: [makePage({ content: longContent })],
+      });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("## Generated Page Summaries");
+      expect(prompt).toContain("## Generated documentation pages");
       expect(prompt).toContain("**Test Page**");
       // The summary should be truncated, not the full 300 A's
-      const summarySection = prompt.split("## Generated Page Summaries")[1]!;
+      const summarySection = prompt.split("## Generated documentation pages")[1]!;
       // Verify it contains the output path
       expect(summarySection).toContain("`features/test.md`");
     });
 
     it("should not include page summaries section when no successful pages exist", () => {
-      const plan = makePlan();
-      const pages = [makePage({ status: "failed" })];
+      const params = makeArchParams({
+        pages: [makePage({ status: "failed" })],
+      });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).not.toContain("## Generated Page Summaries");
+      expect(prompt).not.toContain("## Generated documentation pages");
     });
 
     it("should not include page summaries for pages with empty content", () => {
-      const plan = makePlan();
-      const pages = [makePage({ content: "" })];
+      const params = makeArchParams({
+        pages: [makePage({ content: "" })],
+      });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).not.toContain("## Generated Page Summaries");
+      expect(prompt).not.toContain("## Generated documentation pages");
     });
 
-    it("should include instructions for generating architecture.md", () => {
-      const plan = makePlan();
-      const pages = [makePage()];
+    it("should include document structure and output format sections", () => {
+      const params = makeArchParams();
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("## Instructions");
-      expect(prompt).toContain("System Overview");
-      expect(prompt).toContain("Key Components/Modules");
-      expect(prompt).toContain("Component Interactions");
-      expect(prompt).toContain("Links to Detailed Documentation");
+      expect(prompt).toContain("## Document structure");
+      expect(prompt).toContain("## System Architecture");
+      expect(prompt).toContain("## Component Index");
+      expect(prompt).toContain("## Data Flow");
+      expect(prompt).toContain("## Output format");
     });
 
     it("should include the project title in the expected document title instruction", () => {
-      const plan = makePlan({ title: "SuperApp" });
-      const pages = [makePage()];
+      const params = makeArchParams({ projectName: "SuperApp" });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
       expect(prompt).toContain("# SuperApp — Architecture Overview");
     });
 
-    it("should include the group type (vertical/horizontal)", () => {
-      const plan = makePlan({
-        groups: [
-          makeGroup({
-            group: {
-              id: "g1",
-              label: "Controllers",
-              type: "horizontal",
-              files: [
-                {
-                  path: "src/controllers/user.ts",
-                  absolutePath: "/project/src/controllers/user.ts",
-                  extension: ".ts",
-                  size: 200,
-                  isBinary: false,
-                },
-              ],
-              directory: "src/controllers",
-            },
-          }),
+    it("should display groups as label (id) → outputPath", () => {
+      const params = makeArchParams({
+        allGroupSummaries: [
+          {
+            id: "g1",
+            label: "Controllers",
+            outputPath: "features/controllers.md",
+            files: ["src/controllers/user.ts"],
+          },
         ],
       });
-      const pages: DocumentationPage[] = [];
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("(horizontal)");
+      expect(prompt).toContain("**Controllers** (g1) → `features/controllers.md`");
     });
 
     it("should handle multiple groups with multiple files each", () => {
-      const plan = makePlan({
-        groups: [
-          makeGroup({
+      const params = makeArchParams({
+        allGroupSummaries: [
+          {
             id: "g1",
-            title: "User Feature",
-            group: {
-              id: "g1",
-              label: "User Feature",
-              type: "vertical",
-              files: [
-                { path: "src/user/controller.ts", absolutePath: "/p/src/user/controller.ts", extension: ".ts", size: 100, isBinary: false },
-                { path: "src/user/service.ts", absolutePath: "/p/src/user/service.ts", extension: ".ts", size: 100, isBinary: false },
-              ],
-              directory: "src/user",
-            },
-          }),
-          makeGroup({
+            label: "User Feature",
+            outputPath: "features/user.md",
+            files: ["src/user/controller.ts", "src/user/service.ts"],
+          },
+          {
             id: "g2",
-            title: "Order Feature",
-            group: {
-              id: "g2",
-              label: "Order Feature",
-              type: "vertical",
-              files: [
-                { path: "src/order/controller.ts", absolutePath: "/p/src/order/controller.ts", extension: ".ts", size: 100, isBinary: false },
-              ],
-              directory: "src/order",
-            },
-          }),
+            label: "Order Feature",
+            outputPath: "features/order.md",
+            files: ["src/order/controller.ts"],
+          },
         ],
       });
-      const pages: DocumentationPage[] = [];
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
       expect(prompt).toContain("**User Feature**");
       expect(prompt).toContain("src/user/controller.ts, src/user/service.ts");
@@ -879,54 +866,58 @@ describe("output", () => {
       expect(prompt).toContain("src/order/controller.ts");
     });
 
-    it("should include hierarchy nodes with outputPath as arrows", () => {
-      const plan = makePlan();
-      const pages = [makePage()];
+    it("should include group outputPath with arrow format", () => {
+      const params = makeArchParams({
+        allGroupSummaries: [
+          {
+            id: "topic-1",
+            label: "Test Page",
+            outputPath: "features/test.md",
+            files: ["src/test.ts"],
+          },
+        ],
+      });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("Test Page → `features/test.md`");
+      expect(prompt).toContain("**Test Page** (topic-1) → `features/test.md`");
     });
 
     it("should include multiple page summaries when multiple pages exist", () => {
-      const plan = makePlan({
-        groups: [
-          makeGroup({ id: "t1", title: "User Feature" }),
-          makeGroup({ id: "t2", title: "Order Feature" }),
+      const params = makeArchParams({
+        pages: [
+          makePage({ topicId: "t1", title: "User Feature", outputPath: "features/user.md" }),
+          makePage({ topicId: "t2", title: "Order Feature", outputPath: "features/order.md" }),
         ],
       });
-      const pages = [
-        makePage({ topicId: "t1", title: "User Feature", outputPath: "features/user.md" }),
-        makePage({ topicId: "t2", title: "Order Feature", outputPath: "features/order.md" }),
-      ];
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
       expect(prompt).toContain("**User Feature**");
       expect(prompt).toContain("**Order Feature**");
     });
 
-    it("should instruct the LLM to output only Markdown", () => {
-      const plan = makePlan();
-      const pages: DocumentationPage[] = [];
+    it("should instruct the LLM not to wrap in code fences", () => {
+      const params = makeArchParams();
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
-      expect(prompt).toContain("Output ONLY the Markdown content");
+      expect(prompt).toContain("Do NOT wrap in code fences");
     });
 
     it("should replace newlines with spaces in page summaries", () => {
-      const plan = makePlan();
-      const pages = [
-        makePage({
-          content: "# Title\n\nFirst paragraph.\n\nSecond paragraph.",
-        }),
-      ];
+      const params = makeArchParams({
+        pages: [
+          makePage({
+            content: "# Title\n\nFirst paragraph.\n\nSecond paragraph.",
+          }),
+        ],
+      });
 
-      const prompt = ArchitectureAgent.buildPrompt(plan, pages);
+      const prompt = ArchitectureAgent.buildPrompt(params);
 
       // The summary should have newlines replaced with spaces
-      const summarySection = prompt.split("## Generated Page Summaries")[1]!;
+      const summarySection = prompt.split("## Generated documentation pages")[1]!;
       const summaryLine = summarySection.split("\n").find((l) => l.includes("**Test Page**"))!;
       expect(summaryLine).not.toContain("\n# Title");
     });
@@ -1026,12 +1017,28 @@ describe("output", () => {
       };
     }
 
+    function makeArchParams(overrides: Partial<ArchPromptParams> = {}): ArchPromptParams {
+      const defaultPlan = makePlan();
+      return {
+        projectName: overrides.projectName ?? defaultPlan.title,
+        sourceRoot: overrides.sourceRoot ?? "/project/src",
+        destinationRoot: overrides.destinationRoot ?? "/project/docs",
+        allFindings: overrides.allFindings ?? [],
+        allGroupSummaries: overrides.allGroupSummaries ?? defaultPlan.groups.map((topic) => ({
+          id: topic.id,
+          label: topic.title,
+          outputPath: topic.outputPath,
+          files: topic.group.files.map((f) => f.path),
+        })),
+        pages: overrides.pages ?? [],
+      };
+    }
+
     it("should create a session with the correct title", async () => {
       const client = makeClient();
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
-      await new ArchitectureAgent(client).run(plan, pages);
+      await new ArchitectureAgent(client).run(params);
 
       expect(client.session.create).toHaveBeenCalledWith({
         body: { title: "hemline: architecture overview" },
@@ -1040,10 +1047,9 @@ describe("output", () => {
 
     it("should send a prompt with the correct session ID", async () => {
       const client = makeClient();
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
-      await new ArchitectureAgent(client).run(plan, pages);
+      await new ArchitectureAgent(client).run(params);
 
       expect(client.session.prompt).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1056,10 +1062,9 @@ describe("output", () => {
       const client = makeClient({
         responseText: "# Architecture\n\nOverview content.",
       });
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
-      const result = await new ArchitectureAgent(client).run(plan, pages);
+      const result = await new ArchitectureAgent(client).run(params);
 
       expect(result).toBe("# Architecture\n\nOverview content.");
     });
@@ -1069,10 +1074,9 @@ describe("output", () => {
         responseText: "# Architecture\n\nClean content.",
         wrappedInFences: true,
       });
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
-      const result = await new ArchitectureAgent(client).run(plan, pages);
+      const result = await new ArchitectureAgent(client).run(params);
 
       expect(result).toBe("# Architecture\n\nClean content.");
       expect(result).not.toContain("```");
@@ -1080,40 +1084,36 @@ describe("output", () => {
 
     it("should throw when session creation fails", async () => {
       const client = makeClient({ createError: true });
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
       await expect(
-        new ArchitectureAgent(client).run(plan, pages),
+        new ArchitectureAgent(client).run(params),
       ).rejects.toThrow(/Failed to create session for architecture overview/);
     });
 
     it("should throw when prompting fails", async () => {
       const client = makeClient({ promptError: true });
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
       await expect(
-        new ArchitectureAgent(client).run(plan, pages),
+        new ArchitectureAgent(client).run(params),
       ).rejects.toThrow(/prompt failed/);
     });
 
     it("should throw when response is empty", async () => {
       const client = makeClient({ emptyResponse: true });
-      const plan = makePlan();
-      const pages = [makePage()];
+      const params = makeArchParams();
 
       await expect(
-        new ArchitectureAgent(client).run(plan, pages),
+        new ArchitectureAgent(client).run(params),
       ).rejects.toThrow(/Empty response received for architecture overview/);
     });
 
     it("should send the prompt as a text part in the request body", async () => {
       const client = makeClient();
-      const plan = makePlan({ title: "TestProj" });
-      const pages = [makePage()];
+      const params = makeArchParams({ projectName: "TestProj" });
 
-      await new ArchitectureAgent(client).run(plan, pages);
+      await new ArchitectureAgent(client).run(params);
 
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(promptCall.body.parts).toHaveLength(1);
@@ -1124,25 +1124,18 @@ describe("output", () => {
 
     it("should include file groups in the prompt sent to the LLM", async () => {
       const client = makeClient();
-      const plan = makePlan({
-        groups: [
-          makeGroup({
-            title: "Auth Module",
-            group: {
-              id: "g1",
-              label: "Auth Module",
-              type: "vertical",
-              files: [
-                { path: "src/auth.ts", absolutePath: "/p/src/auth.ts", extension: ".ts", size: 100, isBinary: false },
-              ],
-              directory: "src",
-            },
-          }),
+      const params = makeArchParams({
+        allGroupSummaries: [
+          {
+            id: "g1",
+            label: "Auth Module",
+            outputPath: "features/auth.md",
+            files: ["src/auth.ts"],
+          },
         ],
       });
-      const pages = [makePage()];
 
-      await new ArchitectureAgent(client).run(plan, pages);
+      await new ArchitectureAgent(client).run(params);
 
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       expect(promptCall.body.parts[0].text).toContain("Auth Module");
@@ -1151,10 +1144,9 @@ describe("output", () => {
 
     it("should handle plan with empty groups array", async () => {
       const client = makeClient();
-      const plan = makePlan({ groups: [] });
-      const pages: DocumentationPage[] = [];
+      const params = makeArchParams({ allGroupSummaries: [] });
 
-      const result = await new ArchitectureAgent(client).run(plan, pages);
+      const result = await new ArchitectureAgent(client).run(params);
 
       expect(typeof result).toBe("string");
       expect(result.length).toBeGreaterThan(0);
@@ -1162,23 +1154,24 @@ describe("output", () => {
 
     it("should exclude failed pages from summaries in prompt", async () => {
       const client = makeClient();
-      const plan = makePlan();
-      const pages = [
-        makePage({ topicId: "t1", title: "Good Page", status: "generated" }),
-        makePage({ topicId: "t2", title: "Bad Page", status: "failed" }),
-      ];
+      const params = makeArchParams({
+        pages: [
+          makePage({ topicId: "t1", title: "Good Page", status: "generated" }),
+          makePage({ topicId: "t2", title: "Bad Page", status: "failed" }),
+        ],
+      });
 
-      await new ArchitectureAgent(client).run(plan, pages);
+      await new ArchitectureAgent(client).run(params);
 
       const promptCall = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
       const promptText = promptCall.body.parts[0].text;
       // Good page should appear in summaries
       expect(promptText).toContain("Good Page");
       // The summary section should not include failed pages
-      const summarySection = promptText.split("## Generated Page Summaries")[1];
+      const summarySection = promptText.split("## Generated documentation pages")[1];
       if (summarySection) {
-        const instructionsStart = summarySection.indexOf("## Instructions");
-        const summaryOnly = instructionsStart >= 0 ? summarySection.slice(0, instructionsStart) : summarySection;
+        const nextSectionStart = summarySection.indexOf("## How to work");
+        const summaryOnly = nextSectionStart >= 0 ? summarySection.slice(0, nextSectionStart) : summarySection;
         expect(summaryOnly).not.toContain("Bad Page");
       }
     });

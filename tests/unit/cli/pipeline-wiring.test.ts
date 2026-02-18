@@ -137,7 +137,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         }),
         generateDocumentation: vi.fn().mockImplementation(async () => {
           callOrder.push("generateDocumentation");
-          return createMockPages();
+          return { pages: createMockPages(), explorationFindings: [] };
         }),
         createDedupIndex: vi.fn().mockImplementation(async () => {
           callOrder.push("createDedupIndex");
@@ -281,7 +281,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   describe("exit codes", () => {
     it("should not set exitCode when all pages succeed (exit code 0)", async () => {
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(createMockPages()),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPages(), explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -295,7 +295,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
 
     it("should set exitCode to 2 when all pages fail", async () => {
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(createMockPagesWithFailure()),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPagesWithFailure(), explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -322,7 +322,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         },
       ];
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(mixedPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mixedPages, explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -475,7 +475,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
     it("should include failure warnings in the complete state update", async () => {
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(createMockPagesWithFailure()),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: createMockPagesWithFailure(), explorationFindings: [] }),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 

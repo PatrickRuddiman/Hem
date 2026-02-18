@@ -31,6 +31,7 @@ import type {
   ModelSelection,
   DocumentationPage,
   ProgressState,
+  ExplorationFindings,
 } from "./types.js";
 import {
   loadPreferences,
@@ -468,14 +469,17 @@ export async function handleGenerate(
     });
 
     let pages: DocumentationPage[];
+    let explorationFindings: ExplorationFindings[] = [];
     try {
       const docAgent = new DocumentationAgent(orchestrator.client as any);
-      pages = await deps.generateDocumentation(
+      const genResult = await deps.generateDocumentation(
         docAgent,
         plan,
         cliOptions,
         (partial) => updateState(partial),
       );
+      pages = genResult.pages;
+      explorationFindings = genResult.explorationFindings;
 
       // ── Step 10e: Dedup phase ──────────────────────────────────────────
       // Post-generation deduplication pass: detect duplicated concepts across
@@ -542,7 +546,22 @@ export async function handleGenerate(
 
         // Architecture overview (requires LLM session via orchestrator client)
         const archAgent = new ArchitectureAgent(orchestrator.client as any);
-        const archContent = await archAgent.run(plan, pages, verboseLog);
+        const archContent = await archAgent.run(
+          {
+            projectName,
+            sourceRoot: resolve(cliOptions.source),
+            destinationRoot: absoluteDestination,
+            allFindings: explorationFindings,
+            allGroupSummaries: plan.groups.map((topic) => ({
+              id: topic.id,
+              label: topic.title,
+              outputPath: topic.outputPath,
+              files: topic.group.files.map((f) => f.path),
+            })),
+            pages,
+          },
+          verboseLog,
+        );
         await deps.writeArchitectureOverview(absoluteDestination, archContent);
 
         // Topic index

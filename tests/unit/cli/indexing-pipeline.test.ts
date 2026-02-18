@@ -126,7 +126,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     it("should call generateTableOfContents with plan and pages", async () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -169,7 +169,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
         createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -179,10 +179,10 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
 
       expect(mockArchRun).toHaveBeenCalledTimes(1);
       const args = mockArchRun.mock.calls[0]!;
-      // First arg should be the plan
-      expect(args[0]).toHaveProperty("title");
-      // Second arg should be the pages
-      expect(args[1]).toBe(mockPages);
+      // First arg should be ArchPromptParams containing pages
+      expect(args[0]).toHaveProperty("projectName");
+      expect(args[0]).toHaveProperty("pages");
+      expect(args[0].pages).toBe(mockPages);
     });
 
     it("should call writeArchitectureOverview with the absolute destination and generated content", async () => {
@@ -208,7 +208,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     it("should call generateTopicIndex with pages", async () => {
       const mockPages = createMockPages();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({ pages: mockPages, explorationFindings: [] }),
       });
 
       await handleGenerate(
@@ -511,9 +511,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const topicArgs = (deps.generateTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
       expect(topicArgs[0]).toBe(dedupedPages);
 
-      // ArchitectureAgent.run should receive deduped pages
+      // ArchitectureAgent.run should receive deduped pages inside params
       const archArgs = mockArchRun.mock.calls[0]!;
-      expect(archArgs[1]).toBe(dedupedPages);
+      expect(archArgs[0].pages).toBe(dedupedPages);
     });
   });
 });

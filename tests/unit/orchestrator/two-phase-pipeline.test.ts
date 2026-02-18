@@ -474,7 +474,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
         failGroupIds: ["user"],
       });
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         docAgent,
         plan,
         opts,
@@ -636,7 +636,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         docAgent,
         plan,
         opts,
@@ -693,7 +693,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent();
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         docAgent,
         plan,
         opts,
@@ -712,7 +712,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       const opts = makeCLIOptions();
       const docAgent = makeMockAgent({ failTopicIds: ["user"] });
 
-      const result = await generateDocumentation(
+      const { pages: result } = await generateDocumentation(
         docAgent,
         plan,
         opts,
