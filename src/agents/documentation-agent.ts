@@ -436,7 +436,76 @@ export class DocumentationAgent {
       "",
     );
 
-    // 7. Other documentation pages being generated
+    // 7. Bidirectional TSG linking instructions (FR-005)
+    const tsgTopics = context.tsgTopics ?? [];
+    if (topic.level === "tsg") {
+      // TSG page → link back to feature/layer pages
+      parts.push("## Bidirectional linking: TSG → Feature/Layer pages", "");
+      parts.push(
+        `This is a **TSG page**. You MUST include a "Related Documentation" section`,
+        `at the bottom that links back to the feature and layer pages whose topics`,
+        `relate to this troubleshooting guide. Use relative paths from \`tsgs/\` to`,
+        `\`features/\` or \`layers/\` (e.g., \`../features/user.md\`,`,
+        `\`../layers/services.md\`).`,
+        "",
+        "Example:",
+        "",
+        "```markdown",
+        "## Related Documentation",
+        "",
+        "- [User Feature](../features/user.md) — the feature that uses this database connection",
+        "- [Services Layer](../layers/services.md) — service layer database patterns",
+        "```",
+        "",
+      );
+
+      // List feature/layer pages the TSG might reference
+      const nonTsgGroups = context.allGroups.filter(
+        (g) => !tsgTopics.some((t) => t.id === g.id),
+      );
+      if (nonTsgGroups.length > 0) {
+        parts.push("**Available feature/layer pages to link back to**:", "");
+        for (const group of nonTsgGroups) {
+          parts.push(`- **${group.label}** (${group.id})`);
+        }
+        parts.push("");
+      }
+    } else if (tsgTopics.length > 0) {
+      // Feature/layer page → link to relevant TSGs
+      parts.push("## Bidirectional linking: Feature/Layer → TSG pages", "");
+      parts.push(
+        `You MUST include a "Troubleshooting" section near the bottom of the page`,
+        `that links to relevant TSG pages. Only link to TSGs that are genuinely`,
+        `related to this feature or layer. Use relative paths from \`${topic.outputPath.split("/")[0]}/\``,
+        `to \`tsgs/\` (e.g., \`../tsgs/database-connectivity.md\`).`,
+        "",
+        "Example:",
+        "",
+        "```markdown",
+        "## Troubleshooting",
+        "",
+        "- [Database Connectivity Issues](../tsgs/database-connectivity.md) — diagnosing",
+        "  connection pool exhaustion and timeout errors",
+        "- [Authentication Failures](../tsgs/authentication-failures.md) — JWT",
+        "  validation and token refresh issues",
+        "```",
+        "",
+        "**Available TSG pages**:",
+        "",
+      );
+      for (const tsg of tsgTopics) {
+        const symptoms =
+          tsg.tsgSymptoms && tsg.tsgSymptoms.length > 0
+            ? ` (symptoms: ${tsg.tsgSymptoms.join("; ")})`
+            : "";
+        parts.push(
+          `- **${tsg.title}** → \`${tsg.outputPath}\`${symptoms}`,
+        );
+      }
+      parts.push("");
+    }
+
+    // 8. Other documentation pages being generated
     if (context.allGroups.length > 1) {
       parts.push(
         "## Other documentation pages being generated",

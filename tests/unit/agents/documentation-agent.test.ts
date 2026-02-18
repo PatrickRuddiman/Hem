@@ -81,6 +81,7 @@ function makeContext(overrides?: Partial<GenerationContext>): GenerationContext 
     explorationFindings: overrides?.explorationFindings ?? [],
     groupFindings: overrides?.groupFindings,
     existingDocs: overrides?.existingDocs ?? [],
+    tsgTopics: overrides?.tsgTopics,
   };
 }
 
@@ -758,6 +759,253 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(prompt).toContain("Every question from the exploration findings MUST be answered");
     expect(prompt).toContain("address HOW to access, query, monitor, and troubleshoot");
     expect(prompt).toContain("webfetch results from official docs");
+  });
+
+  // ── Bidirectional TSG linking (T023 / FR-005) ──────────────────────
+
+  it("should include TSG linking section for feature pages when tsgTopics exist", () => {
+    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
+    const tsgTopic = makeTopic({
+      id: "database-connectivity",
+      title: "Database Connectivity Issues",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    tsgTopic.tsgSymptoms = ["Connection timeout", "Pool exhaustion"];
+    const context = makeContext({ tsgTopics: [tsgTopic] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("## Bidirectional linking: Feature/Layer → TSG pages");
+    expect(prompt).toContain("Troubleshooting");
+    expect(prompt).toContain("../tsgs/database-connectivity.md");
+  });
+
+  it("should list all available TSG pages with symptoms for feature pages", () => {
+    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
+    const tsg1 = makeTopic({
+      id: "db-conn",
+      title: "Database Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    tsg1.tsgSymptoms = ["Connection refused", "Timeout errors"];
+    const tsg2 = makeTopic({
+      id: "auth-fail",
+      title: "Authentication Failures",
+      outputPath: "tsgs/authentication-failures.md",
+      level: "tsg",
+    });
+    tsg2.tsgSymptoms = ["JWT expired"];
+    const context = makeContext({ tsgTopics: [tsg1, tsg2] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("**Database Connectivity**");
+    expect(prompt).toContain("tsgs/database-connectivity.md");
+    expect(prompt).toContain("Connection refused; Timeout errors");
+    expect(prompt).toContain("**Authentication Failures**");
+    expect(prompt).toContain("tsgs/authentication-failures.md");
+    expect(prompt).toContain("JWT expired");
+  });
+
+  it("should not include TSG linking section when tsgTopics is empty", () => {
+    const topic = makeTopic({ level: "module" });
+    const context = makeContext({ tsgTopics: [] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).not.toContain("Bidirectional linking");
+  });
+
+  it("should not include TSG linking section when tsgTopics is undefined", () => {
+    const topic = makeTopic({ level: "module" });
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).not.toContain("Bidirectional linking");
+  });
+
+  it("should include TSG → Feature/Layer linking section for TSG pages", () => {
+    const topic = makeTopic({
+      id: "db-conn",
+      title: "Database Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const context = makeContext({
+      allGroups: [
+        { id: "db-conn", label: "Database Connectivity", files: [] },
+        { id: "user-feature", label: "User Feature", files: ["user.ts"] },
+        { id: "services-layer", label: "Services Layer", files: ["services.ts"] },
+      ],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("## Bidirectional linking: TSG → Feature/Layer pages");
+    expect(prompt).toContain("Related Documentation");
+    expect(prompt).toContain("../features/user.md");
+    expect(prompt).toContain("../layers/services.md");
+  });
+
+  it("should list available feature/layer pages for TSG pages (excluding TSG groups)", () => {
+    const topic = makeTopic({
+      id: "auth-fail",
+      title: "Authentication Failures",
+      outputPath: "tsgs/authentication-failures.md",
+      level: "tsg",
+    });
+    const tsgTopic = makeTopic({
+      id: "auth-fail",
+      title: "Authentication Failures",
+      outputPath: "tsgs/authentication-failures.md",
+      level: "tsg",
+    });
+    const context = makeContext({
+      allGroups: [
+        { id: "auth-fail", label: "Authentication Failures", files: [] },
+        { id: "user-feature", label: "User Feature", files: ["user.ts"] },
+      ],
+      tsgTopics: [tsgTopic],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("**Available feature/layer pages to link back to**");
+    expect(prompt).toContain("**User Feature**");
+    // The TSG's own group should be filtered out
+    expect(prompt).not.toContain("**Authentication Failures** (auth-fail)");
+  });
+
+  it("should use relative path from features/ to tsgs/ in example", () => {
+    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
+    const tsg = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const context = makeContext({ tsgTopics: [tsg] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("../tsgs/database-connectivity.md");
+  });
+
+  it("should use relative path from tsgs/ to features/ in example for TSG pages", () => {
+    const topic = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("../features/user.md");
+    expect(prompt).toContain("../layers/services.md");
+  });
+
+  it("should include TSG symptoms in the available TSG list", () => {
+    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
+    const tsg = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    tsg.tsgSymptoms = ["Timeout", "Connection refused"];
+    const context = makeContext({ tsgTopics: [tsg] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("symptoms: Timeout; Connection refused");
+  });
+
+  it("should not include symptoms when tsgSymptoms is empty", () => {
+    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
+    const tsg = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    tsg.tsgSymptoms = [];
+    const context = makeContext({ tsgTopics: [tsg] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).not.toContain("symptoms:");
+  });
+
+  it("should include the relative path prefix for feature pages in TSG link instruction", () => {
+    const topic = makeTopic({ level: "module", outputPath: "features/auth.md" });
+    const tsg = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const context = makeContext({ tsgTopics: [tsg] });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("`features/`");
+    expect(prompt).toContain("`tsgs/`");
+  });
+
+  it("should instruct TSG pages to link back with relative paths", () => {
+    const topic = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("relative paths from `tsgs/`");
+    expect(prompt).toContain("`features/`");
+    expect(prompt).toContain("`layers/`");
+  });
+
+  it("should not show feature/layer listing for TSG when all groups are TSGs", () => {
+    const topic = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const tsgTopic1 = makeTopic({
+      id: "db-conn",
+      title: "DB Connectivity",
+      outputPath: "tsgs/database-connectivity.md",
+      level: "tsg",
+    });
+    const tsgTopic2 = makeTopic({
+      id: "auth-fail",
+      title: "Auth Failures",
+      outputPath: "tsgs/auth-failures.md",
+      level: "tsg",
+    });
+    const context = makeContext({
+      allGroups: [
+        { id: "db-conn", label: "DB Connectivity", files: [] },
+        { id: "auth-fail", label: "Auth Failures", files: [] },
+      ],
+      tsgTopics: [tsgTopic1, tsgTopic2],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    // The section header should still appear (it always shows for TSG pages),
+    // but no available feature/layer pages should be listed
+    expect(prompt).toContain("## Bidirectional linking: TSG → Feature/Layer pages");
+    expect(prompt).not.toContain("**Available feature/layer pages to link back to**");
   });
 });
 

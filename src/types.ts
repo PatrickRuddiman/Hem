@@ -225,6 +225,8 @@ export interface GenerationContext {
   groupFindings?: ExplorationFindings;
   /** Existing documentation files found in destination. */
   existingDocs: Array<{ path: string; content: string }>;
+  /** Planned TSG topics for bidirectional linking in prompts. */
+  tsgTopics?: PlannedTopic[];
 }
 
 // ── Progress / UI ───────────────────────────────────────────────────────

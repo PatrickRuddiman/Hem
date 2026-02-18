@@ -540,6 +540,7 @@ export async function generateDocumentation(
     template: getPageTemplate(),
     explorationFindings: allFindings,
     existingDocs: [],
+    tsgTopics: plan.tsgTopics,
   };
 
   // Initialize per-group session tracking
