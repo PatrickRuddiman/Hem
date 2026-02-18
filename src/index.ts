@@ -566,7 +566,7 @@ export async function handleGenerate(
         await deps.writeArchitectureOverview(absoluteDestination, archContent);
 
         // Topic index
-        const topicContent = deps.generateTopicIndex(pages);
+        const topicContent = deps.generateTopicIndex(pages, plan.tsgTopics);
         await deps.writeTopicIndex(absoluteDestination, topicContent);
 
         updateState({

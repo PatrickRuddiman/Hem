@@ -105,6 +105,13 @@ describe("output", () => {
       expect(await dirExists(join(destDir, "layers"))).toBe(true);
     });
 
+    it("should create the tsgs/ subdirectory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-tsgs");
+      await ensureDestinationDir(destDir);
+
+      expect(await dirExists(join(destDir, "tsgs"))).toBe(true);
+    });
+
     it("should create all three directories in a single call", async () => {
       const destDir = join(FIXTURES_ROOT, "dest-all");
       await ensureDestinationDir(destDir);
@@ -112,6 +119,7 @@ describe("output", () => {
       expect(await dirExists(destDir)).toBe(true);
       expect(await dirExists(join(destDir, "features"))).toBe(true);
       expect(await dirExists(join(destDir, "layers"))).toBe(true);
+      expect(await dirExists(join(destDir, "tsgs"))).toBe(true);
     });
 
     it("should be idempotent — no error when directories already exist", async () => {
@@ -131,6 +139,7 @@ describe("output", () => {
       expect(await dirExists(absoluteDest)).toBe(true);
       expect(await dirExists(join(absoluteDest, "features"))).toBe(true);
       expect(await dirExists(join(absoluteDest, "layers"))).toBe(true);
+      expect(await dirExists(join(absoluteDest, "tsgs"))).toBe(true);
     });
 
     it("should create nested destination paths", async () => {
@@ -140,6 +149,7 @@ describe("output", () => {
       expect(await dirExists(destDir)).toBe(true);
       expect(await dirExists(join(destDir, "features"))).toBe(true);
       expect(await dirExists(join(destDir, "layers"))).toBe(true);
+      expect(await dirExists(join(destDir, "tsgs"))).toBe(true);
     });
   });
 
@@ -163,6 +173,12 @@ describe("output", () => {
       const dest = "/project/docs";
       const result = resolveOutputPath(dest, "layers/controllers.md");
       expect(result).toBe(join(resolve(dest), "layers", "controllers.md"));
+    });
+
+    it("should resolve paths in the tsgs/ subdirectory", () => {
+      const dest = "/project/docs";
+      const result = resolveOutputPath(dest, "tsgs/database-connectivity.md");
+      expect(result).toBe(join(resolve(dest), "tsgs", "database-connectivity.md"));
     });
 
     it("should reject paths with '..' that escape the destination", () => {
@@ -368,6 +384,8 @@ describe("output", () => {
           outputPath: null,
         },
         totalFiles: 3,
+        tsgTopics: [],
+        explorationRequired: true,
         ...overrides,
       };
     }
@@ -603,6 +621,173 @@ describe("output", () => {
       expect(toc).toContain("# MyProject Documentation");
       expect(toc).toContain("0 documentation pages");
     });
+
+    // ── TSG section in TOC ──────────────────────────────────────────────
+
+    it("should include a Troubleshooting Guides section when tsgTopics exist", () => {
+      const plan = makePlan({
+        tsgTopics: [
+          makeGroup({
+            id: "tsg-db",
+            title: "Database Connectivity",
+            outputPath: "tsgs/database-connectivity.md",
+            level: "tsg",
+          }),
+        ],
+      });
+      const pages = [
+        makePage(),
+        makePage({
+          topicId: "tsg-db",
+          title: "Database Connectivity Troubleshooting",
+          outputPath: "tsgs/database-connectivity.md",
+        }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("## Troubleshooting Guides");
+      expect(toc).toContain("[Database Connectivity](./tsgs/database-connectivity.md)");
+    });
+
+    it("should not include Troubleshooting Guides section when tsgTopics is empty", () => {
+      const plan = makePlan({ tsgTopics: [] });
+      const pages = [makePage()];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).not.toContain("## Troubleshooting Guides");
+    });
+
+    it("should mark failed TSG pages with a not-generated note", () => {
+      const plan = makePlan({
+        tsgTopics: [
+          makeGroup({
+            id: "tsg-auth",
+            title: "Authentication Failures",
+            outputPath: "tsgs/authentication-failures.md",
+            level: "tsg",
+          }),
+        ],
+      });
+      const pages = [
+        makePage({
+          topicId: "tsg-auth",
+          title: "Auth TSG",
+          outputPath: "tsgs/authentication-failures.md",
+          status: "failed",
+        }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("## Troubleshooting Guides");
+      expect(toc).toContain("*(not generated)*");
+    });
+
+    it("should mark missing TSG pages (not in pages array) with a note", () => {
+      const plan = makePlan({
+        tsgTopics: [
+          makeGroup({
+            id: "tsg-deploy",
+            title: "Deployment Issues",
+            outputPath: "tsgs/deployment-issues.md",
+            level: "tsg",
+          }),
+        ],
+      });
+      const pages: DocumentationPage[] = [];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("## Troubleshooting Guides");
+      expect(toc).toContain("[Deployment Issues](./tsgs/deployment-issues.md)");
+      expect(toc).toContain("*(not generated)*");
+    });
+
+    it("should include multiple TSG entries", () => {
+      const plan = makePlan({
+        tsgTopics: [
+          makeGroup({
+            id: "tsg-db",
+            title: "Database Connectivity",
+            outputPath: "tsgs/database-connectivity.md",
+            level: "tsg",
+          }),
+          makeGroup({
+            id: "tsg-auth",
+            title: "Authentication Failures",
+            outputPath: "tsgs/authentication-failures.md",
+            level: "tsg",
+          }),
+        ],
+      });
+      const pages = [
+        makePage({
+          topicId: "tsg-db",
+          title: "Database Connectivity TSG",
+          outputPath: "tsgs/database-connectivity.md",
+        }),
+        makePage({
+          topicId: "tsg-auth",
+          title: "Authentication Failures TSG",
+          outputPath: "tsgs/authentication-failures.md",
+        }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("[Database Connectivity](./tsgs/database-connectivity.md)");
+      expect(toc).toContain("[Authentication Failures](./tsgs/authentication-failures.md)");
+    });
+
+    it("should include TSG page title as description after the link", () => {
+      const plan = makePlan({
+        tsgTopics: [
+          makeGroup({
+            id: "tsg-db",
+            title: "Database Connectivity",
+            outputPath: "tsgs/database-connectivity.md",
+            level: "tsg",
+          }),
+        ],
+      });
+      const pages = [
+        makePage({
+          topicId: "tsg-db",
+          title: "Database Connectivity Troubleshooting Guide",
+          outputPath: "tsgs/database-connectivity.md",
+        }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("— Database Connectivity Troubleshooting Guide");
+    });
+
+    it("should use relative paths for TSG links (starting with ./)", () => {
+      const plan = makePlan({
+        tsgTopics: [
+          makeGroup({
+            id: "tsg-db",
+            title: "Database Connectivity",
+            outputPath: "tsgs/database-connectivity.md",
+            level: "tsg",
+          }),
+        ],
+      });
+      const pages = [
+        makePage({
+          topicId: "tsg-db",
+          title: "DB TSG",
+          outputPath: "tsgs/database-connectivity.md",
+        }),
+      ];
+
+      const toc = generateTableOfContents(plan, pages);
+
+      expect(toc).toContain("(./tsgs/database-connectivity.md)");
+    });
   });
 
   // ────────────────────────────────────────────────────────────────────
@@ -717,6 +902,8 @@ describe("output", () => {
           outputPath: null,
         },
         totalFiles: 3,
+        tsgTopics: [],
+        explorationRequired: true,
         ...overrides,
       };
     }
@@ -971,6 +1158,8 @@ describe("output", () => {
           outputPath: null,
         },
         totalFiles: 3,
+        tsgTopics: [],
+        explorationRequired: true,
         ...overrides,
       };
     }
@@ -1595,6 +1784,225 @@ describe("output", () => {
 
       expect(index).toContain("**EventBus**");
       expect(index).toContain("[Service Layer](./layers/service.md)");
+    });
+
+    // ── TSG tagging in topic index ──────────────────────────────────────
+
+    it("should tag TSG pages with [TSG] suffix when tsgTopics are provided", () => {
+      const tsgTopics: PlannedTopic[] = [
+        {
+          id: "tsg-db",
+          title: "Database Connectivity TSG",
+          group: {
+            id: "g-tsg-db",
+            label: "DB TSG Group",
+            type: "vertical",
+            files: [],
+            directory: "src",
+          },
+          outputPath: "tsgs/database-connectivity.md",
+          level: "tsg",
+          dependsOn: [],
+        },
+      ];
+
+      const pages = [
+        makePage({
+          topicId: "tsg-db",
+          title: "Database Connectivity TSG",
+          outputPath: "tsgs/database-connectivity.md",
+          sections: [makeSection({ concepts: ["ConnectionPool"] })],
+        }),
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [makeSection({ concepts: ["ConnectionPool"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages, tsgTopics);
+
+      const conceptLine = index.split("\n").find((l) => l.includes("**ConnectionPool**"));
+      expect(conceptLine).toBeDefined();
+      // TSG page link should have [TSG] suffix
+      expect(conceptLine).toContain("[Database Connectivity TSG](./tsgs/database-connectivity.md) [TSG]");
+      // Feature page link should NOT have [TSG] suffix
+      expect(conceptLine).toContain("[User Feature](./features/user.md)");
+      expect(conceptLine).not.toContain("[User Feature](./features/user.md) [TSG]");
+    });
+
+    it("should not tag non-TSG pages even when tsgTopics are provided", () => {
+      const tsgTopics: PlannedTopic[] = [
+        {
+          id: "tsg-auth",
+          title: "Auth Failures TSG",
+          group: {
+            id: "g-tsg-auth",
+            label: "Auth TSG Group",
+            type: "vertical",
+            files: [],
+            directory: "src",
+          },
+          outputPath: "tsgs/authentication-failures.md",
+          level: "tsg",
+          dependsOn: [],
+        },
+      ];
+
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [makeSection({ concepts: ["Authentication"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages, tsgTopics);
+
+      const conceptLine = index.split("\n").find((l) => l.includes("**Authentication**"));
+      expect(conceptLine).toBeDefined();
+      expect(conceptLine).not.toContain("[TSG]");
+    });
+
+    it("should tag pages based on outputPath starting with tsgs/ even without tsgTopics", () => {
+      const pages = [
+        makePage({
+          topicId: "tsg-db",
+          title: "Database TSG",
+          outputPath: "tsgs/database-connectivity.md",
+          sections: [makeSection({ concepts: ["Timeout"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const conceptLine = index.split("\n").find((l) => l.includes("**Timeout**"));
+      expect(conceptLine).toBeDefined();
+      expect(conceptLine).toContain("[TSG]");
+    });
+
+    it("should not add [TSG] tag when tsgTopics is undefined and page is not in tsgs/", () => {
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [makeSection({ concepts: ["UserModel"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages);
+
+      const conceptLine = index.split("\n").find((l) => l.includes("**UserModel**"));
+      expect(conceptLine).toBeDefined();
+      expect(conceptLine).not.toContain("[TSG]");
+    });
+
+    it("should handle mixed TSG and non-TSG pages in alphabetical order", () => {
+      const tsgTopics: PlannedTopic[] = [
+        {
+          id: "tsg-db",
+          title: "Database Connectivity TSG",
+          group: {
+            id: "g-tsg-db",
+            label: "DB TSG Group",
+            type: "vertical",
+            files: [],
+            directory: "src",
+          },
+          outputPath: "tsgs/database-connectivity.md",
+          level: "tsg",
+          dependsOn: [],
+        },
+      ];
+
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          sections: [makeSection({ concepts: ["Database", "UserModel"] })],
+        }),
+        makePage({
+          topicId: "tsg-db",
+          title: "Database Connectivity TSG",
+          outputPath: "tsgs/database-connectivity.md",
+          sections: [makeSection({ concepts: ["Database", "ConnectionPool"] })],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages, tsgTopics);
+
+      const lines = index.split("\n").filter((l) => l.startsWith("- **"));
+      // ConnectionPool, Database, UserModel = 3 entries
+      expect(lines).toHaveLength(3);
+
+      // ConnectionPool only from TSG page
+      const connectionPoolLine = lines.find((l) => l.includes("**ConnectionPool**"));
+      expect(connectionPoolLine).toContain("[TSG]");
+
+      // Database from both pages
+      const databaseLine = lines.find((l) => l.includes("**Database**"));
+      expect(databaseLine).toContain("[User Feature](./features/user.md)");
+      expect(databaseLine).toContain("[Database Connectivity TSG](./tsgs/database-connectivity.md) [TSG]");
+
+      // UserModel only from feature page — no TSG tag
+      const userModelLine = lines.find((l) => l.includes("**UserModel**"));
+      expect(userModelLine).not.toContain("[TSG]");
+    });
+
+    it("should correctly tag TSG cross-reference targets", () => {
+      const tsgTopics: PlannedTopic[] = [
+        {
+          id: "tsg-db",
+          title: "Database TSG",
+          group: {
+            id: "g-tsg-db",
+            label: "DB TSG Group",
+            type: "vertical",
+            files: [],
+            directory: "src",
+          },
+          outputPath: "tsgs/database-connectivity.md",
+          level: "tsg",
+          dependsOn: [],
+        },
+      ];
+
+      const pages = [
+        makePage({
+          topicId: "t1",
+          title: "User Feature",
+          outputPath: "features/user.md",
+          crossReferences: [
+            {
+              fromPageId: "t1",
+              toPageId: "tsg-db",
+              concept: "ConnectionTimeout",
+              anchor: "#connection-timeout",
+            },
+          ],
+        }),
+        makePage({
+          topicId: "tsg-db",
+          title: "Database TSG",
+          outputPath: "tsgs/database-connectivity.md",
+          sections: [],
+          crossReferences: [],
+        }),
+      ];
+
+      const index = generateTopicIndex(pages, tsgTopics);
+
+      const timeoutLine = index.split("\n").find((l) => l.includes("**ConnectionTimeout**"));
+      expect(timeoutLine).toBeDefined();
+      // The TSG page linked via cross-reference should have [TSG] tag
+      expect(timeoutLine).toContain("[Database TSG](./tsgs/database-connectivity.md) [TSG]");
+      // The feature page should NOT have [TSG] tag
+      expect(timeoutLine).toContain("[User Feature](./features/user.md)");
+      expect(timeoutLine).not.toContain("[User Feature](./features/user.md) [TSG]");
     });
   });
 

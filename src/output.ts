@@ -34,6 +34,7 @@ import type {
  *   - The destination directory itself
  *   - `features/` subdirectory (for feature-slice documentation)
  *   - `layers/` subdirectory (for architectural-layer documentation)
+ *   - `tsgs/` subdirectory (for troubleshooting guide documentation)
  *
  * @param destinationPath - Path to the destination directory (absolute
  *   or relative — will be resolved).
@@ -46,6 +47,7 @@ export async function ensureDestinationDir(
   await mkdir(absoluteDestination, { recursive: true });
   await mkdir(join(absoluteDestination, "features"), { recursive: true });
   await mkdir(join(absoluteDestination, "layers"), { recursive: true });
+  await mkdir(join(absoluteDestination, "tsgs"), { recursive: true });
 }
 
 /**
@@ -231,6 +233,26 @@ export function generateTableOfContents(
 
   lines.push("");
 
+  // Troubleshooting Guides section — render TSG topics from the plan
+  const tsgTopics = plan.tsgTopics ?? [];
+  if (tsgTopics.length > 0) {
+    lines.push("## Troubleshooting Guides");
+    lines.push("");
+    for (const tsg of tsgTopics) {
+      const page = pages.find((p) => p.topicId === tsg.id);
+      const failedNote =
+        page && page.status === "failed" ? " *(not generated)*" : "";
+      const missingNote = !page ? " *(not generated)*" : "";
+      const description = page?.title
+        ? ` — ${page.title}`
+        : "";
+      lines.push(
+        `- [${tsg.title}](./${tsg.outputPath})${description}${failedNote}${missingNote}`,
+      );
+    }
+    lines.push("");
+  }
+
   return lines.join("\n");
 }
 
@@ -276,6 +298,9 @@ export async function writeArchitectureOverview(
  * and `CrossReference` entries, then creates an alphabetically sorted
  * index mapping each concept to the page(s) that discuss it.
  *
+ * TSG pages are tagged with a `[TSG]` suffix in the index so they are
+ * visually distinguishable from feature/layer documentation pages.
+ *
  * The generated Markdown includes:
  *   - H1 title "Topic Index"
  *   - An intro paragraph
@@ -284,16 +309,25 @@ export async function writeArchitectureOverview(
  *   - All links use relative paths (e.g., `./features/user.md`)
  *
  * @param pages - All generated documentation pages.
+ * @param tsgTopics - Optional list of planned TSG topics (for tagging).
  * @returns The full Markdown content for `topic-index.md`.
  *
  * Reference: FR-010.
  */
-export function generateTopicIndex(pages: DocumentationPage[]): string {
+export function generateTopicIndex(
+  pages: DocumentationPage[],
+  tsgTopics?: PlannedTopic[],
+): string {
   // Map: concept name (lowercase key) → { displayName, pages set }
   const conceptMap = new Map<
     string,
-    { displayName: string; pageEntries: Map<string, { title: string; outputPath: string }> }
+    { displayName: string; pageEntries: Map<string, { title: string; outputPath: string; isTSG: boolean }> }
   >();
+
+  // Build a set of TSG topic IDs for quick lookup
+  const tsgTopicIds = new Set<string>(
+    (tsgTopics ?? []).map((t) => t.id),
+  );
 
   /**
    * Registers a concept–page association in the concept map.
@@ -314,6 +348,7 @@ export function generateTopicIndex(pages: DocumentationPage[]): string {
       entry.pageEntries.set(page.topicId, {
         title: page.title,
         outputPath: page.outputPath,
+        isTSG: tsgTopicIds.has(page.topicId) || page.outputPath.startsWith("tsgs/"),
       });
     }
   }
@@ -371,7 +406,10 @@ export function generateTopicIndex(pages: DocumentationPage[]): string {
   for (const key of sortedKeys) {
     const entry = conceptMap.get(key)!;
     const pageLinks = [...entry.pageEntries.values()]
-      .map((p) => `[${p.title}](./${p.outputPath})`)
+      .map((p) => {
+        const tag = p.isTSG ? " [TSG]" : "";
+        return `[${p.title}](./${p.outputPath})${tag}`;
+      })
       .join(", ");
     lines.push(`- **${entry.displayName}** — ${pageLinks}`);
   }
