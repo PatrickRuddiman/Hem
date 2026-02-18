@@ -34,6 +34,31 @@ import { getPageTemplate } from "./templates.js";
 import { AuthExpiredError } from "./auth.js";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
 
+// ── Permission Constants ────────────────────────────────────────────────
+
+/**
+ * Read-only bash permission set for agents that need filesystem inspection
+ * but must never modify files or run arbitrary commands.
+ *
+ * Used by quality-assessment agents (Phase 03+) that need to read source
+ * files for context but must not mutate the repository.
+ *
+ * Reference: T005, plan.md Phase 02.
+ */
+export const READ_ONLY_BASH = {
+  "cat *": "allow",
+  "head *": "allow",
+  "tail *": "allow",
+  "grep *": "allow",
+  "find *": "allow",
+  "ls *": "allow",
+  "wc *": "allow",
+  "file *": "allow",
+  "tree *": "allow",
+  "du *": "allow",
+  "*": "deny",
+} as const;
+
 // ── Types ───────────────────────────────────────────────────────────────
 
 /** Options for creating the orchestrator. */
