@@ -16,10 +16,10 @@
  *   8. Related Documentation — links to related pages
  */
 
-import type { PageTemplateData } from "./types.js";
+import type { PageTemplateData, TSGTemplateData } from "./types.js";
 
 // Re-export so existing imports from templates.ts still work.
-export type { PageTemplateData } from "./types.js";
+export type { PageTemplateData, TSGTemplateData } from "./types.js";
 
 /**
  * Returns the documentation page template string.
@@ -128,5 +128,94 @@ ${data.keyConcepts}
 ${integrationDetailsSection}${troubleshootingSection}## Related Documentation
 
 ${crossReferencesSection}
+`;
+}
+
+/**
+ * Returns the TSG (Troubleshooting Guide) page template string.
+ *
+ * The template contains placeholder tokens (`{title}`, `{symptoms}`, etc.)
+ * that are filled in by {@link formatTSGFromTemplate}.
+ *
+ * Sections follow the diagnosis-oriented structure defined in the
+ * page-template contract (002-doc-quality-standards):
+ *   - Title — Troubleshooting Guide (H1)
+ *   - Symptoms (bullet list of observable problems)
+ *   - Diagnosis (step-by-step root cause identification)
+ *   - Resolution (step-by-step fix, may include commands)
+ *   - Prevention (how to prevent recurrence)
+ *   - Related Documentation (links to feature/layer pages)
+ */
+export function getTSGTemplate(): string {
+  return `# {title} — Troubleshooting Guide
+
+## Symptoms
+
+{symptoms}
+
+## Diagnosis
+
+{diagnosis}
+
+## Resolution
+
+{resolution}
+
+## Prevention
+
+{prevention}
+
+## Related Documentation
+
+{relatedDocs}
+`;
+}
+
+/**
+ * Fills in the TSG template with actual data and returns valid Markdown.
+ *
+ * - Symptoms render as a bullet list.
+ * - Resolution may include operational command code blocks (fenced with
+ *   appropriate language tags).
+ * - Related Documentation renders as a bullet list of Markdown links
+ *   from `data.relatedDocs`.
+ *
+ * @param data - The TSG template data to render.
+ * @returns A complete Markdown string ready for writing to disk.
+ */
+export function formatTSGFromTemplate(data: TSGTemplateData): string {
+  const symptomsSection =
+    data.symptoms.length > 0
+      ? data.symptoms.map((s) => `- ${s}`).join("\n")
+      : "*No symptoms listed.*";
+
+  const relatedDocsSection =
+    data.relatedDocs.length > 0
+      ? data.relatedDocs
+          .map((doc) => `- [${doc.title}](${doc.path})`)
+          .join("\n")
+      : "*No related documentation.*";
+
+  return `# ${data.title} — Troubleshooting Guide
+
+## Symptoms
+
+${symptomsSection}
+
+## Diagnosis
+
+${data.diagnosis}
+
+## Resolution
+
+${data.resolution}
+
+## Prevention
+
+${data.prevention}
+
+## Related Documentation
+
+${relatedDocsSection}
 `;
 }

@@ -2,7 +2,10 @@ import { describe, it, expect } from "vitest";
 import {
   getPageTemplate,
   formatPageFromTemplate,
+  getTSGTemplate,
+  formatTSGFromTemplate,
   type PageTemplateData,
+  type TSGTemplateData,
 } from "../../src/templates.js";
 
 /*
@@ -365,6 +368,264 @@ describe("templates", () => {
 
     it("should end with a trailing newline", () => {
       const result = formatPageFromTemplate(sampleData);
+      expect(result.endsWith("\n")).toBe(true);
+    });
+  });
+
+  // ── getTSGTemplate ───────────────────────────────────────────────────
+
+  describe("getTSGTemplate", () => {
+    const template = getTSGTemplate();
+
+    it("should return a non-empty string", () => {
+      expect(template).toBeTruthy();
+      expect(typeof template).toBe("string");
+    });
+
+    it("should contain a title placeholder with TSG suffix", () => {
+      expect(template).toContain("{title}");
+      expect(template).toContain("— Troubleshooting Guide");
+    });
+
+    it("should start with an H1 title placeholder", () => {
+      expect(template.startsWith("# {title} — Troubleshooting Guide")).toBe(
+        true,
+      );
+    });
+
+    it("should contain all required TSG section headers", () => {
+      const headers = [
+        "## Symptoms",
+        "## Diagnosis",
+        "## Resolution",
+        "## Prevention",
+        "## Related Documentation",
+      ];
+      for (const header of headers) {
+        expect(template).toContain(header);
+      }
+    });
+
+    it("should contain the symptoms placeholder", () => {
+      expect(template).toContain("{symptoms}");
+    });
+
+    it("should contain the diagnosis placeholder", () => {
+      expect(template).toContain("{diagnosis}");
+    });
+
+    it("should contain the resolution placeholder", () => {
+      expect(template).toContain("{resolution}");
+    });
+
+    it("should contain the prevention placeholder", () => {
+      expect(template).toContain("{prevention}");
+    });
+
+    it("should contain the relatedDocs placeholder", () => {
+      expect(template).toContain("{relatedDocs}");
+    });
+
+    it("should NOT contain page template sections", () => {
+      expect(template).not.toContain("## Overview");
+      expect(template).not.toContain("## Source Files");
+      expect(template).not.toContain("## Architecture and Design");
+      expect(template).not.toContain("## Key Concepts");
+    });
+  });
+
+  // ── formatTSGFromTemplate ────────────────────────────────────────────
+
+  describe("formatTSGFromTemplate", () => {
+    const sampleTSGData: TSGTemplateData = {
+      title: "Database Connectivity Issues",
+      symptoms: [
+        "Connection timeout errors in application logs",
+        "Queries failing with ECONNREFUSED",
+        "Increased latency on database operations",
+      ],
+      diagnosis:
+        "1. Check database server status with `systemctl status postgresql`.\n2. Verify network connectivity with `pg_isready -h dbhost -p 5432`.\n3. Review connection pool metrics in the monitoring dashboard.",
+      resolution:
+        "1. Restart the database service if it is down:\n\n```bash\nsudo systemctl restart postgresql\n```\n\n2. If the connection pool is exhausted, increase `max_connections` in `postgresql.conf`.\n3. Verify the fix by running a test query.",
+      prevention:
+        "Configure connection pool monitoring alerts. Set up automated health checks that run every 60 seconds. Document the expected connection pool size in the architecture guide.",
+      relatedDocs: [
+        { title: "Database Feature", path: "../features/database.md" },
+        {
+          title: "Infrastructure Layer",
+          path: "../layers/infrastructure.md",
+        },
+      ],
+      commands: ["systemctl status postgresql", "pg_isready -h dbhost -p 5432"],
+    };
+
+    it("should return a non-empty string", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).toBeTruthy();
+      expect(typeof result).toBe("string");
+    });
+
+    it("should start with the title as an H1 heading with TSG suffix", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(
+        result.startsWith(
+          "# Database Connectivity Issues — Troubleshooting Guide",
+        ),
+      ).toBe(true);
+    });
+
+    it("should contain all required TSG section headers", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      const headers = [
+        "## Symptoms",
+        "## Diagnosis",
+        "## Resolution",
+        "## Prevention",
+        "## Related Documentation",
+      ];
+      for (const header of headers) {
+        expect(result).toContain(header);
+      }
+    });
+
+    it("should render symptoms as a bullet list", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).toContain(
+        "- Connection timeout errors in application logs",
+      );
+      expect(result).toContain("- Queries failing with ECONNREFUSED");
+      expect(result).toContain(
+        "- Increased latency on database operations",
+      );
+    });
+
+    it("should render diagnosis content", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).toContain(sampleTSGData.diagnosis);
+    });
+
+    it("should render resolution content including code blocks", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).toContain(sampleTSGData.resolution);
+      expect(result).toContain("```bash");
+      expect(result).toContain("sudo systemctl restart postgresql");
+    });
+
+    it("should render prevention content", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).toContain(sampleTSGData.prevention);
+    });
+
+    it("should render related docs as a bullet list of Markdown links", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).toContain(
+        "- [Database Feature](../features/database.md)",
+      );
+      expect(result).toContain(
+        "- [Infrastructure Layer](../layers/infrastructure.md)",
+      );
+    });
+
+    it("should produce valid Markdown (no template placeholders remain)", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
+      expect(result).not.toContain("{title}");
+      expect(result).not.toContain("{symptoms}");
+      expect(result).not.toContain("{diagnosis}");
+      expect(result).not.toContain("{resolution}");
+      expect(result).not.toContain("{prevention}");
+      expect(result).not.toContain("{relatedDocs}");
+    });
+
+    // ── Edge cases ──────────────────────────────────────────────────
+
+    it("should handle empty symptoms array", () => {
+      const data: TSGTemplateData = {
+        ...sampleTSGData,
+        symptoms: [],
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain("## Symptoms");
+      expect(result).toContain("*No symptoms listed.*");
+    });
+
+    it("should handle empty relatedDocs array", () => {
+      const data: TSGTemplateData = {
+        ...sampleTSGData,
+        relatedDocs: [],
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain("## Related Documentation");
+      expect(result).toContain("*No related documentation.*");
+    });
+
+    it("should handle a single symptom", () => {
+      const data: TSGTemplateData = {
+        ...sampleTSGData,
+        symptoms: ["Application crashes on startup"],
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain("- Application crashes on startup");
+    });
+
+    it("should handle a single related doc link", () => {
+      const data: TSGTemplateData = {
+        ...sampleTSGData,
+        relatedDocs: [{ title: "Auth Feature", path: "../features/auth.md" }],
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain(
+        "- [Auth Feature](../features/auth.md)",
+      );
+    });
+
+    it("should handle empty strings in required content fields", () => {
+      const data: TSGTemplateData = {
+        title: "",
+        symptoms: [],
+        diagnosis: "",
+        resolution: "",
+        prevention: "",
+        relatedDocs: [],
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain("## Symptoms");
+      expect(result).toContain("## Diagnosis");
+      expect(result).toContain("## Resolution");
+      expect(result).toContain("## Prevention");
+      expect(result).toContain("## Related Documentation");
+    });
+
+    it("should handle resolution with multiple code blocks", () => {
+      const data: TSGTemplateData = {
+        ...sampleTSGData,
+        resolution:
+          "Run the diagnostic command:\n\n```bash\nkubectl get pods\n```\n\nThen check the logs:\n\n```bash\nkubectl logs pod-name\n```",
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain("```bash\nkubectl get pods\n```");
+      expect(result).toContain("```bash\nkubectl logs pod-name\n```");
+    });
+
+    it("should handle special characters in symptom text", () => {
+      const data: TSGTemplateData = {
+        ...sampleTSGData,
+        symptoms: [
+          "Error: `ECONNREFUSED` on port 5432",
+          "Warning: connection pool > 90% utilization",
+        ],
+      };
+      const result = formatTSGFromTemplate(data);
+      expect(result).toContain(
+        "- Error: `ECONNREFUSED` on port 5432",
+      );
+      expect(result).toContain(
+        "- Warning: connection pool > 90% utilization",
+      );
+    });
+
+    it("should end with a trailing newline", () => {
+      const result = formatTSGFromTemplate(sampleTSGData);
       expect(result.endsWith("\n")).toBe(true);
     });
   });
