@@ -29,9 +29,11 @@ import type {
   GenerationSession,
   ProgressState,
   GroupStatus,
+  ExplorationFindings,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
+import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { getPageTemplate } from "./templates.js";
 import { AuthExpiredError } from "./auth.js";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
@@ -240,7 +242,167 @@ export async function createOrchestrator(
   }
 }
 
-// ── Parallel Documentation Generation ──────────────────────────────────
+// ── Phase A: Parallel Exploration ──────────────────────────────────────
+
+/**
+ * Runs the exploration phase for all groups in parallel.
+ *
+ * Each group gets its own ExplorationAgent session. Results are collected
+ * via `Promise.allSettled` — failed explorations are logged as warnings
+ * but do not abort the pipeline. The documentation phase can proceed
+ * with partial or no exploration findings.
+ *
+ * @param explorationAgent - The exploration agent instance.
+ * @param plan             - The documentation plan with all groups.
+ * @param options          - CLI options including source path and concurrency.
+ * @param onProgress       - Callback to update progress state.
+ * @returns All successful `ExplorationFindings[]`.
+ *
+ * Reference: US8, plan.md lines 268-278.
+ */
+export async function runExploration(
+  explorationAgent: ExplorationAgent,
+  plan: DocumentationPlan,
+  options: CLIOptions,
+  onProgress: (state: Partial<ProgressState>) => void,
+): Promise<ExplorationFindings[]> {
+  const sourceRoot = resolve(options.source);
+
+  // Build verbose logger from CLI options — writes to stderr.
+  const verbose = options.verbose
+    ? (msg: string) => {
+        const ts = new Date().toISOString().slice(11, 23); // HH:mm:ss.SSS
+        process.stderr.write(`[${ts}] ${msg}\n`);
+      }
+    : undefined;
+
+  if (verbose) {
+    verbose(`[orchestrator] Starting exploration: ${plan.groups.length} groups, concurrency=${options.concurrency}`);
+  }
+
+  // Build allGroups summary for cross-group awareness
+  const allGroups = plan.groups.map((topic) => ({
+    id: topic.id,
+    label: topic.title,
+    files: topic.group.files.map((f) => f.path),
+  }));
+
+  // Initialize per-group exploration status for the dashboard
+  const explorationStatuses: GroupStatus[] = plan.groups.map((topic) => ({
+    topicId: topic.id,
+    outputPath: topic.outputPath,
+    label: topic.title,
+    status: "queued" as const,
+  }));
+
+  // Report initial exploration state
+  onProgress({
+    phase: "exploration",
+    explorationStatuses: [...explorationStatuses],
+  });
+
+  // Create concurrency limiter
+  const limit = pLimit(options.concurrency);
+
+  // Process all groups in parallel with concurrency control
+  const results = await Promise.allSettled(
+    plan.groups.map((topic, i) =>
+      limit(async (): Promise<ExplorationFindings> => {
+        // Mark as active
+        explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
+        onProgress({
+          explorationStatuses: [...explorationStatuses],
+        });
+
+        try {
+          const findings = await explorationAgent.run(
+            topic.group,
+            sourceRoot,
+            allGroups,
+            verbose,
+          );
+
+          // Mark as completed
+          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
+          onProgress({
+            explorationStatuses: [...explorationStatuses],
+          });
+
+          return findings;
+        } catch (error: unknown) {
+          // If the error is an auth expiry, re-throw immediately
+          if (error instanceof AuthExpiredError) {
+            throw error;
+          }
+
+          // Mark as failed but don't abort — exploration failures are non-fatal
+          const message =
+            error instanceof Error ? error.message : String(error);
+
+          if (verbose) {
+            verbose(`[orchestrator] Exploration failed for "${topic.id}": ${message}`);
+          }
+
+          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "failed" };
+          onProgress({
+            explorationStatuses: [...explorationStatuses],
+          });
+
+          throw error;
+        }
+      }),
+    ),
+  );
+
+  // Check for AuthExpiredError in settled results
+  for (const result of results) {
+    if (
+      result.status === "rejected" &&
+      result.reason instanceof AuthExpiredError
+    ) {
+      throw result.reason;
+    }
+  }
+
+  // Collect successful findings, log warnings for failures
+  const allFindings: ExplorationFindings[] = [];
+  const warnings: string[] = [];
+
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i]!;
+    if (result.status === "fulfilled") {
+      allFindings.push(result.value);
+    } else {
+      const topicId = plan.groups[i]!.id;
+      const errorMsg =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+      warnings.push(
+        `Exploration failed for "${topicId}": ${errorMsg}`,
+      );
+    }
+  }
+
+  if (warnings.length > 0) {
+    onProgress({ warnings });
+    if (verbose) {
+      for (const warning of warnings) {
+        verbose(`[orchestrator] WARNING: ${warning}`);
+      }
+    }
+  }
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Exploration complete: ${allFindings.length}/${plan.groups.length} groups explored successfully`,
+    );
+  }
+
+  return allFindings;
+}
+
+// ── Phase B: Parallel Documentation Generation ────────────────────────
 
 /**
  * Generates and writes documentation for a single group.
@@ -281,6 +443,15 @@ export async function generateAndWriteDoc(
 /**
  * Generates documentation for all topics in a plan in parallel.
  *
+ * Implements the two-phase pipeline:
+ *   - **Phase A (Exploration)**: If an `explorationAgent` is provided,
+ *     runs all ExplorationAgent sessions in parallel to discover questions,
+ *     integrations, complexity signals, and cross-group dependencies.
+ *   - **Phase B (Documentation)**: Runs all DocumentationAgent sessions
+ *     in parallel, passing each agent its group's specific findings
+ *     via `groupFindings` and all findings via `explorationFindings`
+ *     in the `GenerationContext`.
+ *
  * Uses `p-limit` with `options.concurrency` (default: 5) to control
  * the number of simultaneously active sessions. Each group is processed
  * independently via `Promise.allSettled()`, ensuring that one failure
@@ -296,19 +467,21 @@ export async function generateAndWriteDoc(
  *
  * After all promises settle, emits warnings for each failed group.
  *
- * @param agent       - The documentation agent instance.
- * @param plan        - The documentation plan with all topics.
- * @param options     - CLI options including source/destination paths.
- * @param onProgress  - Callback to update progress state.
+ * @param agent              - The documentation agent instance.
+ * @param plan               - The documentation plan with all topics.
+ * @param options            - CLI options including source/destination paths.
+ * @param onProgress         - Callback to update progress state.
+ * @param explorationAgent   - Optional exploration agent for Phase A.
  * @returns All `DocumentationPage[]` results (including any that failed).
  *
- * Reference: FR-005, FR-006, FR-013, plan.md lines 96-119, 289-308.
+ * Reference: FR-005, FR-006, FR-013, US8, plan.md lines 96-119, 268-294.
  */
 export async function generateDocumentation(
   agent: DocumentationAgent,
   plan: DocumentationPlan,
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
+  explorationAgent?: ExplorationAgent,
 ): Promise<DocumentationPage[]> {
   const destinationPath = resolve(options.destination);
   const projectName = basename(resolve(options.source));
@@ -321,11 +494,39 @@ export async function generateDocumentation(
       }
     : undefined;
 
-  if (verbose) {
-    verbose(`[orchestrator] Starting generation: ${plan.groups.length} topics, concurrency=${options.concurrency}`);
+  // ── Phase A: Exploration ──────────────────────────────────────────
+  // If an exploration agent is provided, run exploration for all groups
+  // first to discover questions, integrations, and complexity signals.
+  // Failed explorations are logged as warnings but do not abort.
+
+  let allFindings: ExplorationFindings[] = [];
+
+  if (explorationAgent) {
+    if (verbose) {
+      verbose(`[orchestrator] Phase A: Running exploration for ${plan.groups.length} groups`);
+    }
+
+    allFindings = await runExploration(
+      explorationAgent,
+      plan,
+      options,
+      onProgress,
+    );
+
+    if (verbose) {
+      verbose(
+        `[orchestrator] Phase A complete: ${allFindings.length}/${plan.groups.length} groups explored`,
+      );
+    }
   }
 
-  // Build the shared generation context
+  // ── Phase B: Documentation ────────────────────────────────────────
+
+  if (verbose) {
+    verbose(`[orchestrator] Phase B: Starting generation: ${plan.groups.length} topics, concurrency=${options.concurrency}`);
+  }
+
+  // Build the shared generation context with exploration findings
   const context: GenerationContext = {
     projectName,
     allGroups: plan.groups.map((topic) => ({
@@ -335,6 +536,8 @@ export async function generateDocumentation(
     })),
     completedPages: [],
     template: getPageTemplate(),
+    explorationFindings: allFindings,
+    existingDocs: [],
   };
 
   // Initialize per-group session tracking
@@ -386,12 +589,21 @@ export async function generateDocumentation(
           groupStatuses: [...groupStatuses],
         });
 
+        // Build per-group context with group-specific exploration findings
+        const groupFindings = allFindings.find(
+          (f) => f.groupId === topic.group.id,
+        );
+        const groupContext: GenerationContext = {
+          ...context,
+          groupFindings,
+        };
+
         try {
           // Generate and write documentation for this group
           const page = await generateAndWriteDoc(
             agent,
             topic,
-            context,
+            groupContext,
             destinationPath,
             verbose,
           );
@@ -440,11 +652,11 @@ export async function generateDocumentation(
           });
 
           try {
-            // Retry the session
+            // Retry the session (reuse the same per-group context)
             const page = await generateAndWriteDoc(
               agent,
               topic,
-              context,
+              groupContext,
               destinationPath,
               verbose,
             );

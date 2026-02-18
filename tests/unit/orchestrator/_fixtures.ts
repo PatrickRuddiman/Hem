@@ -7,8 +7,10 @@ import type {
   CLIOptions,
   ProgressState,
   DocumentationPlan,
+  ExplorationFindings,
 } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
+import type { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
 
 // ── Helpers for generateDocumentation tests ──────────────────────────────
 
@@ -66,6 +68,8 @@ export function makePlan(topics: PlannedTopic[]): DocumentationPlan {
       outputPath: null,
     },
     totalFiles: topics.reduce((sum, t) => sum + t.group.files.length, 0),
+    tsgTopics: [],
+    explorationRequired: true,
   };
 }
 
@@ -129,3 +133,74 @@ export function makeMockAgent(options?: {
 }
 
 export type { ProgressState };
+
+// ── Exploration agent fixtures ───────────────────────────────────────────
+
+/**
+ * Create mock `ExplorationFindings` for a given group ID.
+ */
+export function makeExplorationFindings(
+  groupId: string,
+  overrides?: Partial<ExplorationFindings>,
+): ExplorationFindings {
+  return {
+    groupId,
+    questions: [
+      {
+        question: `How does ${groupId} handle errors?`,
+        context: `Error handling pattern in ${groupId}`,
+        category: "operational",
+        suggestedSource: `${groupId}/error-handler.ts`,
+      },
+      {
+        question: `What is the data flow in ${groupId}?`,
+        context: `Data flow patterns in ${groupId}`,
+        category: "architectural",
+      },
+    ],
+    integrations: [
+      {
+        name: "Test Database",
+        type: "database",
+        sourceLocations: [`${groupId}/db.ts`],
+        operationalQuestions: [
+          "How do I connect?",
+          "How do I troubleshoot connection issues?",
+        ],
+      },
+    ],
+    complexitySignals: [],
+    crossGroupDependencies: [],
+    styleGuides: [],
+    summary: `The ${groupId} group handles core business logic.`,
+    ...overrides,
+  };
+}
+
+/**
+ * Create a mock ExplorationAgent whose `run` method returns predefined
+ * findings for each group. Optionally makes specific group IDs fail.
+ */
+export function makeMockExplorationAgent(options?: {
+  failGroupIds?: string[];
+  findings?: ExplorationFindings[];
+}) {
+  const runFn = vi.fn(
+    async (
+      group: FileGroup,
+      _sourceRoot: string,
+      _allGroups: Array<{ id: string; label: string; files: string[] }>,
+    ): Promise<ExplorationFindings> => {
+      if (options?.failGroupIds?.includes(group.id)) {
+        throw new Error(`Exploration failed for "${group.id}"`);
+      }
+      // If specific findings were provided, find matching one
+      const specific = options?.findings?.find((f) => f.groupId === group.id);
+      if (specific) return specific;
+      return makeExplorationFindings(group.id);
+    },
+  );
+  return { run: runFn } as unknown as ExplorationAgent & {
+    run: ReturnType<typeof vi.fn>;
+  };
+}

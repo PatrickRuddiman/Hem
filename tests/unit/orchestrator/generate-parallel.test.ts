@@ -642,6 +642,8 @@ describe("orchestrator", () => {
           allGroups: [],
           completedPages: [],
           template: "",
+          explorationFindings: [],
+          existingDocs: [],
         };
 
         const verbose = vi.fn();
