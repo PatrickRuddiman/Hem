@@ -279,6 +279,53 @@ describe("ExplorationAgent.buildPrompt", () => {
     expect(prompt).toContain("`architectural` — system-level fit, dependencies, failure impact");
     expect(prompt).toContain("`troubleshooting` — diagnosing failures, reading logs, recovery steps");
   });
+
+  // ── FR-006: No Verbatim Source Code Prohibition (T019) ──
+
+  it("should include FR-006 label in source code prohibition section", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("FR-006");
+    expect(prompt).toContain("No verbatim source code (FR-006)");
+  });
+
+  it("should prohibit verbatim source code in exploration findings", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("MUST NOT contain verbatim project source code");
+  });
+
+  it("should require context field to use file path + line number references", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("`context` field in each question MUST reference code by file path");
+    expect(prompt).toContain("line number, NOT by embedding code snippets");
+    // Should include correct/wrong examples
+    expect(prompt).toContain("CORRECT");
+    expect(prompt).toContain("WRONG");
+    expect(prompt).toContain("Call to AddApplicationInsights() in startup.ts:42");
+  });
+
+  it("should require sourceLocations to contain file paths not code excerpts", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("`sourceLocations` array in each integration MUST contain file path");
+    expect(prompt).toContain("NOT code excerpts");
+  });
+
+  it("should instruct describing patterns in prose instead of copying code", () => {
+    const group = makeGroup();
+    const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
+
+    expect(prompt).toContain("describe what the code does, use prose");
+    expect(prompt).toContain("of copying a function body");
+    expect(prompt).toContain("you MUST NOT");
+    expect(prompt).toContain("reproduce their implementation code");
+  });
 });
 
 // ── parseResponse ───────────────────────────────────────────────────────

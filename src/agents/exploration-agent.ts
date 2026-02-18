@@ -187,6 +187,34 @@ export class ExplorationAgent {
       "",
     );
 
+    // FR-006: No verbatim source code in findings
+    parts.push(
+      "## No verbatim source code (FR-006)",
+      "",
+      "Your exploration findings MUST NOT contain verbatim project source code.",
+      "Follow these rules strictly:",
+      "",
+      "1. The `context` field in each question MUST reference code by file path and",
+      "   line number, NOT by embedding code snippets. For example:",
+      "   - CORRECT: `\"context\": \"Call to AddApplicationInsights() in startup.ts:42\"`",
+      "   - CORRECT: `\"context\": \"Redis connection configured in src/cache.ts:18\"`",
+      "   - WRONG: `\"context\": \"const client = new Redis({ host: 'localhost' })\"`",
+      "",
+      "2. The `sourceLocations` array in each integration MUST contain file path",
+      "   references (optionally with line numbers), NOT code excerpts. For example:",
+      "   - CORRECT: `[\"src/user/service.ts:34\", \"src/config.ts:12\"]`",
+      "   - WRONG: `[\"import Redis from 'ioredis'\"]`",
+      "",
+      "3. If you need to describe what the code does, use prose. For example, instead",
+      "   of copying a function body, write: \"The retry logic in `src/client.ts:85`",
+      "   uses exponential backoff with a maximum of 3 attempts.\"",
+      "",
+      "4. You MAY mention function names, class names, and identifiers by name (e.g.,",
+      "   \"the `connectToDatabase()` function in `src/db.ts:22`\"), but you MUST NOT",
+      "   reproduce their implementation code.",
+      "",
+    );
+
     // Task description
     parts.push(
       "## Your task",
@@ -297,6 +325,10 @@ export class ExplorationAgent {
       "- Every integration MUST have at least 2 operational questions in its",
       "  `operationalQuestions` array — these are questions about how to ACCESS,",
       "  QUERY, MONITOR, and TROUBLESHOOT the integration",
+      "- The `context` field MUST be a file path + line number reference, NOT a code",
+      "  snippet (see FR-006 rules above)",
+      "- The `sourceLocations` array MUST contain file paths (with optional line",
+      "  numbers), NOT code excerpts (see FR-006 rules above)",
       "- Complexity signals should suggest a specific Mermaid diagram type",
       "- The summary should be one paragraph explaining WHAT the group does and WHY",
       "",
@@ -308,7 +340,7 @@ export class ExplorationAgent {
           questions: [
             {
               question: "Example question?",
-              context: "What in code raised this",
+              context: "Call to exampleFunction() in src/example.ts:42",
               category: "operational | conceptual | architectural | troubleshooting",
               suggestedSource: "Where answer might be found",
             },
@@ -317,7 +349,7 @@ export class ExplorationAgent {
             {
               name: "Integration Name",
               type: "cloud-service | database | messaging | auth | monitoring | storage | other",
-              sourceLocations: ["file/path.ts"],
+              sourceLocations: ["src/file/path.ts:34", "src/config.ts:12"],
               officialDocsUrl: "https://example.com/docs",
               operationalQuestions: ["Question 1?", "Question 2?"],
             },
