@@ -491,8 +491,56 @@ describe("ArchitectureAgent.buildPrompt", () => {
     expect(prompt).toContain("## Documentation quality standards");
     expect(prompt).toContain("WHAT and WHY first");
     expect(prompt).toContain("System-level diagrams");
-    expect(prompt).toContain("No verbatim source code");
+    expect(prompt).toContain("No verbatim source code (FR-006)");
     expect(prompt).toContain("Google Markdown style guide");
+  });
+
+  // ── FR-006: No Verbatim Source Code Prohibition ──
+
+  it("should include FR-006 label in source code prohibition rule", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("FR-006");
+    expect(prompt).toContain("No verbatim source code (FR-006)");
+  });
+
+  it("should prohibit embedding verbatim project source code", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("MUST NOT embed verbatim project source code");
+    expect(prompt).toContain("Do NOT copy code from `src/`");
+  });
+
+  it("should require source references as file path links only", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("MUST be file path links only");
+    expect(prompt).toContain("See [src/orchestrator.ts](src/orchestrator.ts)");
+    expect(prompt).toContain("Defined in src/orchestrator.ts:42");
+  });
+
+  it("should explicitly permit Mermaid diagrams as generated artifacts", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("Mermaid diagrams ARE permitted");
+    expect(prompt).toContain("not copied source code");
+  });
+
+  it("should instruct describing patterns in prose instead of copying code", () => {
+    const params = makeParams();
+
+    const prompt = ArchitectureAgent.buildPrompt(params);
+
+    expect(prompt).toContain("describe the pattern in prose");
+    expect(prompt).toContain("instead of pasting a function body");
   });
 
   it("should include exploration findings section", () => {
