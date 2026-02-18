@@ -1083,5 +1083,101 @@ describe("session", () => {
       expect(calls.some((c) => c.includes("Sending prompt"))).toBe(true);
       expect(calls.some((c) => c.includes("Response received"))).toBe(true);
     });
+
+    it("should pass agent option to session.prompt body when provided", async () => {
+      const promptMock = vi.fn().mockResolvedValue({
+        data: {
+          info: { role: "assistant" },
+          parts: [{ type: "text", text: "Agent response" }],
+        },
+        error: undefined,
+      });
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: promptMock,
+          messages: vi.fn(),
+        },
+      };
+
+      await promptAndWait(
+        client,
+        "session-1",
+        [{ type: "text", text: "Hi" }],
+        { agent: "hemline-explore" },
+      );
+
+      expect(promptMock).toHaveBeenCalledWith({
+        path: { id: "session-1" },
+        body: {
+          parts: [{ type: "text", text: "Hi" }],
+          agent: "hemline-explore",
+        },
+      });
+    });
+
+    it("should not include agent in body when agent option is omitted", async () => {
+      const promptMock = vi.fn().mockResolvedValue({
+        data: {
+          info: { role: "assistant" },
+          parts: [{ type: "text", text: "Response" }],
+        },
+        error: undefined,
+      });
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: promptMock,
+          messages: vi.fn(),
+        },
+      };
+
+      await promptAndWait(client, "session-1", [
+        { type: "text", text: "Hi" },
+      ]);
+
+      expect(promptMock).toHaveBeenCalledWith({
+        path: { id: "session-1" },
+        body: {
+          parts: [{ type: "text", text: "Hi" }],
+          agent: undefined,
+        },
+      });
+    });
+
+    it("should pass agent option alongside verbose option", async () => {
+      const promptMock = vi.fn().mockResolvedValue({
+        data: {
+          info: { role: "assistant" },
+          parts: [{ type: "text", text: "Agent response" }],
+        },
+        error: undefined,
+      });
+      const client: SessionClient = {
+        session: {
+          create: vi.fn(),
+          prompt: promptMock,
+          messages: vi.fn(),
+        },
+      };
+      const verbose = vi.fn();
+
+      const parts = await promptAndWait(
+        client,
+        "session-1",
+        [{ type: "text", text: "Hi" }],
+        { verbose, agent: "hemline-doc" },
+      );
+
+      expect(promptMock).toHaveBeenCalledWith({
+        path: { id: "session-1" },
+        body: {
+          parts: [{ type: "text", text: "Hi" }],
+          agent: "hemline-doc",
+        },
+      });
+      expect(parts).toEqual([{ type: "text", text: "Agent response" }]);
+      expect(verbose).toHaveBeenCalled();
+    });
   });
 });

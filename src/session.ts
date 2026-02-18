@@ -33,6 +33,7 @@ export interface SessionClient {
       path: { id: string };
       body: {
         parts: Array<{ type: "text"; text: string }>;
+        agent?: string;
       };
     }): Promise<{
       data?: {
@@ -64,7 +65,7 @@ export interface SessionClient {
  * @param client    - The OpenCode SDK client.
  * @param sessionId - The session to prompt.
  * @param parts     - The message parts to send.
- * @param options   - Optional verbose callback.
+ * @param options   - Optional settings: verbose callback and agent selection.
  * @returns The response parts from the assistant message.
  * @throws {AuthExpiredError} If auth expires during the API call.
  * @throws {Error} If the prompt fails.
@@ -73,7 +74,7 @@ export async function promptAndWait(
   client: SessionClient,
   sessionId: string,
   parts: Array<{ type: "text"; text: string }>,
-  options?: { verbose?: (msg: string) => void },
+  options?: { verbose?: (msg: string) => void; agent?: string },
 ): Promise<Array<{ type: string; text?: string }>> {
   const verbose = options?.verbose;
 
@@ -83,7 +84,7 @@ export async function promptAndWait(
   try {
     result = await client.session.prompt({
       path: { id: sessionId },
-      body: { parts },
+      body: { parts, agent: options?.agent },
     });
   } catch (err: unknown) {
     if (isAuthExpired(err)) {
