@@ -6,11 +6,13 @@
  * mechanism, and orchestrates parallel documentation generation across all
  * planned topics using `p-limit` for concurrency control.
  *
- * Safety: The permission configuration denies all direct edits, bash, and
- * webfetch to prevent the AI from modifying source files or running
- * arbitrary commands. All file writing is handled by hemline itself
- * via `fs.writeFile`, strictly confined to the resolved destination
- * directory (per FR-007, spec.md US2).
+ * Safety: A restrictive global baseline denies all direct edits, bash, and
+ * webfetch. Per-agent permission overrides grant read-only bash access
+ * (via `READ_ONLY_BASH`) and optional webfetch to agents that need it,
+ * while keeping the baseline locked down for unknown agent names.
+ * All file writing is handled by hemline itself via `fs.writeFile`,
+ * strictly confined to the resolved destination directory (per FR-007,
+ * spec.md US2).
  *
  * Reference: FR-005, FR-006, FR-007, plan.md lines 249-271, lines 96-119, lines 289-308.
  */
@@ -85,10 +87,13 @@ export type CreateOpencodeFn = typeof createOpencode;
  *
  * Configures the server with:
  *   - `config.model` set to `"providerID/modelID"` from the resolved model.
- *   - `config.permission.edit` set to `"deny"` — all file writes are handled
- *     by hemline itself via `fs.writeFile`, confined to `destinationPath`.
- *   - `config.permission.bash` set to `"deny"` — bash is not needed for
- *     documentation generation and is blocked as a safety measure.
+ *   - `config.permission` — restrictive global baseline: edit, bash, and
+ *     webfetch all set to `"deny"`.
+ *   - `config.agent` — per-agent permission overrides for each hemline
+ *     agent. Agents that need filesystem access get `READ_ONLY_BASH`;
+ *     agents that need external docs get `webfetch: "allow"`.
+ *   - All file writing is handled by hemline itself via `fs.writeFile`,
+ *     confined to `destinationPath`.
  *
  * @param model   - The resolved model selection (provider + model ID).
  * @param options - Orchestrator options including the destination path.
@@ -129,28 +134,85 @@ export async function createOrchestrator(
       config: {
         ...(modelString != null && { model: modelString }),
         /*
-         * Safety: All writes are denied except to the destination directory.
-         * This ensures source files are never modified. See spec.md US2.
-         *
-         * The SDK permission system supports: edit, bash, webfetch,
-         * doom_loop, and external_directory. It does NOT support per-path
-         * edit restrictions (e.g., { "*": "deny", "path/**": "allow" }).
+         * Safety: Global baseline denies all permissions. Per-agent overrides
+         * (below) grant narrowly-scoped access. Any agent name not listed
+         * here inherits the deny-all baseline.
          *
          * Our safety strategy:
-         *   - edit: "deny"   → Blocks the AI from editing any files directly.
-         *   - bash: "deny"   → Blocks the AI from running shell commands.
-         *   - webfetch: "deny" → Blocks the AI from fetching external URLs.
+         *   - edit: "deny" globally — no agent may edit files directly.
+         *   - bash: "deny" globally — only overridden to READ_ONLY_BASH
+         *     for agents that need filesystem inspection.
+         *   - webfetch: "deny" globally — only overridden for agents that
+         *     need to fetch external documentation or style guides.
          *   - All file writing is handled by hemline itself via
          *     `fs.writeFile`, which only writes to `absoluteDestination`.
-         *   - The `generateDocumentation()` function resolves all output
-         *     paths relative to `absoluteDestination` (see FR-007).
          *
-         * Reference: FR-007, spec.md US2.
+         * Reference: T007, FR-007, spec.md US2, plan.md lines 172-251.
          */
         permission: {
           edit: "deny",
           bash: "deny",
           webfetch: "deny",
+        },
+        /*
+         * Per-agent permission overrides (T007, plan.md lines 172-251).
+         *
+         * Each agent runs with its own permission profile, overriding the
+         * restrictive global baseline above. Agents that need filesystem
+         * inspection get `READ_ONLY_BASH`; agents that may need to fetch
+         * external documentation or style guides get `webfetch: "allow"`.
+         *
+         * Agent profiles:
+         *   hemline-explore  → reads source files + fetches external docs
+         *   hemline-doc      → reads source files + fetches external docs
+         *   hemline-arch     → reads source files + fetches external docs
+         *   hemline-group    → reads source files only (no webfetch)
+         *   hemline-dedup    → works on in-memory data only (no bash/webfetch)
+         *   hemline-merge    → reads source files only (no webfetch)
+         */
+        agent: {
+          "hemline-explore": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "allow",
+            },
+          },
+          "hemline-doc": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "allow",
+            },
+          },
+          "hemline-arch": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "allow",
+            },
+          },
+          "hemline-group": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "deny",
+            },
+          },
+          "hemline-dedup": {
+            permission: {
+              edit: "deny",
+              bash: "deny",
+              webfetch: "deny",
+            },
+          },
+          "hemline-merge": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "deny",
+            },
+          },
         },
       },
     });
