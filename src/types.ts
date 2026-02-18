@@ -489,3 +489,59 @@ export interface TSGPage {
   /** Operational commands included in this TSG. */
   commands: string[];
 }
+
+// ── Page Templates ─────────────────────────────────────────────────────
+
+/**
+ * Data required to fill a documentation page template.
+ *
+ * Revised from the original template structure to match the
+ * WHAT/WHY/HOW template defined in 002-doc-quality-standards.
+ */
+export interface PageTemplateData {
+  /** Page title rendered as H1. */
+  title: string;
+  /** Brief description of WHAT this module/feature/layer does and WHY it exists. */
+  overview: string;
+  /** Source files documented on this page. */
+  relatedFiles: Array<{ path: string; description: string }>;
+  /** HOW section — design decisions, patterns, and architecture. */
+  architectureDesign: string;
+  /** Key concepts, entities, and domain terminology. */
+  keyConcepts: string;
+  /** Answers to operational questions about integrations (if applicable). */
+  integrationDetails?: string;
+  /** Mermaid diagram blocks if complexity warrants visual explanation. */
+  diagrams?: string;
+  /** Links to related TSG pages. */
+  tsgLinks: Array<{ title: string; path: string }>;
+  /** Links to related documentation pages. */
+  crossReferences: Array<{
+    title: string;
+    path: string;
+    description: string;
+  }>;
+}
+
+/**
+ * Data required to fill a TSG (Troubleshooting Guide) page template.
+ *
+ * TSG pages follow a diagnosis-oriented structure: symptoms → diagnosis →
+ * resolution → prevention, with optional related docs and commands.
+ */
+export interface TSGTemplateData {
+  /** TSG page title (e.g., "Database Connectivity Troubleshooting"). */
+  title: string;
+  /** Observable symptoms that lead a reader to this TSG. */
+  symptoms: string[];
+  /** How to diagnose the issue (e.g., log entries, metrics, commands). */
+  diagnosis: string;
+  /** Steps to resolve the issue. */
+  resolution: string;
+  /** Actions to prevent recurrence. */
+  prevention: string;
+  /** Links to related feature/module documentation pages. */
+  relatedDocs: Array<{ title: string; path: string }>;
+  /** Operational commands referenced in this TSG. */
+  commands?: string[];
+}
