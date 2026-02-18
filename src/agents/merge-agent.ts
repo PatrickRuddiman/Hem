@@ -6,10 +6,6 @@
  * preserve accurate existing content while updating stale content
  * and adding new sections.
  *
- * TODO(T032): Phase 09 will replace this stub with the full MergeAgent
- * implementation including session lifecycle, tool-based source
- * verification, and complete merge decision pipeline.
- *
  * The agent:
  *   1. Builds a prompt with existing and generated documentation,
  *      merge principles, and Google style guide reformatting rules.
@@ -43,19 +39,12 @@ export interface MergePromptParams {
 /**
  * An agent that uses an LLM to merge existing documentation with
  * newly generated documentation for a project.
- *
- * TODO(T032): This is a minimal stub. The full implementation in
- * Phase 09 will add session lifecycle management, proper error
- * handling, and JSON response parsing/validation.
  */
 export class MergeAgent {
   constructor(private client: SessionClient) {}
 
   /**
    * Run the merge decision pipeline.
-   *
-   * TODO(T032): Implement full pipeline — session creation, prompt
-   * dispatch, response extraction, and JSON parsing into MergeDecision.
    *
    * @param params  - All inputs needed for the merge prompt.
    * @param verbose - Optional logging callback (writes to stderr).
