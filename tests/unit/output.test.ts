@@ -10,6 +10,10 @@ import {
   writeArchitectureOverview,
   generateTopicIndex,
   writeTopicIndex,
+  getOutputSubdirectory,
+  toKebabCase,
+  resolvePageOutputPath,
+  writeDocumentationPage,
 } from "../../src/output.js";
 import { ArchitectureAgent, type ArchPromptParams } from "../../src/agents/architecture-agent.js";
 import type {
@@ -2044,6 +2048,293 @@ describe("output", () => {
         "utf-8",
       );
       expect(written).toBe(content);
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // getOutputSubdirectory
+  // ────────────────────────────────────────────────────────────────────
+  describe("getOutputSubdirectory", () => {
+    it("should return 'tsgs' for level 'tsg'", () => {
+      expect(getOutputSubdirectory("tsg")).toBe("tsgs");
+    });
+
+    it("should return 'tsgs' for level 'tsg' regardless of groupType", () => {
+      expect(getOutputSubdirectory("tsg", "vertical")).toBe("tsgs");
+      expect(getOutputSubdirectory("tsg", "horizontal")).toBe("tsgs");
+    });
+
+    it("should return 'features' for level 'module' with vertical group type", () => {
+      expect(getOutputSubdirectory("module", "vertical")).toBe("features");
+    });
+
+    it("should return 'layers' for level 'module' with horizontal group type", () => {
+      expect(getOutputSubdirectory("module", "horizontal")).toBe("layers");
+    });
+
+    it("should return 'features' for level 'overview' with vertical group type", () => {
+      expect(getOutputSubdirectory("overview", "vertical")).toBe("features");
+    });
+
+    it("should return 'layers' for level 'overview' with horizontal group type", () => {
+      expect(getOutputSubdirectory("overview", "horizontal")).toBe("layers");
+    });
+
+    it("should return 'features' for level 'component' with vertical group type", () => {
+      expect(getOutputSubdirectory("component", "vertical")).toBe("features");
+    });
+
+    it("should return 'layers' for level 'component' with horizontal group type", () => {
+      expect(getOutputSubdirectory("component", "horizontal")).toBe("layers");
+    });
+
+    it("should default to 'features' when groupType is undefined for non-tsg levels", () => {
+      expect(getOutputSubdirectory("module")).toBe("features");
+      expect(getOutputSubdirectory("overview")).toBe("features");
+      expect(getOutputSubdirectory("component")).toBe("features");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // toKebabCase (output.ts version)
+  // ────────────────────────────────────────────────────────────────────
+  describe("toKebabCase", () => {
+    it("should convert simple names to kebab-case", () => {
+      expect(toKebabCase("Database Connectivity")).toBe("database-connectivity");
+    });
+
+    it("should handle single words", () => {
+      expect(toKebabCase("Authentication")).toBe("authentication");
+    });
+
+    it("should convert uppercase names", () => {
+      expect(toKebabCase("DEPLOYMENT ISSUES")).toBe("deployment-issues");
+    });
+
+    it("should handle names with special characters", () => {
+      expect(toKebabCase("Database (Primary)")).toBe("database-primary");
+    });
+
+    it("should strip leading and trailing hyphens", () => {
+      expect(toKebabCase("  --hello-world--  ")).toBe("hello-world");
+    });
+
+    it("should collapse multiple non-alphanumeric characters to single hyphen", () => {
+      expect(toKebabCase("foo   bar___baz")).toBe("foo-bar-baz");
+    });
+
+    it("should handle empty string", () => {
+      expect(toKebabCase("")).toBe("");
+    });
+
+    it("should handle whitespace-only string", () => {
+      expect(toKebabCase("   ")).toBe("");
+    });
+
+    it("should handle names with numbers", () => {
+      expect(toKebabCase("Redis 6 Cluster")).toBe("redis-6-cluster");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // resolvePageOutputPath
+  // ────────────────────────────────────────────────────────────────────
+  describe("resolvePageOutputPath", () => {
+    it("should route TSG pages to tsgs/ subdirectory with kebab-case name", () => {
+      const result = resolvePageOutputPath("tsg", "Database Connectivity");
+      expect(result).toBe("tsgs/database-connectivity.md");
+    });
+
+    it("should route TSG pages to tsgs/ regardless of group type", () => {
+      expect(resolvePageOutputPath("tsg", "Auth Failures", "vertical")).toBe(
+        "tsgs/auth-failures.md",
+      );
+      expect(resolvePageOutputPath("tsg", "Auth Failures", "horizontal")).toBe(
+        "tsgs/auth-failures.md",
+      );
+    });
+
+    it("should route vertical module pages to features/", () => {
+      const result = resolvePageOutputPath("module", "User Feature", "vertical");
+      expect(result).toBe("features/user-feature.md");
+    });
+
+    it("should route horizontal module pages to layers/", () => {
+      const result = resolvePageOutputPath("module", "Controllers Layer", "horizontal");
+      expect(result).toBe("layers/controllers-layer.md");
+    });
+
+    it("should route overview pages based on group type", () => {
+      expect(resolvePageOutputPath("overview", "System", "vertical")).toBe(
+        "features/system.md",
+      );
+      expect(resolvePageOutputPath("overview", "System", "horizontal")).toBe(
+        "layers/system.md",
+      );
+    });
+
+    it("should route component pages based on group type", () => {
+      expect(resolvePageOutputPath("component", "Widget", "vertical")).toBe(
+        "features/widget.md",
+      );
+      expect(resolvePageOutputPath("component", "Widget", "horizontal")).toBe(
+        "layers/widget.md",
+      );
+    });
+
+    it("should default non-tsg pages without groupType to features/", () => {
+      expect(resolvePageOutputPath("module", "My Module")).toBe(
+        "features/my-module.md",
+      );
+    });
+
+    it("should use explicit filename when provided", () => {
+      const result = resolvePageOutputPath("tsg", "ignored", undefined, "custom-name.md");
+      expect(result).toBe("tsgs/custom-name.md");
+    });
+
+    it("should use explicit filename for feature pages", () => {
+      const result = resolvePageOutputPath("module", "ignored", "vertical", "my-feature.md");
+      expect(result).toBe("features/my-feature.md");
+    });
+
+    it("should produce TSG paths matching the output-structure contract examples", () => {
+      // Per output-structure.md: tsgs/database-connectivity.md, tsgs/authentication-failures.md
+      expect(resolvePageOutputPath("tsg", "Database Connectivity")).toBe(
+        "tsgs/database-connectivity.md",
+      );
+      expect(resolvePageOutputPath("tsg", "Authentication Failures")).toBe(
+        "tsgs/authentication-failures.md",
+      );
+      expect(resolvePageOutputPath("tsg", "Deployment Issues")).toBe(
+        "tsgs/deployment-issues.md",
+      );
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // writeDocumentationPage
+  // ────────────────────────────────────────────────────────────────────
+  describe("writeDocumentationPage", () => {
+    function makePage(overrides: Partial<DocumentationPage> = {}): DocumentationPage {
+      return {
+        topicId: "test-page",
+        title: "Test Page",
+        content: "# Test\n\nSome content.\n",
+        outputPath: "features/test-page.md",
+        sections: [],
+        relatedFiles: [],
+        crossReferences: [],
+        status: "generated",
+        error: undefined,
+        ...overrides,
+      };
+    }
+
+    it("should write a feature page to features/ subdirectory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-feature");
+      await ensureDestinationDir(destDir);
+
+      const page = makePage({ outputPath: "features/user.md", content: "# User\n" });
+      await writeDocumentationPage(destDir, page);
+
+      const written = await readFile(join(destDir, "features", "user.md"), "utf-8");
+      expect(written).toBe("# User\n");
+    });
+
+    it("should write a layer page to layers/ subdirectory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-layer");
+      await ensureDestinationDir(destDir);
+
+      const page = makePage({ outputPath: "layers/controllers.md", content: "# Controllers\n" });
+      await writeDocumentationPage(destDir, page);
+
+      const written = await readFile(join(destDir, "layers", "controllers.md"), "utf-8");
+      expect(written).toBe("# Controllers\n");
+    });
+
+    it("should write a TSG page to tsgs/ subdirectory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-tsg");
+      await ensureDestinationDir(destDir);
+
+      const page = makePage({
+        outputPath: "tsgs/database-connectivity.md",
+        content: "# Database Connectivity\n\n## Symptoms\n\n- Connection timeout\n",
+      });
+      await writeDocumentationPage(destDir, page);
+
+      const written = await readFile(
+        join(destDir, "tsgs", "database-connectivity.md"),
+        "utf-8",
+      );
+      expect(written).toContain("# Database Connectivity");
+      expect(written).toContain("## Symptoms");
+    });
+
+    it("should create parent directories if they do not exist", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-mkdir");
+      // Do NOT call ensureDestinationDir — let writeDocumentationPage
+      // create the parent directory via mkdir({ recursive: true }).
+      await mkdir(destDir, { recursive: true });
+
+      const page = makePage({
+        outputPath: "tsgs/auth-failures.md",
+        content: "# Auth\n",
+      });
+      await writeDocumentationPage(destDir, page);
+
+      const written = await readFile(
+        join(destDir, "tsgs", "auth-failures.md"),
+        "utf-8",
+      );
+      expect(written).toBe("# Auth\n");
+    });
+
+    it("should reject paths that escape the destination directory", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-escape");
+      await mkdir(destDir, { recursive: true });
+
+      const page = makePage({ outputPath: "../../etc/passwd" });
+      await expect(writeDocumentationPage(destDir, page)).rejects.toThrow(
+        /escapes the destination directory/,
+      );
+    });
+
+    it("should use kebab-case named files for TSGs", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-kebab");
+      await ensureDestinationDir(destDir);
+
+      const page = makePage({
+        outputPath: "tsgs/deployment-issues.md",
+        content: "# Deployment Issues\n",
+      });
+      await writeDocumentationPage(destDir, page);
+
+      const written = await readFile(
+        join(destDir, "tsgs", "deployment-issues.md"),
+        "utf-8",
+      );
+      expect(written).toBe("# Deployment Issues\n");
+    });
+
+    it("should overwrite existing pages", async () => {
+      const destDir = join(FIXTURES_ROOT, "dest-write-overwrite");
+      await ensureDestinationDir(destDir);
+
+      const page1 = makePage({
+        outputPath: "features/user.md",
+        content: "# Old Content\n",
+      });
+      await writeDocumentationPage(destDir, page1);
+
+      const page2 = makePage({
+        outputPath: "features/user.md",
+        content: "# New Content\n",
+      });
+      await writeDocumentationPage(destDir, page2);
+
+      const written = await readFile(join(destDir, "features", "user.md"), "utf-8");
+      expect(written).toBe("# New Content\n");
     });
   });
 });

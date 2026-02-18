@@ -16,7 +16,7 @@
  *            contracts/cli-interface.md lines 44-63.
  */
 
-import { resolve, join, normalize, relative } from "node:path";
+import { resolve, join, normalize, relative, dirname } from "node:path";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isPathWithin } from "./discovery.js";
 import type {
@@ -25,6 +25,126 @@ import type {
   HierarchyNode,
   PlannedTopic,
 } from "./types.js";
+
+// ── Output Subdirectory Constants ────────────────────────────────────────
+
+/**
+ * Maps a `PlannedTopic.level` value to its output subdirectory.
+ *
+ * The three documentation subdirectories are:
+ *   - `features/` — feature-slice (vertical) documentation
+ *   - `layers/` — architectural-layer (horizontal) documentation
+ *   - `tsgs/` — troubleshooting guide documentation
+ *
+ * Topics with `level: "overview"` or `level: "module"` are routed to
+ * either `features/` or `layers/` depending on their group type (which
+ * is determined in the planner). TSG topics (`level: "tsg"`) are always
+ * routed to `tsgs/`.
+ */
+const OUTPUT_SUBDIRECTORIES: Record<string, string> = {
+  features: "features",
+  layers: "layers",
+  tsgs: "tsgs",
+};
+
+/**
+ * Returns the output subdirectory name for a given `PlannedTopic.level`.
+ *
+ * @param level - The hierarchy level of the topic.
+ * @returns The subdirectory name: `"features"`, `"layers"`, or `"tsgs"`.
+ *
+ * For `"tsg"` level, returns `"tsgs"`.
+ * For `"overview"` and `"module"` levels, the subdirectory depends on
+ * the group type — this function defaults to `"features"` for non-TSG
+ * levels. Callers with access to the group type should use
+ * `resolvePageOutputPath()` which handles all cases correctly.
+ */
+export function getOutputSubdirectory(
+  level: PlannedTopic["level"],
+  groupType?: "vertical" | "horizontal",
+): string {
+  if (level === "tsg") {
+    return OUTPUT_SUBDIRECTORIES.tsgs;
+  }
+  if (groupType === "horizontal") {
+    return OUTPUT_SUBDIRECTORIES.layers;
+  }
+  return OUTPUT_SUBDIRECTORIES.features;
+}
+
+/**
+ * Converts a name to kebab-case for use in file naming.
+ *
+ * Problem-domain names (e.g., "Database Connectivity") are converted
+ * to lowercase kebab-case (e.g., "database-connectivity") per the
+ * output-structure contract naming convention.
+ *
+ * @param name - The name to convert.
+ * @returns Kebab-cased string suitable for use as a filename stem.
+ */
+export function toKebabCase(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Resolves the relative output path for a documentation page based on
+ * its hierarchy level and group type.
+ *
+ * This is the canonical function for determining where a page should be
+ * written within the destination directory. It handles all three output
+ * subdirectories:
+ *   - Feature pages → `features/{kebab-name}.md`
+ *   - Layer pages → `layers/{kebab-name}.md`
+ *   - TSG pages → `tsgs/{kebab-name}.md`
+ *
+ * The filename is derived from the provided `name` parameter (converted
+ * to kebab-case) unless an explicit `filename` is provided.
+ *
+ * @param level - The hierarchy level of the topic (`"overview"`,
+ *   `"module"`, `"component"`, or `"tsg"`).
+ * @param name - The topic/page name (used for filename if no explicit
+ *   filename is given).
+ * @param groupType - The group type (`"vertical"` or `"horizontal"`).
+ *   Required for non-TSG levels to determine `features/` vs `layers/`.
+ * @param filename - Optional explicit filename (without directory).
+ *   If provided, used as-is (should already include `.md` extension).
+ * @returns Relative output path (e.g., `"tsgs/database-connectivity.md"`).
+ */
+export function resolvePageOutputPath(
+  level: PlannedTopic["level"],
+  name: string,
+  groupType?: "vertical" | "horizontal",
+  filename?: string,
+): string {
+  const subdir = getOutputSubdirectory(level, groupType);
+  const file = filename ?? `${toKebabCase(name)}.md`;
+  return `${subdir}/${file}`;
+}
+
+/**
+ * Writes a `DocumentationPage` to the correct location within the
+ * destination directory.
+ *
+ * Ensures the parent directory exists before writing. Uses
+ * `resolveOutputPath()` for path-traversal safety.
+ *
+ * @param destinationPath - Path to the destination directory.
+ * @param page - The documentation page to write.
+ * @throws {Error} If the page's output path escapes the destination
+ *   directory.
+ */
+export async function writeDocumentationPage(
+  destinationPath: string,
+  page: DocumentationPage,
+): Promise<void> {
+  const absolutePath = resolveOutputPath(destinationPath, page.outputPath);
+  await mkdir(dirname(absolutePath), { recursive: true });
+  await writeFile(absolutePath, page.content, "utf-8");
+}
 
 /**
  * Ensures the destination directory and its standard subdirectories
