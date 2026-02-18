@@ -691,6 +691,63 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(prompt).toContain("NEVER silently omit a question");
   });
 
+  // ── FR-006 / FR-007: No verbatim source code (T017) ─────────────────
+
+  it("should include FR-006/FR-007 prohibition label in principle 3", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("No verbatim source code (FR-006 / FR-007)");
+    expect(prompt).toContain("Follow these rules strictly");
+  });
+
+  it("should prohibit embedding verbatim project source code (FR-006)", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("MUST NOT embed verbatim project source code");
+    expect(prompt).toContain("Do NOT copy code from");
+    expect(prompt).toContain("`src/` or equivalent directories into fenced code blocks");
+  });
+
+  it("should require source file references by path link only (FR-007)", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("MUST reference source files by path link only");
+    expect(prompt).toContain("See [src/orchestrator.ts](src/orchestrator.ts)");
+    expect(prompt).toContain("Defined in src/orchestrator.ts:42");
+  });
+
+  it("should allow operational commands only in TSG pages", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("MAY include operational commands, queries, and diagnostic scripts");
+    expect(prompt).toContain('ONLY in TSG pages (pages where the topic level is "tsg")');
+    expect(prompt).toContain("Non-TSG pages");
+    expect(prompt).toContain("NEVER contain executable code blocks");
+  });
+
+  it("should instruct prose-based concept illustration instead of code copying", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("describe the pattern in prose rather");
+    expect(prompt).toContain("than copying code");
+    expect(prompt).toContain("instead of pasting a function body");
+  });
+
   it("should include output format key rules for answering questions", () => {
     const topic = makeTopic();
     const context = makeContext();
