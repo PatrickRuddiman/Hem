@@ -533,4 +533,132 @@ describe("progress — LogDashboard (T049)", () => {
 
     expect(log).toHaveBeenCalledWith("[generation] Completed features/user.md");
   });
+
+  // ── Merge phase logging tests (T035) ────────────────────────────────
+
+  it("logs merge phase transition with result counts", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "merge" }),
+      log,
+    );
+
+    dashboard.updateState({
+      phase: "indexing",
+      mergeResult: { preserved: 3, updated: 5, added: 2 },
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[merge] Preserved: 3 | Updated: 5 | Added: 2",
+    );
+  });
+
+  it("does not log merge phase when mergeResult is undefined", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "merge" }),
+      log,
+    );
+
+    dashboard.updateState({
+      phase: "indexing",
+    });
+
+    // No merge log should be emitted without mergeResult
+    const mergeLogs = log.mock.calls.filter(
+      (c) => typeof c[0] === "string" && (c[0] as string).startsWith("[merge]"),
+    );
+    expect(mergeLogs).toHaveLength(0);
+  });
+
+  it("logs merge phase with zero counts", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "merge" }),
+      log,
+    );
+
+    dashboard.updateState({
+      phase: "indexing",
+      mergeResult: { preserved: 0, updated: 0, added: 0 },
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[merge] Preserved: 0 | Updated: 0 | Added: 0",
+    );
+  });
+
+  it("suppresses merge phase log when verbose is true", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "merge" }),
+      log,
+      true, // verbose
+    );
+
+    dashboard.updateState({
+      phase: "indexing",
+      mergeResult: { preserved: 1, updated: 2, added: 3 },
+    });
+
+    const mergeLogs = log.mock.calls.filter(
+      (c) => typeof c[0] === "string" && (c[0] as string).startsWith("[merge]"),
+    );
+    expect(mergeLogs).toHaveLength(0);
+  });
+
+  it("includes merge phase in full pipeline lifecycle", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "discovery",
+        startedAt: 1000000,
+      }),
+      log,
+    );
+
+    // discovery -> grouping
+    dashboard.updateState({
+      phase: "grouping",
+      totalFiles: 47,
+      binaryFilesSkipped: 0,
+    });
+    // grouping -> planning
+    dashboard.updateState({
+      phase: "planning",
+      totalGroups: 12,
+      featureGroups: 8,
+      layerGroups: 4,
+    });
+    // planning -> generation
+    dashboard.updateState({ phase: "generation", totalPages: 14 });
+    // generation -> dedup
+    dashboard.updateState({ phase: "dedup" });
+    // dedup -> merge
+    dashboard.updateState({
+      phase: "merge",
+      dedupResult: { duplicatesFound: 2 },
+    });
+    // merge -> indexing
+    dashboard.updateState({
+      phase: "indexing",
+      mergeResult: { preserved: 3, updated: 5, added: 6 },
+    });
+    // indexing -> complete
+    dashboard.updateState({
+      phase: "complete",
+      indexFiles: ["index.md"],
+      completedAt: 1154000,
+    });
+
+    expect(log.mock.calls.map((c) => c[0])).toEqual([
+      "[discovery] Found 47 files",
+      "[grouping] 12 groups (8 feature, 4 layer)",
+      "[planning] 14 documentation pages planned",
+      "[dedup] 2 duplicate concepts consolidated",
+      "[merge] Preserved: 3 | Updated: 5 | Added: 6",
+      "[indexing] Generated index.md",
+      "Done: 14 pages generated in 2m 34s",
+    ]);
+  });
 });

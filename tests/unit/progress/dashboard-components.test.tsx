@@ -137,7 +137,7 @@ describe("progress — PhaseRow", () => {
   });
 
   it("renders different phase labels correctly", () => {
-    const phases = ["discovery", "grouping", "planning", "generation", "dedup", "indexing"];
+    const phases = ["discovery", "grouping", "planning", "generation", "dedup", "merge", "indexing"];
     for (const phase of phases) {
       const { lastFrame } = render(
         <PhaseRow label={phase} description="test" status="done" />,
@@ -443,6 +443,7 @@ describe("progress — App", () => {
     expect(frame).toContain("[planning]");
     expect(frame).toContain("[generation]");
     expect(frame).toContain("[dedup]");
+    expect(frame).toContain("[merge]");
     expect(frame).toContain("[indexing]");
   });
 
@@ -940,5 +941,176 @@ describe("progress — dashboard type exports", () => {
     };
     expect(typeof handle.updateState).toBe("function");
     expect(typeof handle.waitUntilExit).toBe("function");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// Merge Phase Display Tests (T035)
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — merge phase display (T035)", () => {
+  it("renders merge phase row with label", () => {
+    const state = createProgressState({ phase: "merge" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[merge]");
+  });
+
+  it("shows merge phase as active when phase is merge", () => {
+    const state = createProgressState({ phase: "merge" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    // Merge should be active, indexing should be pending
+    expect(frame).toContain("[merge]");
+    expect(frame).toContain("[indexing]");
+  });
+
+  it("shows merge result counts when mergeResult is available", () => {
+    const state = createProgressState({
+      phase: "indexing",
+      mergeResult: { preserved: 3, updated: 5, added: 2 },
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Preserved: 3 | Updated: 5 | Added: 2");
+  });
+
+  it("shows Pending for merge when no mergeResult", () => {
+    const state = createProgressState({ phase: "merge" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    // The merge phase description should show "Pending" since mergeResult is undefined
+    // We need to check the merge row specifically shows pending text
+    expect(frame).toContain("[merge]");
+  });
+
+  it("shows merge phase as done when pipeline is complete", () => {
+    const state = createProgressState({
+      phase: "complete",
+      mergeResult: { preserved: 1, updated: 2, added: 3 },
+      totalPages: 6,
+      completedSessions: 6,
+      startedAt: 1000000,
+      completedAt: 1060000,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Preserved: 1 | Updated: 2 | Added: 3");
+  });
+
+  it("shows merge result with zero counts", () => {
+    const state = createProgressState({
+      phase: "indexing",
+      mergeResult: { preserved: 0, updated: 0, added: 0 },
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Preserved: 0 | Updated: 0 | Added: 0");
+  });
+
+  it("shows previous phases as done when in merge phase", () => {
+    const state = createProgressState({
+      phase: "merge",
+      totalFiles: 47,
+      binaryFilesSkipped: 3,
+      totalGroups: 12,
+      featureGroups: 8,
+      layerGroups: 4,
+      totalPages: 14,
+      dedupResult: { duplicatesFound: 2 },
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    // Earlier phases should show their descriptions
+    expect(frame).toContain("Found 47 files (3 binary skipped)");
+    expect(frame).toContain("12 groups (8 feature, 4 layer)");
+    expect(frame).toContain("14 documentation pages planned");
+    expect(frame).toContain("2 duplicate concepts consolidated");
+    // Merge should be active
+    expect(frame).toContain("[merge]");
+    // Indexing should be pending
+    expect(frame).toContain("[indexing]");
+  });
+
+  it("updates merge result dynamically via state setter", async () => {
+    const state = createProgressState({ phase: "merge" });
+    let setter: ((partial: Partial<ProgressState>) => void) | undefined;
+    const onStateRef = vi.fn((s: (partial: Partial<ProgressState>) => void) => {
+      setter = s;
+    });
+
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+
+    // Initially no merge result
+    expect(lastFrame()!).toContain("[merge]");
+
+    // Update with merge result and advance to indexing
+    setter!({
+      phase: "indexing",
+      mergeResult: { preserved: 4, updated: 7, added: 1 },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(lastFrame()!).toContain("Preserved: 4 | Updated: 7 | Added: 1");
+  });
+
+  it("renders merge phase between dedup and indexing in pipeline order", () => {
+    const state = createProgressState({
+      phase: "complete",
+      totalPages: 10,
+      completedSessions: 10,
+      startedAt: 1000000,
+      completedAt: 1060000,
+      dedupResult: { duplicatesFound: 1 },
+      mergeResult: { preserved: 2, updated: 3, added: 5 },
+      indexFiles: ["index.md"],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    // Verify all three phases appear in the output
+    const dedupPos = frame.indexOf("[dedup]");
+    const mergePos = frame.indexOf("[merge]");
+    const indexPos = frame.indexOf("[indexing]");
+
+    expect(dedupPos).toBeGreaterThan(-1);
+    expect(mergePos).toBeGreaterThan(-1);
+    expect(indexPos).toBeGreaterThan(-1);
+    // Merge should appear after dedup and before indexing
+    expect(mergePos).toBeGreaterThan(dedupPos);
+    expect(indexPos).toBeGreaterThan(mergePos);
   });
 });

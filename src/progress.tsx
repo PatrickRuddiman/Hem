@@ -534,6 +534,14 @@ const PIPELINE_PHASES: PhaseInfo[] = [
         : "Pending",
   },
   {
+    key: "merge",
+    label: "merge",
+    description: (s) =>
+      s.mergeResult
+        ? `Preserved: ${s.mergeResult.preserved} | Updated: ${s.mergeResult.updated} | Added: ${s.mergeResult.added}`
+        : "Pending",
+  },
+  {
     key: "indexing",
     label: "indexing",
     description: (s) =>
@@ -985,6 +993,13 @@ export class LogDashboard {
           if (s.dedupResult) {
             this.log(
               `[dedup] ${s.dedupResult.duplicatesFound} duplicate concepts consolidated`,
+            );
+          }
+          break;
+        case "merge":
+          if (s.mergeResult) {
+            this.log(
+              `[merge] Preserved: ${s.mergeResult.preserved} | Updated: ${s.mergeResult.updated} | Added: ${s.mergeResult.added}`,
             );
           }
           break;
