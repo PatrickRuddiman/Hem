@@ -121,5 +121,7 @@ export function createPlan(
     groups: topics,
     hierarchy,
     totalFiles,
+    tsgTopics: [],
+    explorationRequired: true,
   };
 }

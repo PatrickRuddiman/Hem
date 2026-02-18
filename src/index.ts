@@ -353,6 +353,7 @@ export async function handleGenerate(
     layerGroups: 0,
     totalPages: 0,
     groupStatuses: [],
+    explorationStatuses: [],
     dedupResult: undefined,
     indexFiles: [],
     completedSessions: 0,
