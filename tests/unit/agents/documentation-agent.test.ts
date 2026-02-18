@@ -943,7 +943,7 @@ describe("DocumentationAgent.buildPrompt", () => {
 
     // Verify the diagram type instructions appear within quality standard #5
     const standardIdx = prompt.indexOf("5. **Mermaid diagrams**");
-    const nextStandardIdx = prompt.indexOf("6. **Document style guides**");
+    const nextStandardIdx = prompt.indexOf("6. **Document style guides (FR-012)**");
     expect(standardIdx).toBeGreaterThan(-1);
     expect(nextStandardIdx).toBeGreaterThan(-1);
 
@@ -983,6 +983,132 @@ describe("DocumentationAgent.buildPrompt", () => {
 
     expect(prompt).toContain("Only generate diagrams when `ComplexitySignal`");
     expect(prompt).toContain("data in the exploration findings supports it");
+  });
+
+  // ── Style Guide Documentation (T037 / US7 / FR-012) ────────────────────
+
+  it("should include FR-012 label in quality standard #6", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("6. **Document style guides (FR-012)**");
+  });
+
+  it("should instruct documenting purpose, file location, and compliance for each style guide", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("**Purpose**");
+    expect(prompt).toContain("**File location**");
+    expect(prompt).toContain("**Compliance instructions**");
+  });
+
+  it("should instruct creating a 'Development Standards' section for multiple style guides", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain('**"Development Standards"** section');
+    expect(prompt).toContain("Multiple style guides");
+  });
+
+  it("should include linter/formatter config documentation instructions", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Linter/formatter configs");
+    expect(prompt).toContain("`linter` or `formatter`");
+    expect(prompt).toContain("what rules are enforced");
+    expect(prompt).toContain("how to run the linting/formatting tool");
+    expect(prompt).toContain("`npx eslint .`");
+    expect(prompt).toContain("`npx prettier --check .`");
+    expect(prompt).toContain("auto-fix issues");
+    expect(prompt).toContain("IDE integration");
+  });
+
+  it("should include brand assets documentation instructions", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Brand assets");
+    expect(prompt).toContain("`brand`");
+    expect(prompt).toContain("logos, color palettes, typography, icons");
+    expect(prompt).toContain("usage guidelines");
+  });
+
+  it("should include design system / design tokens documentation instructions", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Design system / design tokens");
+    expect(prompt).toContain("`design-system`");
+    expect(prompt).toContain("token structure");
+    expect(prompt).toContain("how to consume the tokens");
+    expect(prompt).toContain("canonical source of truth");
+  });
+
+  it("should include coding style guide documentation instructions", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Coding style guides");
+    expect(prompt).toContain("`coding-style`");
+    expect(prompt).toContain("key conventions enforced");
+    expect(prompt).toContain("how the style is enforced");
+  });
+
+  it("should instruct omitting style guide section when no styleGuides are in findings", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("NO `styleGuides` are in the findings");
+    expect(prompt).toContain("Omit the section entirely");
+    expect(prompt).toContain("Do NOT generate placeholder content");
+  });
+
+  it("should place style guide instructions between Mermaid diagrams and readable structure standards", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    const styleGuideIdx = prompt.indexOf("Document style guides (FR-012)");
+    const mermaidIdx = prompt.indexOf("5. **Mermaid diagrams**");
+    const readableIdx = prompt.indexOf("7. **Readable structure**");
+    expect(styleGuideIdx).toBeGreaterThan(-1);
+    expect(mermaidIdx).toBeGreaterThan(-1);
+    expect(readableIdx).toBeGreaterThan(-1);
+    expect(mermaidIdx).toBeLessThan(styleGuideIdx);
+    expect(styleGuideIdx).toBeLessThan(readableIdx);
+  });
+
+  it("should reference the styleGuides array from exploration findings", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    const standard6 = prompt.slice(
+      prompt.indexOf("6. **Document style guides (FR-012)**"),
+      prompt.indexOf("7. **Readable structure**"),
+    );
+    expect(standard6).toContain("`styleGuides`");
+    expect(standard6).toContain("exploration findings");
   });
 
   // ── Bidirectional TSG linking (T023 / FR-005) ──────────────────────
