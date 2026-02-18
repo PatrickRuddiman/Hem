@@ -30,4 +30,5 @@ This phase implements the full documentation hierarchy: TSG templates, TSG plann
 
 - [x] Verify all modified files compile with `npx tsc --noEmit`
   > **Verified:** `npx tsc --noEmit` completed with zero errors across all modified source files.
-- [ ] Verify `npm run build` succeeds
+- [x] Verify `npm run build` succeeds
+  > **Verified:** `npm run build` (tsc) completed with zero errors. All 1619 tests pass across 44 test files.
