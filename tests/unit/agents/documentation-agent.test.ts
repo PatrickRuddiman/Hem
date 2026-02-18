@@ -761,6 +761,112 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(prompt).toContain("webfetch results from official docs");
   });
 
+  // ── Google Markdown Style Guide (T026 / FR-010) ────────────────────
+
+  it("should include Google Markdown style guide as quality standard #4", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("4. **Google Markdown style guide**: Follow these rules:");
+  });
+
+  it("should require ATX-style headings only", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("ATX-style headings");
+    expect(prompt).toContain("`#` syntax");
+    expect(prompt).toContain("never Setext");
+  });
+
+  it("should require single H1 per page", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Single H1 per page");
+    expect(prompt).toContain("the document title");
+  });
+
+  it("should require informative link titles with example", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Informative link titles");
+    expect(prompt).toContain("[Database configuration](features/database.md)");
+    expect(prompt).toContain("[click here](features/database.md)");
+  });
+
+  it("should require 4-space indent for nested lists", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("4-space indent for nested lists");
+  });
+
+  it("should require Markdown over HTML", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Markdown over HTML");
+    expect(prompt).toContain("no HTML tags where Markdown suffices");
+  });
+
+  it("should require document layout with TOC for 4+ sections", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("Document layout: title");
+    expect(prompt).toContain("introduction");
+    expect(prompt).toContain("body");
+    expect(prompt).toContain("table of contents");
+    expect(prompt).toContain("4+ sections");
+  });
+
+  it("should require short focused documents over monolithic pages", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("short, focused documents over monolithic pages");
+  });
+
+  it("should require blank lines before and after headings, lists, and code blocks", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    expect(prompt).toContain("blank line before and after headings, lists, and code blocks");
+  });
+
+  it("should place Google style guide section before Mermaid diagrams section", () => {
+    const topic = makeTopic();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(topic, context);
+
+    const styleGuideIdx = prompt.indexOf("Google Markdown style guide");
+    const mermaidIdx = prompt.indexOf("Mermaid diagrams");
+    expect(styleGuideIdx).toBeGreaterThan(-1);
+    expect(mermaidIdx).toBeGreaterThan(-1);
+    expect(styleGuideIdx).toBeLessThan(mermaidIdx);
+  });
+
   // ── Bidirectional TSG linking (T023 / FR-005) ──────────────────────
 
   it("should include TSG linking section for feature pages when tsgTopics exist", () => {
