@@ -60,6 +60,7 @@ import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { createSessionTracker } from "./session.js";
 import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
+import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
@@ -656,7 +657,7 @@ export async function handleAuth(
     source: "./src",
     destination: "./docs",
     files: "**/*",
-    concurrency: 5,
+    concurrency: computeMaxConcurrency(),
     model: undefined,
     apiKey: undefined,
     verbose: false,
@@ -722,15 +723,22 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     )
     .option(
       "-c, --concurrency <n>",
-      "Maximum parallel documentation sessions",
+      "Maximum parallel documentation sessions (auto-detected from system resources if omitted)",
       (v: string) => {
         const n = parseInt(v, 10);
         if (Number.isNaN(n) || n < 1) {
           throw new Error("concurrency must be a positive integer");
         }
-        return n;
+        const effective = computeMaxConcurrency(n);
+        if (effective < n) {
+          process.stderr.write(
+            `Warning: requested concurrency ${n} exceeds resource limit. ` +
+            `Clamping to ${effective} (${describeResourceLimits(n)}).\n`,
+          );
+        }
+        return effective;
       },
-      5,
+      computeMaxConcurrency(),
     )
     .option(
       "-m, --model <id>",

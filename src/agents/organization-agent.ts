@@ -24,13 +24,18 @@ import {
 import type { AgentManifest } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 import { ArbiterAgent } from "./arbiter-agent.js";
+import { computeMaxConcurrency } from "../resources.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
 /** File count threshold: use parallel workers above this, single agent below. */
 export const PARALLEL_THRESHOLD = 8;
 
-/** Maximum number of parallel org workers. */
+/**
+ * Hard ceiling on parallel org workers.  The actual worker count is
+ * `min(MAX_WORKERS, computeMaxConcurrency(), fileCount)`.
+ * The arbiter is excluded from this cap (it is lightweight).
+ */
 export const MAX_WORKERS = 4;
 
 /**
@@ -177,15 +182,20 @@ export class OrganizationAgent {
   /**
    * Parallel organization pass using multiple workers with an arbiter.
    *
-   * 1. Assigns files to workers via round-robin.
-   * 2. Subscribes to SSE events for broadcast interception.
-   * 3. Creates an arbiter session (long-lived coordinator).
-   * 4. Creates N worker sessions in parallel.
-   * 5. Relays broadcast messages to all peers + arbiter (excluding sender)
-   *    and their active subagents via promptAsync.
-   * 6. Waits for all workers to complete.
-   * 7. Sends a final prompt to the arbiter so it can wrap up.
-   * 8. Merges manifests from all workers.
+   * 1. Computes worker count from resource limits (arbiter excluded).
+   * 2. Assigns files to workers via round-robin.
+   * 3. Subscribes to SSE events for broadcast interception.
+   * 4. Creates an arbiter session (long-lived coordinator).
+   * 5. Creates N worker sessions in parallel.
+   * 6. Relays broadcasts with targeted routing:
+   *    - Worker → arbiter only.
+   *    - Arbiter → @tagged worker(s) only (or all if @all-workers / no tag).
+   *    - Completed sessions are excluded from relay.
+   * 7. Kills worker sessions immediately on completion (abort + delete).
+   * 8. Intercepts RECALL: broadcasts to respawn a worker for fixes.
+   * 9. Sends a final prompt to the arbiter so it can wrap up.
+   * 10. Kills the arbiter session.
+   * 11. Merges manifests from all workers + any recall sessions.
    */
   async runParallel(
     params: OrgPromptParams,
@@ -194,22 +204,42 @@ export class OrganizationAgent {
     const tag = "org-parallel";
     const { projectName, destinationPath, allDocFiles } = params;
 
-    // 1. Assign files to workers (round-robin)
-    const assignments = assignFilesToWorkers(allDocFiles, MAX_WORKERS);
+    // 1. Compute effective worker count from resource limits (arbiter excluded)
+    const resourceCap = computeMaxConcurrency();
+    const effectiveMaxWorkers = Math.min(MAX_WORKERS, resourceCap);
+    const assignments = assignFilesToWorkers(allDocFiles, effectiveMaxWorkers);
 
     if (verbose) {
+      verbose(`[${tag}] Resource cap: ${resourceCap} sessions (arbiter excluded)`);
       verbose(`[${tag}] Splitting ${allDocFiles.length} files across ${assignments.length} workers + 1 arbiter`);
       for (const a of assignments) {
         verbose(`[${tag}]   ${a.label}: ${a.files.length} files`);
       }
     }
 
-    // 2. Track all sessions: sessionId → label (workers + arbiter)
+    // 2. Session tracking
+    //    allSessions: sessionId → label (live sessions only — removed on kill)
+    //    workerSessionIds: set of worker session IDs (for routing logic)
+    //    completedSessions: workers that finished (excluded from relay)
+    //    childSessions: childSessionId → parentSessionId (subagent tracking)
     const allSessions = new Map<string, string>();
-    // Track which sessions are workers (for manifest merging — excludes arbiter)
     const workerSessionIds = new Set<string>();
-    // Track parent→child session relationships: childSessionId → parentSessionId
+    const completedSessions = new Set<string>();
     const childSessions = new Map<string, string>();
+
+    // Store arbiter session ID at this scope so the relay can identify it
+    let arbiterSessionId = "";
+
+    // Keep a reference to the original assignments for RECALL
+    const assignmentsByLabel = new Map<string, WorkerAssignment>();
+    for (const a of assignments) {
+      assignmentsByLabel.set(a.label, a);
+    }
+
+    // Recall results collected asynchronously
+    const recallResults: AgentManifest[] = [];
+    const pendingRecalls: Promise<void>[] = [];
+
     // 3. Subscribe to SSE events for broadcast interception
     let sseStream: AsyncGenerator<unknown, void, unknown> | null = null;
     let sseLoopDone = false;
@@ -262,43 +292,115 @@ export class OrganizationAgent {
                   verbose(`[${tag}] 📢 Broadcast from ${senderLabel}: ${message}`);
                 }
 
-                // Relay to all peers + their subagents (excluding sender)
+                // ── RECALL interception ──────────────────────────
+                // If the arbiter broadcasts "RECALL: @org-worker-N <instructions>",
+                // intercept it and spawn a new focused worker session.
+                const recallMatch = message.match(/^RECALL:\s*@(org-worker-\d+)\s+([\s\S]+)/i);
+                if (recallMatch && !workerSessionIds.has(senderSessionId)) {
+                  const targetLabel = recallMatch[1]!;
+                  const instructions = recallMatch[2]!;
+                  const originalAssignment = assignmentsByLabel.get(targetLabel);
+
+                  if (originalAssignment) {
+                    if (verbose) {
+                      verbose(`[${tag}] 🔄 Recalling ${targetLabel} for fixes`);
+                    }
+
+                    const recallPromise = this.runRecalledWorker(
+                      projectName,
+                      destinationPath,
+                      originalAssignment,
+                      allDocFiles,
+                      assignments.length,
+                      instructions,
+                      verbose,
+                    ).then((manifest) => {
+                      recallResults.push(manifest);
+                    }).catch((err: unknown) => {
+                      if (verbose) {
+                        verbose(`[${tag}] ✗ Recall of ${targetLabel} failed: ${err instanceof Error ? err.message : String(err)}`);
+                      }
+                    });
+
+                    pendingRecalls.push(recallPromise);
+                  } else if (verbose) {
+                    verbose(`[${tag}] ⚠ RECALL target ${targetLabel} not found in assignments`);
+                  }
+                  // Don't relay RECALL messages — the orchestrator handles them
+                  continue;
+                }
+
+                // ── Targeted routing ─────────────────────────────
                 const relayText = `Message from ${senderLabel}: ${message}`;
                 const relayTargets: Array<{ id: string; label: string }> = [];
+                const senderIsWorker = workerSessionIds.has(senderSessionId);
 
-                for (const [sessionId, label] of allSessions) {
-                  if (sessionId === senderSessionId) continue;
-                  relayTargets.push({ id: sessionId, label });
+                if (senderIsWorker) {
+                  // Worker → always relay to arbiter only
+                  if (arbiterSessionId && !completedSessions.has(arbiterSessionId)) {
+                    relayTargets.push({ id: arbiterSessionId, label: "arbiter" });
+                  }
+                } else {
+                  // Arbiter → check for @tags in message
+                  const tagPattern = /@(org-worker-\d+)/g;
+                  const tags = [...message.matchAll(tagPattern)].map(m => m[1]!);
+                  const isAllWorkers = /@all-workers/i.test(message);
 
-                  // Also include this session's active subagents
-                  for (const [childId, parentId] of childSessions) {
-                    if (parentId === sessionId) {
-                      relayTargets.push({ id: childId, label: `${label}/subagent` });
+                  if (tags.length > 0 && !isAllWorkers) {
+                    // Route to specifically tagged workers only
+                    for (const [sessionId, label] of allSessions) {
+                      if (sessionId === senderSessionId) continue;
+                      if (completedSessions.has(sessionId)) continue;
+                      if (tags.some(t => label === t)) {
+                        relayTargets.push({ id: sessionId, label });
+                      }
+                    }
+                  } else {
+                    // @all-workers or no tags → broadcast to all live workers
+                    for (const [sessionId, label] of allSessions) {
+                      if (sessionId === senderSessionId) continue;
+                      if (completedSessions.has(sessionId)) continue;
+                      if (workerSessionIds.has(sessionId)) {
+                        relayTargets.push({ id: sessionId, label });
+                      }
                     }
                   }
                 }
 
-                // Fire all relay prompts concurrently (fire-and-forget)
-                const relayPromises = relayTargets.map(async (target) => {
-                  try {
-                    await this.client.session.promptAsync({
-                      path: { id: target.id },
-                      body: {
-                        parts: [{ type: "text" as const, text: relayText }],
-                      },
-                    });
-                    if (verbose) {
-                      verbose(`[${tag}]   → Relayed to ${target.label} (${target.id.slice(0, 8)}…)`);
-                    }
-                  } catch (err: unknown) {
-                    if (verbose) {
-                      verbose(`[${tag}]   ✗ Relay to ${target.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+                // Also include active subagents of each relay target
+                const subagentTargets: Array<{ id: string; label: string }> = [];
+                for (const target of relayTargets) {
+                  for (const [childId, parentId] of childSessions) {
+                    if (parentId === target.id && !completedSessions.has(childId)) {
+                      subagentTargets.push({ id: childId, label: `${target.label}/subagent` });
                     }
                   }
-                });
+                }
+                relayTargets.push(...subagentTargets);
 
-                // Don't await — let relays happen async while SSE loop continues
-                void Promise.allSettled(relayPromises);
+                // Fire relay prompts concurrently (fire-and-forget)
+                if (relayTargets.length > 0) {
+                  const relayPromises = relayTargets.map(async (target) => {
+                    try {
+                      await this.client.session.promptAsync({
+                        path: { id: target.id },
+                        body: {
+                          parts: [{ type: "text" as const, text: relayText }],
+                        },
+                      });
+                      if (verbose) {
+                        verbose(`[${tag}]   → Relayed to ${target.label} (${target.id.slice(0, 8)}…)`);
+                      }
+                    } catch (err: unknown) {
+                      if (verbose) {
+                        verbose(`[${tag}]   ✗ Relay to ${target.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+                      }
+                    }
+                  });
+
+                  // Don't await — let relays happen async while SSE loop continues
+                  void Promise.allSettled(relayPromises);
+                }
               }
             }
           }
@@ -345,7 +447,7 @@ export class OrganizationAgent {
     try {
       // 4. Create arbiter session (long-lived coordinator) via ArbiterAgent
       const arbiter = new ArbiterAgent(this.client, this.tracker);
-      const { sessionId: arbiterSessionId } = await arbiter.run(
+      const { sessionId: aId } = await arbiter.run(
         {
           projectName,
           destinationPath,
@@ -355,6 +457,7 @@ export class OrganizationAgent {
         },
         verbose,
       );
+      arbiterSessionId = aId;
       allSessions.set(arbiterSessionId, "arbiter");
 
       // 5. Create worker sessions and send prompts concurrently
@@ -418,7 +521,17 @@ export class OrganizationAgent {
           },
         );
 
-        return extractFilesWritten(responseParts);
+        const manifest = extractFilesWritten(responseParts);
+
+        // ── Kill the worker session immediately ──────────────────
+        // Worker is done — free resources.  Mark as completed first
+        // so the relay loop stops sending messages to it, then abort
+        // and delete the session.
+        completedSessions.add(sessionId);
+        allSessions.delete(sessionId);
+        await this.killSession(sessionId, assignment.label, verbose);
+
+        return manifest;
       });
 
       // 6. Wait for all workers to complete
@@ -437,7 +550,20 @@ export class OrganizationAgent {
       // 8. Signal the arbiter that all workers are done
       await arbiter.wrapUp(arbiterSessionId, verbose);
 
-      // 9. Merge manifests from all workers (arbiter excluded — it doesn't edit files)
+      // 9. Wait for any pending recall sessions spawned during arbiter wrap-up
+      if (pendingRecalls.length > 0) {
+        if (verbose) {
+          verbose(`[${tag}] Waiting for ${pendingRecalls.length} pending recall(s)...`);
+        }
+        await Promise.allSettled(pendingRecalls);
+      }
+
+      // 10. Kill the arbiter session
+      completedSessions.add(arbiterSessionId);
+      allSessions.delete(arbiterSessionId);
+      await this.killSession(arbiterSessionId, "arbiter", verbose);
+
+      // 11. Merge manifests from all workers + recall results
       const mergedFiles: string[] = [];
       const warnings: string[] = [];
 
@@ -465,6 +591,11 @@ export class OrganizationAgent {
         }
       }
 
+      // Include recall results
+      for (const recall of recallResults) {
+        mergedFiles.push(...recall.filesWritten);
+      }
+
       if (warnings.length > 0 && verbose) {
         verbose(`[${tag}] ⚠ ${warnings.length} worker(s) failed; using original file lists as fallback`);
       }
@@ -478,7 +609,7 @@ export class OrganizationAgent {
 
       return { filesWritten: uniqueFiles };
     } finally {
-      // 10. Stop the SSE relay loop
+      // 12. Stop the SSE relay loop
       sseLoopDone = true;
       // The SSE stream will naturally close when the server shuts down,
       // but we set the flag so any in-flight iterations exit cleanly.
@@ -486,6 +617,130 @@ export class OrganizationAgent {
         sseRelayPromise,
         new Promise<void>((resolve) => setTimeout(resolve, 1000)),
       ]);
+    }
+  }
+
+  /**
+   * Kill a session: abort any running work, then delete the session.
+   * Best-effort — failures are logged but not thrown.
+   */
+  private async killSession(
+    sessionId: string,
+    label: string,
+    verbose?: (msg: string) => void,
+  ): Promise<void> {
+    try {
+      await this.client.session.abort({ path: { id: sessionId } });
+    } catch {
+      // Session may already be idle — abort failing is fine
+    }
+    try {
+      await this.client.session.delete({ path: { id: sessionId } });
+      if (verbose) {
+        verbose(`[org-parallel] 🗑 Killed session ${label} (${sessionId.slice(0, 8)}…)`);
+      }
+    } catch (err: unknown) {
+      if (verbose) {
+        verbose(`[org-parallel] ⚠ Failed to delete session ${label}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  /**
+   * Spawn a recalled worker session to apply specific fixes.
+   *
+   * Called when the arbiter broadcasts `RECALL: @org-worker-N <instructions>`.
+   * Creates a new session with the worker's original file assignment and a
+   * focused prompt containing the fix instructions.  The session is killed
+   * immediately after completion.
+   */
+  private async runRecalledWorker(
+    projectName: string,
+    destinationPath: string,
+    assignment: WorkerAssignment,
+    allDocFiles: string[],
+    totalWorkers: number,
+    instructions: string,
+    verbose?: (msg: string) => void,
+  ): Promise<AgentManifest> {
+    const tag = `recall-${assignment.label}`;
+
+    const prompt = [
+      `You are **${assignment.label}** (recalled). You previously organized documentation`,
+      `files for **${projectName}** and the arbiter found issues that need fixing.`,
+      "",
+      "## Destination directory",
+      "",
+      `All documentation files are in: \`${destinationPath}\``,
+      "",
+      "## Your assigned files",
+      "",
+      ...assignment.files.map((f) => `- \`${destinationPath}/${f}\``),
+      "",
+      "## Fix instructions from the arbiter",
+      "",
+      instructions,
+      "",
+      "## Rules",
+      "",
+      "- Use the edit tool to make the requested fixes directly.",
+      "- Only modify files in your assigned list unless the arbiter specifically",
+      "  instructed otherwise.",
+      "- When done, respond with ONLY a JSON manifest of your final files:",
+      "",
+      "```json",
+      `{ "filesWritten": ["path/to/file.md"] }`,
+      "```",
+    ].join("\n");
+
+    if (verbose) {
+      verbose(`[${tag}] Recall prompt: ${prompt.length.toLocaleString()} chars`);
+    }
+
+    let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
+    try {
+      createResult = await this.client.session.create({
+        body: { title: `hemline: ${tag}` },
+      });
+    } catch (err: unknown) {
+      if (isAuthExpired(err)) {
+        throw new AuthExpiredError("the configured provider", err);
+      }
+      throw err;
+    }
+
+    if (createResult.error || !createResult.data) {
+      throw new Error(
+        `Failed to create recall session for ${assignment.label}: ${String(createResult.error ?? "unknown error")}`,
+      );
+    }
+
+    const sessionId = createResult.data.id;
+    if (verbose) {
+      verbose(`[${tag}] Session ${sessionId}`);
+    }
+
+    try {
+      const responseParts = await promptAndWait(
+        this.client,
+        sessionId,
+        [{ type: "text" as const, text: prompt }],
+        {
+          verbose,
+          agent: "hemline-org",
+          tracker: this.tracker,
+          label: tag,
+        },
+      );
+
+      const manifest = extractFilesWritten(responseParts);
+      if (verbose) {
+        verbose(`[${tag}] Reported ${manifest.filesWritten.length} file(s)`);
+      }
+      return manifest;
+    } finally {
+      // Always kill the recall session
+      await this.killSession(sessionId, tag, verbose);
     }
   }
 
@@ -597,10 +852,15 @@ export class OrganizationAgent {
       `and ensure they are well-organized, consistent, and free of duplication.`,
       "",
       `You are one of ${totalWorkers} workers running in parallel. Each worker owns a`,
-      `specific set of files. You coordinate with other workers via the broadcast tool.`,
+      `specific set of files. You coordinate with the arbiter via the broadcast tool.`,
       "",
-      `**You edit files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text. After making changes, return a JSON manifest.`,
+      `**You MUST edit files directly using the edit tool.** You have full write access`,
+      `— use it. Do NOT delegate file edits to the arbiter or anyone else. Do NOT`,
+      `return Markdown content in your response text. Make your changes with the edit`,
+      `tool, then return a JSON manifest.`,
+      "",
+      `**IMPORTANT: Your session will be terminated immediately after you output your`,
+      `manifest.** Complete all edits first, then output the manifest as your final act.`,
       "",
     );
 
@@ -673,11 +933,11 @@ export class OrganizationAgent {
 
     // ── Coordination section ──────────────────────────────────────────
     parts.push(
-      "## Coordination with other workers and the arbiter",
+      "## Coordination with the arbiter",
       "",
-      "You can communicate using the **broadcast** tool. An **arbiter** agent is",
-      "running alongside all workers. The arbiter receives all broadcasts and",
-      "issues DECISION messages to coordinate cross-subset work.",
+      "You can communicate using the **broadcast** tool. Your broadcasts go",
+      "**ONLY to the arbiter** — other workers will NOT see your messages.",
+      "The arbiter coordinates all cross-worker communication.",
       "",
       "### When to broadcast",
       "",
@@ -701,15 +961,12 @@ export class OrganizationAgent {
       "### When you receive messages",
       "",
       "Messages appear as user messages prefixed with the sender's label.",
-      "",
-      "- **From other workers** (RENAMED, DELETED, CONVENTION): If a file you",
-      "  link to was renamed or deleted, update your references. If a convention",
-      "  was established, follow it for consistency.",
+      "You will only receive messages from **the arbiter** (DECISION messages).",
       "",
       "- **From the arbiter** (DECISION): When you receive a `DECISION: @your-label`",
-      "  message, you **MUST** execute the instruction. The arbiter decides how to",
-      "  resolve cross-subset issues. After executing, broadcast an ACK describing",
-      "  what you did.",
+      "  message, you **MUST** execute the instruction using the edit tool. The",
+      "  arbiter decides how to resolve cross-subset issues. After executing,",
+      "  broadcast an ACK describing what you did.",
       "",
       "### Rules",
       "",
@@ -719,6 +976,8 @@ export class OrganizationAgent {
       "  edited files or updated links. No \"noted\" or \"not my files\" messages.",
       "- Do NOT broadcast progress updates, questions, or file contents.",
       "- Keep messages short and actionable.",
+      "- You MUST use the edit tool to make all file changes yourself.",
+      "  Do NOT ask the arbiter to edit files for you.",
       "",
     );
 
@@ -726,7 +985,7 @@ export class OrganizationAgent {
     parts.push(
       "## Output format",
       "",
-      "After making changes (including any changes requested by the arbiter),",
+      "After making ALL changes (including any changes requested by the arbiter),",
       "respond with ONLY a JSON manifest listing the final state of YOUR",
       "assigned files (including unchanged ones):",
       "",
@@ -737,6 +996,8 @@ export class OrganizationAgent {
       "- Paths relative to the destination directory",
       "- List ALL files in your subset that still exist (not just changed ones)",
       "- If you deleted a file, omit it from the manifest",
+      "- **Your session will be killed immediately after you output this manifest.**",
+      "  Make sure all edits are complete BEFORE outputting the manifest.",
     );
 
     return parts.join("\n");

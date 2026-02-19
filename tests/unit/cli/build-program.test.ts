@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { buildProgram } from "../../../src/index.js";
 import type { Command } from "commander";
 import { createMockDeps } from "./_helpers.js";
+import { computeMaxConcurrency } from "../../../src/resources.js";
 
 /*
  * Tests for src/index.ts — buildProgram (T010)
@@ -65,11 +66,11 @@ describe("CLI entry point — buildProgram", () => {
       expect(opt!.defaultValue).toBe("**/*");
     });
 
-    it("should register --concurrency with alias -c and default 5", () => {
+    it("should register --concurrency with alias -c and resource-aware default", () => {
       const opt = prog.options.find((o) => o.long === "--concurrency");
       expect(opt).toBeDefined();
       expect(opt!.short).toBe("-c");
-      expect(opt!.defaultValue).toBe(5);
+      expect(opt!.defaultValue).toBe(computeMaxConcurrency());
     });
 
     it("should register --model with alias -m and no default", () => {

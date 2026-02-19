@@ -91,6 +91,8 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
       subscribe: vi.fn().mockResolvedValue({
@@ -383,7 +385,7 @@ describe("OrganizationAgent", () => {
 
       const prompt = OrganizationAgent.buildWorkerPrompt(params);
 
-      expect(prompt).toContain("Coordination with other workers and the arbiter");
+      expect(prompt).toContain("Coordination with the arbiter");
       expect(prompt).toContain("broadcast");
       expect(prompt).toContain("arbiter");
     });
@@ -506,6 +508,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -566,6 +570,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -735,6 +741,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -878,6 +886,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -926,6 +936,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -961,6 +973,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -988,6 +1002,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -1023,6 +1039,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({
@@ -1097,6 +1115,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: subscribeMock,
@@ -1156,6 +1176,8 @@ describe("OrganizationAgent", () => {
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
           status: vi.fn().mockResolvedValue({ data: {} }),
           messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: vi.fn().mockResolvedValue({

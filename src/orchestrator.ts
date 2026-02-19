@@ -39,6 +39,7 @@ import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { AuthExpiredError } from "./auth.js";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 
 // ── Permission Constants ────────────────────────────────────────────────
 
@@ -339,8 +340,11 @@ export async function runExploration(
       }
     : undefined;
 
+  const effectiveConcurrency = computeMaxConcurrency(options.concurrency);
+
   if (verbose) {
-    verbose(`[orchestrator] Starting exploration: ${groups.length} groups, concurrency=${options.concurrency}`);
+    verbose(`[orchestrator] Resource limits: ${describeResourceLimits(options.concurrency)}`);
+    verbose(`[orchestrator] Starting exploration: ${groups.length} groups, concurrency=${effectiveConcurrency}`);
   }
 
   // Build allGroups summary for cross-group awareness
@@ -362,7 +366,7 @@ export async function runExploration(
     explorationStatuses: [...explorationStatuses],
   });
 
-  const limit = pLimit(options.concurrency);
+  const limit = pLimit(effectiveConcurrency);
 
   const results = await Promise.allSettled(
     groups.map((group, i) =>
@@ -611,7 +615,13 @@ export async function generateDocumentation(
     failedSessions: 0,
   });
 
-  const limit = pLimit(options.concurrency);
+  const docConcurrency = computeMaxConcurrency(options.concurrency);
+
+  if (verbose) {
+    verbose(`[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}`);
+  }
+
+  const limit = pLimit(docConcurrency);
 
   const results = await Promise.allSettled(
     groups.map((group, i) =>

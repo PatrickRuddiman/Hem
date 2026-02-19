@@ -101,6 +101,14 @@ export interface SessionClient {
       }>;
       error?: unknown;
     }>;
+
+    abort(options: {
+      path: { id: string };
+    }): Promise<{ data?: boolean; error?: unknown }>;
+
+    delete(options: {
+      path: { id: string };
+    }): Promise<{ data?: boolean; error?: unknown }>;
   };
 
   event: {
