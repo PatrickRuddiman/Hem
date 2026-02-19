@@ -1,11 +1,23 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   GroupingAgent,
   type GroupingResult,
 } from "../../../src/agents/grouping-agent.js";
 import type { FileInfo } from "../../../src/types.js";
-import type { SessionClient } from "../../../src/session.js";
+import type { SessionClient, MessagePart } from "../../../src/session.js";
+import { promptAndWait } from "../../../src/session.js";
 import { AuthExpiredError } from "../../../src/auth.js";
+
+// Mock promptAndWait so agent tests don't go through real polling
+vi.mock("../../../src/session.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/session.js")>();
+  return {
+    ...actual,
+    promptAndWait: vi.fn().mockResolvedValue([
+      { type: "text", text: "no json" },
+    ] as MessagePart[]),
+  };
+});
 
 /*
  * Tests for src/agents/grouping-agent.ts
@@ -36,24 +48,31 @@ function makeClient(overrides?: {
   promptError?: unknown;
 }): SessionClient {
   const sessionId = overrides?.createResult?.data?.id ?? "session-123";
+
+  // Configure the promptAndWait mock for this test's response
+  if (overrides?.promptError) {
+    vi.mocked(promptAndWait).mockRejectedValue(
+      overrides.promptError instanceof Error
+        ? overrides.promptError
+        : new Error(String(overrides.promptError)),
+    );
+  } else if (overrides?.responseParts) {
+    vi.mocked(promptAndWait).mockResolvedValue(
+      overrides.responseParts as MessagePart[],
+    );
+  } else {
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: "no json" },
+    ] as MessagePart[]);
+  }
+
   return {
     session: {
       create: vi.fn().mockResolvedValue(
         overrides?.createResult ?? { data: { id: sessionId } },
       ),
-      prompt: overrides?.promptError
-        ? vi.fn().mockRejectedValue(
-            overrides.promptError instanceof Error
-              ? overrides.promptError
-              : new Error(String(overrides.promptError)),
-          )
-        : vi.fn().mockResolvedValue({
-            data: {
-              info: { role: "assistant" },
-              parts: overrides?.responseParts ?? [{ type: "text", text: "no json" }],
-            },
-            error: undefined,
-          }),
+      promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
+      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
     },
   };
@@ -607,6 +626,10 @@ describe("GroupingAgent.mapToFileGroups", () => {
 describe("GroupingAgent.run", () => {
   const files = [makeFile("auth.ts"), makeFile("login.ts"), makeFile("db.ts")];
 
+  beforeEach(() => {
+    vi.mocked(promptAndWait).mockClear();
+  });
+
   it("should return FileGroup[] on successful LLM response", async () => {
     const llmGroups: GroupingResult[] = [
       {
@@ -771,11 +794,10 @@ describe("GroupingAgent.run", () => {
 
     await agent.run(files);
 
-    // session.prompt should have been called with agent: "hemline-group"
-    const promptFn = client.session.prompt as ReturnType<typeof vi.fn>;
-    expect(promptFn).toHaveBeenCalledTimes(1);
-    const promptArgs = promptFn.mock.calls[0]![0];
-    expect(promptArgs.body.agent).toBe("hemline-group");
+    // promptAndWait should have been called with agent: "hemline-group"
+    expect(promptAndWait).toHaveBeenCalledTimes(1);
+    const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(options?.agent).toBe("hemline-group");
 
     vi.restoreAllMocks();
   });
@@ -828,7 +850,8 @@ describe("GroupingAgent.run", () => {
     const client: SessionClient = {
       session: {
         create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
-        prompt: vi.fn(),
+        promptAsync: vi.fn(),
+        status: vi.fn(),
         messages: vi.fn(),
       },
     };

@@ -15,6 +15,7 @@ import {
   promptAndWait,
   extractFilesWritten,
   type SessionClient,
+  type SessionTracker,
 } from "../session.js";
 import type { AgentManifest } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -40,7 +41,10 @@ export interface CrossRefPromptParams {
  * Edits files directly via the edit tool and returns a manifest.
  */
 export class CrossRefAgent {
-  constructor(private client: SessionClient) {}
+  constructor(
+    private client: SessionClient,
+    private tracker: SessionTracker,
+  ) {}
 
   /**
    * Run the cross-reference pass over all generated documentation.
@@ -99,7 +103,7 @@ export class CrossRefAgent {
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-xref" },
+      { verbose, agent: "hemline-xref", tracker: this.tracker, label: "cross-references" },
     );
 
     // 4. Extract manifest

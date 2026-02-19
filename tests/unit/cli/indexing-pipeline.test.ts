@@ -156,7 +156,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      expect(deps.scanDocFiles).toHaveBeenCalledTimes(1);
+      // scanDocFiles is called twice: once to build allDocFiles (post-generation)
+      // and once to scan for the TOC.
+      expect(deps.scanDocFiles).toHaveBeenCalledTimes(2);
       expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
       const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
       // First arg should be the project name (basename of source)

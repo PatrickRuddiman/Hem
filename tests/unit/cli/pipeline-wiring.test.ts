@@ -192,10 +192,11 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "groupFiles",
         "ensureDestinationDir",
         "generateDocumentation",
+        "scanDocFiles",            // allDocFiles scan (post-generation)
         "organizationAgent.run",
         "crossRefAgent.run",
         "architectureAgent.run",
-        "scanDocFiles",
+        "scanDocFiles",            // TOC scan
         "generateTableOfContents",
         "writeTableOfContents",
       ]);

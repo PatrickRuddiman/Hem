@@ -16,6 +16,7 @@ import {
   promptAndWait,
   extractFilesWritten,
   type SessionClient,
+  type SessionTracker,
 } from "../session.js";
 import type { AgentManifest } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -41,7 +42,10 @@ export interface OrgPromptParams {
  * Writes/edits files directly via the edit tool and returns a manifest.
  */
 export class OrganizationAgent {
-  constructor(private client: SessionClient) {}
+  constructor(
+    private client: SessionClient,
+    private tracker: SessionTracker,
+  ) {}
 
   /**
    * Run the organization pass over all generated documentation.
@@ -100,7 +104,7 @@ export class OrganizationAgent {
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-org" },
+      { verbose, agent: "hemline-org", tracker: this.tracker, label: "organization" },
     );
 
     // 4. Extract manifest

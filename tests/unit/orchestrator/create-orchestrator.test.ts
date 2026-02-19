@@ -88,7 +88,7 @@ describe("orchestrator", () => {
     });
 
     it("returns the SDK client from the factory result", async () => {
-      const mockClient = { session: { create: vi.fn(), prompt: vi.fn(), messages: vi.fn() } };
+      const mockClient = { session: { create: vi.fn(), promptAsync: vi.fn(), status: vi.fn(), messages: vi.fn() } };
       const factory = makeMockFactory({ client: mockClient });
       const model = makeModel();
       const options = makeOptions();
@@ -266,7 +266,7 @@ describe("orchestrator", () => {
         const factory = vi.fn().mockImplementation(async () => {
           callOrder.push("factory");
           return {
-            client: { session: { create: vi.fn(), prompt: vi.fn(), messages: vi.fn() } },
+            client: { session: { create: vi.fn(), promptAsync: vi.fn(), status: vi.fn(), messages: vi.fn() } },
             server: { url: "http://localhost:54321", close: vi.fn() },
           };
         }) as unknown as CreateOpencodeFn;

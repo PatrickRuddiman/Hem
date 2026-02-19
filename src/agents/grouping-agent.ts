@@ -14,7 +14,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { extractJSON, promptAndWait, type SessionClient } from "../session.js";
+import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileInfo, FileGroup } from "../types.js";
 import { commonDirectory, toKebabCase } from "../grouping.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -40,6 +40,7 @@ export class GroupingAgent {
   constructor(
     private client: SessionClient,
     private projectName: string,
+    private tracker: SessionTracker,
   ) {}
 
   /**
@@ -130,7 +131,7 @@ export class GroupingAgent {
         this.client,
         sessionId,
         [{ type: "text" as const, text: prompt }],
-        { verbose, agent: "hemline-group" },
+        { verbose, agent: "hemline-group", tracker: this.tracker, label: "grouping" },
       );
 
       // 6. Extract text from response

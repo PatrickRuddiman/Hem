@@ -19,6 +19,7 @@ import {
   promptAndWait,
   extractFilesWritten,
   type SessionClient,
+  type SessionTracker,
 } from "../session.js";
 import type {
   FileGroup,
@@ -35,7 +36,10 @@ import { isAuthExpired, AuthExpiredError } from "../auth.js";
  * file group. The agent writes files directly and returns a manifest.
  */
 export class DocumentationAgent {
-  constructor(private client: SessionClient) {}
+  constructor(
+    private client: SessionClient,
+    private tracker: SessionTracker,
+  ) {}
 
   /**
    * Run the documentation generation pipeline for a single group.
@@ -97,7 +101,7 @@ export class DocumentationAgent {
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-doc" },
+      { verbose, agent: "hemline-doc", tracker: this.tracker, label: `doc:${group.id}` },
     );
 
     // 4. Extract manifest from response

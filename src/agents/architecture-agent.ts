@@ -17,6 +17,7 @@ import {
   promptAndWait,
   extractFilesWritten,
   type SessionClient,
+  type SessionTracker,
 } from "../session.js";
 import type {
   AgentManifest,
@@ -53,7 +54,10 @@ export interface ArchPromptParams {
  * Writes `architecture.md` directly via the edit tool and returns a manifest.
  */
 export class ArchitectureAgent {
-  constructor(private client: SessionClient) {}
+  constructor(
+    private client: SessionClient,
+    private tracker: SessionTracker,
+  ) {}
 
   /**
    * Run the architecture overview generation pipeline.
@@ -112,7 +116,7 @@ export class ArchitectureAgent {
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-arch" },
+      { verbose, agent: "hemline-arch", tracker: this.tracker, label: "architecture" },
     );
 
     // 4. Extract manifest from response

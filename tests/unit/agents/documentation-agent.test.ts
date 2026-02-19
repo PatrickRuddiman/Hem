@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
-import type { SessionClient } from "../../../src/session.js";
+import type { SessionClient, MessagePart } from "../../../src/session.js";
+import { promptAndWait } from "../../../src/session.js";
 import type {
   GenerationContext,
   FileGroup,
@@ -11,6 +12,17 @@ import type {
   ComplexitySignal,
   StyleGuideReference,
 } from "../../../src/types.js";
+
+// Mock promptAndWait so agent tests don't go through real polling
+vi.mock("../../../src/session.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/session.js")>();
+  return {
+    ...actual,
+    promptAndWait: vi.fn().mockResolvedValue([
+      { type: "text", text: '{ "filesWritten": ["auth/test-group.md"] }' },
+    ] as MessagePart[]),
+  };
+});
 
 /*
  * Tests for src/agents/documentation-agent.ts
@@ -78,6 +90,24 @@ function makeClient(overrides?: {
   createError?: unknown;
 }): SessionClient {
   const sessionId = overrides?.createResult?.data?.id ?? "session-123";
+
+  // Configure the promptAndWait mock for this test's response
+  if (overrides?.promptError) {
+    vi.mocked(promptAndWait).mockRejectedValue(
+      overrides.promptError instanceof Error
+        ? overrides.promptError
+        : new Error(String(overrides.promptError)),
+    );
+  } else if (overrides?.responseParts) {
+    vi.mocked(promptAndWait).mockResolvedValue(
+      overrides.responseParts as MessagePart[],
+    );
+  } else {
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: '{ "filesWritten": ["auth/test-group.md"] }' },
+    ] as MessagePart[]);
+  }
+
   return {
     session: {
       create: overrides?.createError
@@ -89,24 +119,8 @@ function makeClient(overrides?: {
         : vi.fn().mockResolvedValue(
             overrides?.createResult ?? { data: { id: sessionId } },
           ),
-      prompt: overrides?.promptError
-        ? vi.fn().mockRejectedValue(
-            overrides.promptError instanceof Error
-              ? overrides.promptError
-              : new Error(String(overrides.promptError)),
-          )
-        : vi.fn().mockResolvedValue({
-            data: {
-              info: { role: "assistant" },
-              parts: overrides?.responseParts ?? [
-                {
-                  type: "text",
-                  text: '{ "filesWritten": ["auth/test-group.md"] }',
-                },
-              ],
-            },
-            error: undefined,
-          }),
+      promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
+      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
     },
   };
@@ -694,6 +708,11 @@ describe("DocumentationAgent.buildPrompt", () => {
 describe("DocumentationAgent.run", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.mocked(promptAndWait).mockClear();
+    // Restore default mock implementation after restoreAllMocks
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: '{ "filesWritten": ["auth/test-group.md"] }' },
+    ] as MessagePart[]);
   });
 
   it("should create a session with the group label", async () => {
@@ -713,10 +732,10 @@ describe("DocumentationAgent.run", () => {
 
     await new DocumentationAgent(client).run(group, makeContext());
 
-    expect(client.session.prompt).toHaveBeenCalledTimes(1);
-    const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-    expect(call.path.id).toBe("session-123");
-    expect(call.body.parts[0].text).toContain("Authentication");
+    expect(promptAndWait).toHaveBeenCalledTimes(1);
+    const [, sessionId, parts] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(sessionId).toBe("session-123");
+    expect(parts[0].text).toContain("Authentication");
   });
 
   it("should pass agent: 'hemline-doc' to promptAndWait", async () => {
@@ -725,8 +744,8 @@ describe("DocumentationAgent.run", () => {
 
     await new DocumentationAgent(client).run(group, makeContext());
 
-    const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-    expect(call.body.agent).toBe("hemline-doc");
+    const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(options?.agent).toBe("hemline-doc");
   });
 
   it("should NOT embed file contents in the prompt", async () => {
@@ -847,8 +866,8 @@ describe("DocumentationAgent.run", () => {
 
     await new DocumentationAgent(client).run(group, context);
 
-    const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-    const promptText = call.body.parts[0].text;
+    const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
+    const promptText = parts[0].text;
     expect(promptText).toContain("Handles JWT-based auth.");
     expect(promptText).toContain("How are tokens refreshed?");
   });

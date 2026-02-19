@@ -58,6 +58,7 @@ import { ArchitectureAgent } from "./agents/architecture-agent.js";
 import { OrganizationAgent } from "./agents/organization-agent.js";
 import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
+import { createSessionTracker } from "./session.js";
 import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
@@ -396,7 +397,11 @@ export async function handleGenerate(
         }
       : undefined;
 
-    const groupingAgent = new GroupingAgent(orchestrator.client as any, projectName);
+    const tracker = createSessionTracker(orchestrator.client as any, {
+      verbose: verboseLog,
+    });
+
+    const groupingAgent = new GroupingAgent(orchestrator.client as any, projectName, tracker);
     let groups = await groupingAgent.run(textFiles, verboseLog);
     if (!groups) {
       if (cliOptions.verbose) {
@@ -432,8 +437,8 @@ export async function handleGenerate(
     let results: GenerationResult[];
     let explorationFindings: ExplorationFindings[] = [];
     try {
-      const docAgent = new DocumentationAgent(orchestrator.client as any);
-      const exploreAgent = new ExplorationAgent(orchestrator.client as any);
+      const docAgent = new DocumentationAgent(orchestrator.client as any, tracker);
+      const exploreAgent = new ExplorationAgent(orchestrator.client as any, tracker);
       const genResult = await deps.generateDocumentation(
         docAgent,
         groups,
@@ -444,14 +449,16 @@ export async function handleGenerate(
       results = genResult.results;
       explorationFindings = genResult.explorationFindings;
 
-      // Collect all files written by doc agents
-      let allDocFiles = results.flatMap((r) => r.filesWritten);
+      // Collect all doc files from disk (not from agent results, which may
+      // under-report when sessions time out but still write files).
+      let allDocFiles = await deps.scanDocFiles(absoluteDestination);
+      allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
 
       // ── Step 10f: Organization phase ──────────────────────────────────
       try {
         updateState({ phase: "organization" });
 
-        const orgAgent = new OrganizationAgent(orchestrator.client as any);
+        const orgAgent = new OrganizationAgent(orchestrator.client as any, tracker);
         const orgResult = await orgAgent.run(
           {
             projectName,
@@ -480,7 +487,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "crossref" });
 
-        const xrefAgent = new CrossRefAgent(orchestrator.client as any);
+        const xrefAgent = new CrossRefAgent(orchestrator.client as any, tracker);
         const xrefResult = await xrefAgent.run(
           {
             projectName,
@@ -508,7 +515,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "architecture" });
 
-        const archAgent = new ArchitectureAgent(orchestrator.client as any);
+        const archAgent = new ArchitectureAgent(orchestrator.client as any, tracker);
         const archResult = await archAgent.run(
           {
             projectName,
@@ -563,6 +570,7 @@ export async function handleGenerate(
         }
       }
     } finally {
+      tracker.stop();
       await orchestrator.shutdown();
     }
 

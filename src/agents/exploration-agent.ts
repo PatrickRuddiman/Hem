@@ -15,7 +15,7 @@
  * FR-013 (tool-based exploration), and FR-014 (read-only plan mode).
  */
 
-import { extractJSON, promptAndWait, type SessionClient } from "../session.js";
+import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileGroup, ExplorationFindings } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
@@ -27,7 +27,10 @@ import { isAuthExpired, AuthExpiredError } from "../auth.js";
  * dependencies.
  */
 export class ExplorationAgent {
-  constructor(private client: SessionClient) {}
+  constructor(
+    private client: SessionClient,
+    private tracker: SessionTracker,
+  ) {}
 
   /**
    * Run the exploration pipeline: prompt → send → parse.
@@ -94,7 +97,7 @@ export class ExplorationAgent {
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-explore" },
+      { verbose, agent: "hemline-explore", tracker: this.tracker, label: `explore:${group.id}` },
     );
 
     // 4. Extract text from response

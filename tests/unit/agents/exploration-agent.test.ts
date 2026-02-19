@@ -1,8 +1,20 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
-import type { SessionClient } from "../../../src/session.js";
+import type { SessionClient, MessagePart } from "../../../src/session.js";
+import { promptAndWait } from "../../../src/session.js";
 import type { FileGroup, FileInfo, ExplorationFindings } from "../../../src/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
+
+// Mock promptAndWait so agent tests don't go through real polling
+vi.mock("../../../src/session.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/session.js")>();
+  return {
+    ...actual,
+    promptAndWait: vi.fn().mockResolvedValue([
+      { type: "text", text: "{}" },
+    ] as MessagePart[]),
+  };
+});
 
 /*
  * Tests for src/agents/exploration-agent.ts
@@ -92,6 +104,24 @@ function makeClient(overrides?: {
   createError?: unknown;
 }): SessionClient {
   const sessionId = overrides?.createResult?.data?.id ?? "session-123";
+
+  // Configure the promptAndWait mock for this test's response
+  if (overrides?.promptError) {
+    vi.mocked(promptAndWait).mockRejectedValue(
+      overrides.promptError instanceof Error
+        ? overrides.promptError
+        : new Error(String(overrides.promptError)),
+    );
+  } else if (overrides?.responseParts) {
+    vi.mocked(promptAndWait).mockResolvedValue(
+      overrides.responseParts as MessagePart[],
+    );
+  } else {
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: JSON.stringify(makeValidFindings()) },
+    ] as MessagePart[]);
+  }
+
   return {
     session: {
       create: overrides?.createError
@@ -103,24 +133,8 @@ function makeClient(overrides?: {
         : vi.fn().mockResolvedValue(
             overrides?.createResult ?? { data: { id: sessionId } },
           ),
-      prompt: overrides?.promptError
-        ? vi.fn().mockRejectedValue(
-            overrides.promptError instanceof Error
-              ? overrides.promptError
-              : new Error(String(overrides.promptError)),
-          )
-        : vi.fn().mockResolvedValue({
-            data: {
-              info: { role: "assistant" },
-              parts: overrides?.responseParts ?? [
-                {
-                  type: "text",
-                  text: JSON.stringify(makeValidFindings()),
-                },
-              ],
-            },
-            error: undefined,
-          }),
+      promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
+      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
     },
   };
@@ -731,6 +745,14 @@ describe("ExplorationAgent.parseResponse", () => {
 // ── run() ───────────────────────────────────────────────────────────────
 
 describe("ExplorationAgent.run", () => {
+  beforeEach(() => {
+    vi.mocked(promptAndWait).mockClear();
+    // Restore default mock implementation
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: JSON.stringify(makeValidFindings()) },
+    ] as MessagePart[]);
+  });
+
   it("should create a session with the group label", async () => {
     const group = makeGroup({ label: "User Feature" });
     const client = makeClient();
@@ -748,11 +770,11 @@ describe("ExplorationAgent.run", () => {
 
     await new ExplorationAgent(client).run(group, "/project/src", makeAllGroups());
 
-    expect(client.session.prompt).toHaveBeenCalledTimes(1);
-    const call = (client.session.prompt as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-    expect(call.path.id).toBe("session-123");
-    expect(call.body.agent).toBe("hemline-explore");
-    expect(call.body.parts[0].text).toContain("User Feature");
+    expect(promptAndWait).toHaveBeenCalledTimes(1);
+    const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(sessionId).toBe("session-123");
+    expect(options?.agent).toBe("hemline-explore");
+    expect(parts[0].text).toContain("User Feature");
   });
 
   it("should return parsed ExplorationFindings on success", async () => {
@@ -835,7 +857,8 @@ describe("ExplorationAgent.run", () => {
     const client: SessionClient = {
       session: {
         create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
-        prompt: vi.fn(),
+        promptAsync: vi.fn(),
+        status: vi.fn(),
         messages: vi.fn(),
       },
     };
