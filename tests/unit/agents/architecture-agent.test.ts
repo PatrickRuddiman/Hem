@@ -4,12 +4,15 @@ import {
   type ArchPromptParams,
   type ArchGroupSummary,
 } from "../../../src/agents/architecture-agent.js";
-import type { SessionClient, MessagePart } from "../../../src/session.js";
+import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
 import { promptAndWait } from "../../../src/session.js";
 import type {
   ExplorationFindings,
 } from "../../../src/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
+
+/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
+const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
 
 // Mock promptAndWait so agent tests don't go through real polling
 vi.mock("../../../src/session.js", async (importOriginal) => {
@@ -145,6 +148,11 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () { /* empty */ })(),
+      }),
     },
   };
 }
@@ -496,7 +504,7 @@ describe("ArchitectureAgent.run", () => {
     const params = makeParams();
     const client = makeClient();
 
-    await new ArchitectureAgent(client).run(params);
+    await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(client.session.create).toHaveBeenCalledWith({
       body: { title: "hemline: architecture overview" },
@@ -507,7 +515,7 @@ describe("ArchitectureAgent.run", () => {
     const params = makeParams();
     const client = makeClient();
 
-    await new ArchitectureAgent(client).run(params);
+    await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(promptAndWait).toHaveBeenCalledTimes(1);
     const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
@@ -524,7 +532,7 @@ describe("ArchitectureAgent.run", () => {
       ],
     });
 
-    const manifest = await new ArchitectureAgent(client).run(params);
+    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(manifest.filesWritten).toEqual(["architecture.md"]);
   });
@@ -537,7 +545,7 @@ describe("ArchitectureAgent.run", () => {
       ],
     });
 
-    const manifest = await new ArchitectureAgent(client).run(params);
+    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(manifest.filesWritten).toEqual(["architecture.md"]);
   });
@@ -548,7 +556,7 @@ describe("ArchitectureAgent.run", () => {
       responseParts: [{ type: "text", text: "" }],
     });
 
-    const manifest = await new ArchitectureAgent(client).run(params);
+    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(manifest.filesWritten).toEqual([]);
   });
@@ -560,7 +568,7 @@ describe("ArchitectureAgent.run", () => {
     });
 
     await expect(
-      new ArchitectureAgent(client).run(params),
+      new ArchitectureAgent(client, mockTracker).run(params),
     ).rejects.toThrow("Failed to create session for architecture overview");
   });
 
@@ -571,7 +579,7 @@ describe("ArchitectureAgent.run", () => {
     });
 
     await expect(
-      new ArchitectureAgent(client).run(params),
+      new ArchitectureAgent(client, mockTracker).run(params),
     ).rejects.toThrow("Network failure");
   });
 
@@ -582,7 +590,7 @@ describe("ArchitectureAgent.run", () => {
     });
 
     await expect(
-      new ArchitectureAgent(client).run(params),
+      new ArchitectureAgent(client, mockTracker).run(params),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -593,7 +601,7 @@ describe("ArchitectureAgent.run", () => {
     });
 
     await expect(
-      new ArchitectureAgent(client).run(params),
+      new ArchitectureAgent(client, mockTracker).run(params),
     ).rejects.toThrow("Prompt timeout");
   });
 
@@ -602,7 +610,7 @@ describe("ArchitectureAgent.run", () => {
     const client = makeClient();
     const verbose = vi.fn();
 
-    await new ArchitectureAgent(client).run(params, verbose);
+    await new ArchitectureAgent(client, mockTracker).run(params, verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -620,7 +628,7 @@ describe("ArchitectureAgent.run", () => {
       ],
     });
 
-    const manifest = await new ArchitectureAgent(client).run(params);
+    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(manifest.filesWritten).toEqual(["architecture.md"]);
   });
@@ -632,7 +640,7 @@ describe("ArchitectureAgent.run", () => {
     });
 
     await expect(
-      new ArchitectureAgent(client).run(params),
+      new ArchitectureAgent(client, mockTracker).run(params),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -648,7 +656,7 @@ describe("ArchitectureAgent.run", () => {
     };
 
     await expect(
-      new ArchitectureAgent(client).run(params),
+      new ArchitectureAgent(client, mockTracker).run(params),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -658,7 +666,7 @@ describe("ArchitectureAgent.run", () => {
     });
     const client = makeClient();
 
-    await new ArchitectureAgent(client).run(params);
+    await new ArchitectureAgent(client, mockTracker).run(params);
 
     const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
     const promptText = parts[0].text;
@@ -674,7 +682,7 @@ describe("ArchitectureAgent.run", () => {
     });
     const client = makeClient();
 
-    await new ArchitectureAgent(client).run(params);
+    await new ArchitectureAgent(client, mockTracker).run(params);
 
     const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
     const promptText = parts[0].text;

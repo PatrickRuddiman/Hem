@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
-import type { SessionClient, MessagePart } from "../../../src/session.js";
+import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
 import { promptAndWait } from "../../../src/session.js";
+
+/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
+const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
 import type {
   GenerationContext,
   FileGroup,
@@ -122,6 +125,11 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () { /* empty */ })(),
+      }),
     },
   };
 }
@@ -719,7 +727,7 @@ describe("DocumentationAgent.run", () => {
     const group = makeGroup({ label: "Authentication" });
     const client = makeClient();
 
-    await new DocumentationAgent(client).run(group, makeContext());
+    await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(client.session.create).toHaveBeenCalledWith({
       body: { title: "hemline: doc — Authentication" },
@@ -730,7 +738,7 @@ describe("DocumentationAgent.run", () => {
     const group = makeGroup({ label: "Authentication" });
     const client = makeClient();
 
-    await new DocumentationAgent(client).run(group, makeContext());
+    await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(promptAndWait).toHaveBeenCalledTimes(1);
     const [, sessionId, parts] = vi.mocked(promptAndWait).mock.calls[0]!;
@@ -742,7 +750,7 @@ describe("DocumentationAgent.run", () => {
     const group = makeGroup();
     const client = makeClient();
 
-    await new DocumentationAgent(client).run(group, makeContext());
+    await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
     expect(options?.agent).toBe("hemline-doc");
@@ -758,7 +766,7 @@ describe("DocumentationAgent.run", () => {
     expect(prompt).not.toContain("```\nexport ");
 
     // run() should succeed without needing real files on disk
-    const result = await new DocumentationAgent(client).run(group, makeContext());
+    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
     expect(result.filesWritten).toBeDefined();
   });
 
@@ -773,7 +781,7 @@ describe("DocumentationAgent.run", () => {
       ],
     });
 
-    const manifest = await new DocumentationAgent(client).run(group, makeContext());
+    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(manifest.filesWritten).toEqual(["auth/test-group.md", "tsgs/test-troubleshooting.md"]);
   });
@@ -784,7 +792,7 @@ describe("DocumentationAgent.run", () => {
       responseParts: [{ type: "text", text: "" }],
     });
 
-    const manifest = await new DocumentationAgent(client).run(group, makeContext());
+    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(manifest.filesWritten).toEqual([]);
   });
@@ -796,7 +804,7 @@ describe("DocumentationAgent.run", () => {
     });
 
     await expect(
-      new DocumentationAgent(client).run(group, makeContext()),
+      new DocumentationAgent(client, mockTracker).run(group, makeContext()),
     ).rejects.toThrow("Failed to create session");
   });
 
@@ -807,7 +815,7 @@ describe("DocumentationAgent.run", () => {
     });
 
     await expect(
-      new DocumentationAgent(client).run(group, makeContext()),
+      new DocumentationAgent(client, mockTracker).run(group, makeContext()),
     ).rejects.toThrow("Network failure");
   });
 
@@ -818,7 +826,7 @@ describe("DocumentationAgent.run", () => {
     });
 
     await expect(
-      new DocumentationAgent(client).run(group, makeContext()),
+      new DocumentationAgent(client, mockTracker).run(group, makeContext()),
     ).rejects.toThrow("Prompt timeout");
   });
 
@@ -827,7 +835,7 @@ describe("DocumentationAgent.run", () => {
     const client = makeClient();
     const verbose = vi.fn();
 
-    await new DocumentationAgent(client).run(group, makeContext(), verbose);
+    await new DocumentationAgent(client, mockTracker).run(group, makeContext(), verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -844,7 +852,7 @@ describe("DocumentationAgent.run", () => {
       ],
     });
 
-    const manifest = await new DocumentationAgent(client).run(group, makeContext());
+    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(manifest.filesWritten).toContain("auth/overview.md");
   });
@@ -864,7 +872,7 @@ describe("DocumentationAgent.run", () => {
     });
     const context = makeContext({ groupFindings: findings });
 
-    await new DocumentationAgent(client).run(group, context);
+    await new DocumentationAgent(client, mockTracker).run(group, context);
 
     const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
     const promptText = parts[0].text;
@@ -883,7 +891,7 @@ describe("DocumentationAgent.run", () => {
       ],
     });
 
-    const manifest = await new DocumentationAgent(client).run(group, makeContext());
+    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(manifest.filesWritten).toEqual(["infra/services.md"]);
   });

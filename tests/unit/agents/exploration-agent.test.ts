@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
-import type { SessionClient, MessagePart } from "../../../src/session.js";
+import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
 import { promptAndWait } from "../../../src/session.js";
 import type { FileGroup, FileInfo, ExplorationFindings } from "../../../src/types.js";
+
+/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
+const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
 import { AuthExpiredError } from "../../../src/auth.js";
 
 // Mock promptAndWait so agent tests don't go through real polling
@@ -136,6 +139,11 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () { /* empty */ })(),
+      }),
     },
   };
 }
@@ -757,7 +765,7 @@ describe("ExplorationAgent.run", () => {
     const group = makeGroup({ label: "User Feature" });
     const client = makeClient();
 
-    await new ExplorationAgent(client).run(group, "/project/src", makeAllGroups());
+    await new ExplorationAgent(client, mockTracker).run(group, "/project/src", makeAllGroups());
 
     expect(client.session.create).toHaveBeenCalledWith({
       body: { title: "hemline: explore — User Feature" },
@@ -768,7 +776,7 @@ describe("ExplorationAgent.run", () => {
     const group = makeGroup();
     const client = makeClient();
 
-    await new ExplorationAgent(client).run(group, "/project/src", makeAllGroups());
+    await new ExplorationAgent(client, mockTracker).run(group, "/project/src", makeAllGroups());
 
     expect(promptAndWait).toHaveBeenCalledTimes(1);
     const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
@@ -781,7 +789,7 @@ describe("ExplorationAgent.run", () => {
     const group = makeGroup();
     const client = makeClient();
 
-    const result = await new ExplorationAgent(client).run(
+    const result = await new ExplorationAgent(client, mockTracker).run(
       group,
       "/project/src",
       makeAllGroups(),
@@ -804,7 +812,7 @@ describe("ExplorationAgent.run", () => {
       ],
     });
 
-    const result = await new ExplorationAgent(client).run(
+    const result = await new ExplorationAgent(client, mockTracker).run(
       makeGroup(),
       "/project/src",
       makeAllGroups(),
@@ -819,7 +827,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Failed to create session for exploration");
   });
 
@@ -829,7 +837,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Network failure");
   });
 
@@ -839,7 +847,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -849,7 +857,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -864,7 +872,7 @@ describe("ExplorationAgent.run", () => {
     };
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -874,7 +882,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Prompt timeout");
   });
 
@@ -884,7 +892,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Failed to parse exploration findings");
   });
 
@@ -894,7 +902,7 @@ describe("ExplorationAgent.run", () => {
     });
 
     await expect(
-      new ExplorationAgent(client).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Failed to parse exploration findings");
   });
 
@@ -902,7 +910,7 @@ describe("ExplorationAgent.run", () => {
     const client = makeClient();
     const verbose = vi.fn();
 
-    await new ExplorationAgent(client).run(
+    await new ExplorationAgent(client, mockTracker).run(
       makeGroup(),
       "/project/src",
       makeAllGroups(),
@@ -927,7 +935,7 @@ describe("ExplorationAgent.run", () => {
       ],
     });
 
-    const result = await new ExplorationAgent(client).run(
+    const result = await new ExplorationAgent(client, mockTracker).run(
       makeGroup(),
       "/project/src",
       makeAllGroups(),

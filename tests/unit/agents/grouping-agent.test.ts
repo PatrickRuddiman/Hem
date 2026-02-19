@@ -4,9 +4,12 @@ import {
   type GroupingResult,
 } from "../../../src/agents/grouping-agent.js";
 import type { FileInfo } from "../../../src/types.js";
-import type { SessionClient, MessagePart } from "../../../src/session.js";
+import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
 import { promptAndWait } from "../../../src/session.js";
 import { AuthExpiredError } from "../../../src/auth.js";
+
+/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
+const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
 
 // Mock promptAndWait so agent tests don't go through real polling
 vi.mock("../../../src/session.js", async (importOriginal) => {
@@ -74,6 +77,11 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () { /* empty */ })(),
+      }),
     },
   };
 }
@@ -651,7 +659,7 @@ describe("GroupingAgent.run", () => {
       responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
     });
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     // Mock readFiles to avoid filesystem access
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
@@ -671,7 +679,7 @@ describe("GroupingAgent.run", () => {
       createResult: { error: "server error" },
     });
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -687,7 +695,7 @@ describe("GroupingAgent.run", () => {
       promptError: new Error("model error"),
     });
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -703,7 +711,7 @@ describe("GroupingAgent.run", () => {
       responseParts: [{ type: "text", text: "I cannot help with that" }],
     });
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -728,7 +736,7 @@ describe("GroupingAgent.run", () => {
       responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
     });
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -754,7 +762,7 @@ describe("GroupingAgent.run", () => {
     });
 
     const verbose = vi.fn();
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -787,7 +795,7 @@ describe("GroupingAgent.run", () => {
       responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
     });
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -809,7 +817,7 @@ describe("GroupingAgent.run", () => {
       new Error("disk full"),
     );
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     const result = await agent.run(files);
     expect(result).toBeNull();
 
@@ -830,7 +838,7 @@ describe("GroupingAgent.run", () => {
       responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
     });
 
-    const agent = new GroupingAgent(client, "my-app");
+    const agent = new GroupingAgent(client, "my-app", mockTracker);
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -859,7 +867,7 @@ describe("GroupingAgent.run", () => {
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
 
     vi.restoreAllMocks();
@@ -873,7 +881,7 @@ describe("GroupingAgent.run", () => {
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
 
     vi.restoreAllMocks();
@@ -888,7 +896,7 @@ describe("GroupingAgent.run", () => {
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
@@ -905,7 +913,7 @@ describe("GroupingAgent.run", () => {
       new AuthExpiredError("provider", "expired"),
     );
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
 
     vi.restoreAllMocks();
@@ -918,7 +926,7 @@ describe("GroupingAgent.run", () => {
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
@@ -937,7 +945,7 @@ describe("GroupingAgent.run", () => {
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
@@ -966,7 +974,7 @@ describe("GroupingAgent.run", () => {
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project");
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();

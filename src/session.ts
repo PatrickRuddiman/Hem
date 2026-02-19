@@ -102,6 +102,25 @@ export interface SessionClient {
       error?: unknown;
     }>;
   };
+
+  event: {
+    subscribe(options?: {
+      query?: { directory?: string };
+    }): Promise<{
+      stream: AsyncGenerator<SseEvent, void, unknown>;
+    }>;
+  };
+}
+
+// ── SSE Event Types ──────────────────────────────────────────────────────
+
+/**
+ * Minimal SSE event type for broadcast interception.
+ * We only need to match `message.part.updated` and `session.created` events.
+ */
+export interface SseEvent {
+  type: string;
+  properties: Record<string, unknown>;
 }
 
 // ── Session Tracker ─────────────────────────────────────────────────────

@@ -1,23 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  pollForIdle,
+  createSessionTracker,
   extractFilesFromToolHistory,
   promptAndWait,
   POLL_INTERVAL_MS,
   MAX_PROMPT_TIMEOUT_MS,
-  IDLE_POLLS_REQUIRED,
 } from "../../src/session.js";
-import type { SessionClient, MessagePart, SessionStatus } from "../../src/session.js";
+import type { SessionClient, MessagePart, SessionStatus, SessionTracker } from "../../src/session.js";
 import { AuthExpiredError } from "../../src/auth.js";
 
 /*
- * Tests for src/session.ts — async prompt flow, polling, and tool history recovery
+ * Tests for src/session.ts — centralized session tracker, prompt flow,
+ * and tool history recovery.
  *
  * Covers:
- *   - pollForIdle: polling until consecutive idle, timeout on ceiling, auth errors
+ *   - createSessionTracker: single/multiple session tracking, pop on
+ *     completion, timeout, auth error propagation, lazy start/pause,
+ *     verbose logging
  *   - extractFilesFromToolHistory: PatchPart file extraction
- *   - promptAndWait: full async flow (promptAsync → poll → messages → extract)
- *   - Timeout recovery: when pollForIdle returns "timeout", files recovered from tool history
+ *   - promptAndWait: full async flow (promptAsync → tracker → messages)
+ *   - Timeout recovery: when tracker returns "timeout", files recovered
+ *     from tool history
  *   - Constants: exported values
  */
 
@@ -35,8 +38,7 @@ function makeClient(overrides?: {
   messagesError?: unknown;
 }): SessionClient {
   const statusResults = overrides?.statusResults ?? [
-    { data: { "session-1": { type: "idle" as const } } },
-    { data: { "session-1": { type: "idle" as const } } },
+    { data: {} }, // empty map = session already done
   ];
   let statusCallIndex = 0;
 
@@ -67,276 +69,353 @@ function makeClient(overrides?: {
             },
           ),
     },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () { /* empty */ })(),
+      }),
+    },
+  };
+}
+
+function makeTracker(overrides?: {
+  trackResult?: "done" | "timeout";
+}): SessionTracker {
+  return {
+    track: vi.fn().mockResolvedValue(overrides?.trackResult ?? "done"),
+    stop: vi.fn(),
   };
 }
 
 // ── Constants ────────────────────────────────────────────────────────────
 
 describe("session constants", () => {
-  it("should export POLL_INTERVAL_MS as 15 seconds", () => {
-    expect(POLL_INTERVAL_MS).toBe(15_000);
+  it("should export POLL_INTERVAL_MS as 1 second", () => {
+    expect(POLL_INTERVAL_MS).toBe(1_000);
   });
 
   it("should export MAX_PROMPT_TIMEOUT_MS as 30 minutes", () => {
     expect(MAX_PROMPT_TIMEOUT_MS).toBe(30 * 60 * 1000);
   });
-
-  it("should export IDLE_POLLS_REQUIRED as 2", () => {
-    expect(IDLE_POLLS_REQUIRED).toBe(2);
-  });
 });
 
-// ── pollForIdle ──────────────────────────────────────────────────────────
+// ── createSessionTracker ────────────────────────────────────────────────
 
-describe("pollForIdle", () => {
-  it("should return 'idle' after 2 consecutive idle polls", async () => {
-    const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-      ],
-    });
-
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
-
-    expect(result).toBe("idle");
-    expect(client.session.status).toHaveBeenCalledTimes(2);
+describe("createSessionTracker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  it("should reset idle count on busy status", async () => {
+  it("should resolve 'done' when session disappears from status map", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
       statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "busy" } } },
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
+        { data: { "ses-1": { type: "busy" } } }, // first poll: busy
+        { data: {} },                              // second poll: gone → done
       ],
     });
 
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1", "test-session");
 
-    expect(result).toBe("idle");
-    expect(client.session.status).toHaveBeenCalledTimes(4);
+    // Advance through two poll intervals
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+    tracker.stop();
   });
 
-  it("should reset idle count on retry status", async () => {
+  it("should resolve 'done' immediately if session is not in first poll", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "retry", attempt: 1, message: "Rate limited" } } },
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-      ],
+      statusResults: [{ data: {} }], // empty map from the start
     });
 
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
 
-    expect(result).toBe("idle");
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+    tracker.stop();
   });
 
-  it("should return 'timeout' when ceiling is reached", async () => {
-    // Always return busy
+  it("should track multiple sessions and pop them individually", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
       statusResults: [
-        { data: { "session-1": { type: "busy" } } },
+        { data: { "ses-1": { type: "busy" }, "ses-2": { type: "busy" } } },
+        { data: { "ses-2": { type: "busy" } } },  // ses-1 gone
+        { data: {} },                                // ses-2 gone
       ],
     });
 
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 10, // Very short ceiling
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const p1 = tracker.track("ses-1", "first");
+    const p2 = tracker.track("ses-2", "second");
+
+    // First poll: both busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Second poll: ses-1 gone
+    await vi.advanceTimersByTimeAsync(10);
+    const r1 = await p1;
+    expect(r1).toBe("done");
+
+    // Third poll: ses-2 gone
+    await vi.advanceTimersByTimeAsync(10);
+    const r2 = await p2;
+    expect(r2).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should resolve 'timeout' when per-session deadline is exceeded", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } }, // always busy
+      ],
     });
 
+    const tracker = createSessionTracker(client, {
+      pollIntervalMs: 10,
+      maxTimeoutMs: 25, // very short timeout
+    });
+    const promise = tracker.track("ses-1", "slow-session");
+
+    // Advance past the deadline
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
     expect(result).toBe("timeout");
+    tracker.stop();
   });
 
-  it("should treat missing session status as idle (session completed and removed from map)", async () => {
-    const client = makeClient({
-      statusResults: [
-        { data: {} }, // No status for our session — already completed
-        { data: { "other-session": { type: "idle" } } }, // Wrong session — ours still missing = idle
-      ],
-    });
-
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
-
-    expect(result).toBe("idle");
-    // Both polls: our session missing from map → treated as idle → 2 consecutive → done
-    expect(client.session.status).toHaveBeenCalledTimes(2);
-  });
-
-  it("should wait while session is explicitly busy in the status map", async () => {
-    const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "busy" } } },
-        { data: { "session-1": { type: "busy" } } },
-        { data: {} }, // session removed from map → idle
-        { data: {} }, // still gone → 2nd consecutive idle
-      ],
-    });
-
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
-
-    expect(result).toBe("idle");
-    // 2 busy polls, then 2 missing-from-map polls (= idle) → done
-    expect(client.session.status).toHaveBeenCalledTimes(4);
-  });
-
-  it("should throw AuthExpiredError when status returns auth error", async () => {
+  it("should reject all tracked sessions on auth error from status()", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
       statusResults: [
         { data: undefined, error: { status: 401, message: "Unauthorized" } },
       ],
     });
 
-    await expect(
-      pollForIdle(client, "session-1", { pollIntervalMs: 1, maxTimeoutMs: 5000 }),
-    ).rejects.toThrow(AuthExpiredError);
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const p1 = tracker.track("ses-1", "first");
+    const p2 = tracker.track("ses-2", "second");
+
+    // Attach catch handlers immediately to prevent unhandled rejection warnings
+    // (both promises reject concurrently when the auth error fires)
+    const r1 = p1.catch((e) => e);
+    const r2 = p2.catch((e) => e);
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(await r1).toBeInstanceOf(AuthExpiredError);
+    expect(await r2).toBeInstanceOf(AuthExpiredError);
+    tracker.stop();
   });
 
-  it("should throw AuthExpiredError when status throws auth error", async () => {
+  it("should reject all tracked sessions on auth error thrown by status()", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
       statusError: { status: 403, message: "Forbidden" },
     });
 
-    await expect(
-      pollForIdle(client, "session-1", { pollIntervalMs: 1, maxTimeoutMs: 5000 }),
-    ).rejects.toThrow(AuthExpiredError);
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    // Attach catch handler immediately to prevent unhandled rejection warning
+    const result = promise.catch((e) => e);
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(await result).toBeInstanceOf(AuthExpiredError);
+    tracker.stop();
   });
 
-  it("should reset idle count on transient status errors and keep trying", async () => {
+  it("should continue polling on transient status errors", async () => {
+    vi.useFakeTimers();
     let callCount = 0;
     const client = makeClient();
     (client.session.status as ReturnType<typeof vi.fn>).mockImplementation(async () => {
       callCount++;
       if (callCount === 1) return { error: "transient network error" };
-      return { data: { "session-1": { type: "idle" as const } } };
+      return { data: {} }; // session gone
     });
 
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
 
-    // First call: error → reset idle count
-    // Second + Third: idle → 2 consecutive → done
-    expect(result).toBe("idle");
+    // First poll: transient error
+    await vi.advanceTimersByTimeAsync(10);
+    // Second poll: empty map → done
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+    tracker.stop();
   });
 
-  it("should call verbose callback on first idle detection", async () => {
+  it("should pause poll loop when tracked set becomes empty", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [{ data: {} }],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    // Clear call count
+    (client.session.status as ReturnType<typeof vi.fn>).mockClear();
+
+    // Advance more — should NOT poll since no sessions tracked
+    await vi.advanceTimersByTimeAsync(100);
+    expect(client.session.status).not.toHaveBeenCalled();
+
+    tracker.stop();
+  });
+
+  it("should resume poll loop when new session is tracked after pause", async () => {
+    vi.useFakeTimers();
+    let callCount = 0;
+    const client = makeClient();
+    (client.session.status as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      callCount++;
+      return { data: {} };
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+
+    // First session
+    const p1 = tracker.track("ses-1");
+    await vi.advanceTimersByTimeAsync(10);
+    await p1;
+    const countAfterFirst = callCount;
+
+    // Advance without tracking — no new polls
+    await vi.advanceTimersByTimeAsync(50);
+    expect(callCount).toBe(countAfterFirst);
+
+    // Track new session — should resume
+    const p2 = tracker.track("ses-2");
+    await vi.advanceTimersByTimeAsync(10);
+    await p2;
+
+    expect(callCount).toBeGreaterThan(countAfterFirst);
+    tracker.stop();
+  });
+
+  it("should stop() resolve remaining sessions as timeout", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
       statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
+        { data: { "ses-1": { type: "busy" } } },
       ],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    // Don't advance — just stop immediately
+    tracker.stop();
+
+    const result = await promise;
+    expect(result).toBe("timeout");
+  });
+
+  it("should call verbose with label on track and completion", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [{ data: {} }],
     });
     const verbose = vi.fn();
 
-    await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-      verbose,
-    });
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10, verbose });
+    const promise = tracker.track("ses-1", "my-label");
 
-    const calls = verbose.mock.calls.map((c) => c[0] as string);
-    expect(calls.some((c) => c.includes("idle, confirming"))).toBe(true);
+    // Should log tracking message immediately
+    const trackCalls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(trackCalls.some((c) => c.includes("my-label") && c.includes("Tracking"))).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    // Should log completion message
+    const allCalls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(allCalls.some((c) => c.includes("my-label") && c.includes("done"))).toBe(true);
+
+    tracker.stop();
   });
 
-  it("should respect custom idlePollsRequired", async () => {
+  it("should use truncated session ID as label when none provided", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({ statusResults: [{ data: {} }] });
+    const verbose = vi.fn();
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10, verbose });
+    const promise = tracker.track("ses_38c1181d7ffeU8D2ANIuEd01pc");
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("ses_38c1181d7ffeU8D2"))).toBe(true);
+
+    tracker.stop();
+  });
+
+  it("should make only one status() call per poll regardless of tracked count", async () => {
+    vi.useFakeTimers();
     const client = makeClient({
       statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
+        { data: { "ses-1": { type: "busy" }, "ses-2": { type: "busy" }, "ses-3": { type: "busy" } } },
+        { data: {} }, // all gone
       ],
     });
 
-    const result = await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-      idlePollsRequired: 3,
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    tracker.track("ses-1");
+    tracker.track("ses-2");
+    tracker.track("ses-3");
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Only 1 call to status(), not 3
+    expect(client.session.status).toHaveBeenCalledTimes(1);
+
+    tracker.stop();
+  });
+
+  it("should keep session busy while it appears as retry in status map", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "retry", attempt: 1, message: "Rate limited" } } },
+        { data: { "ses-1": { type: "busy" } } },
+        { data: {} }, // gone → done
+      ],
     });
 
-    expect(result).toBe("idle");
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    await vi.advanceTimersByTimeAsync(10); // retry
+    await vi.advanceTimersByTimeAsync(10); // busy
+    await vi.advanceTimersByTimeAsync(10); // gone
+
+    const result = await promise;
+    expect(result).toBe("done");
     expect(client.session.status).toHaveBeenCalledTimes(3);
-  });
 
-  it("should pass directory to status() query, defaulting to process.cwd()", async () => {
-    const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-      ],
-    });
-
-    await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-    });
-
-    // Every status() call should include query.directory
-    const statusMock = client.session.status as ReturnType<typeof vi.fn>;
-    for (const call of statusMock.mock.calls) {
-      expect(call[0]).toEqual({ query: { directory: process.cwd() } });
-    }
-  });
-
-  it("should pass custom directory to status() query", async () => {
-    const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-      ],
-    });
-
-    await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-      directory: "/custom/project/dir",
-    });
-
-    const statusMock = client.session.status as ReturnType<typeof vi.fn>;
-    for (const call of statusMock.mock.calls) {
-      expect(call[0]).toEqual({ query: { directory: "/custom/project/dir" } });
-    }
-  });
-
-  it("should log diagnostic info on first successful poll when verbose", async () => {
-    const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "busy" }, "other-session": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-        { data: { "session-1": { type: "idle" } } },
-      ],
-    });
-    const verbose = vi.fn();
-
-    await pollForIdle(client, "session-1", {
-      pollIntervalMs: 1,
-      maxTimeoutMs: 5000,
-      verbose,
-    });
-
-    const calls = verbose.mock.calls.map((c) => c[0] as string);
-    const diagnosticCall = calls.find((c) => c.includes("First status poll"));
-    expect(diagnosticCall).toBeDefined();
-    expect(diagnosticCall).toContain("session-1");
-    expect(diagnosticCall).toContain("has our session=true");
+    tracker.stop();
   });
 });
 
@@ -450,14 +529,15 @@ describe("extractFilesFromToolHistory", () => {
 // ── promptAndWait ────────────────────────────────────────────────────────
 
 describe("promptAndWait", () => {
-  it("should call promptAsync, poll for idle, then read messages", async () => {
+  it("should call promptAsync, tracker.track, then read messages", async () => {
     const client = makeClient();
+    const tracker = makeTracker();
 
     const result = await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "Generate docs" }],
-      { pollIntervalMs: 1, maxTimeoutMs: 5000 },
+      { tracker, label: "test-label" },
     );
 
     // promptAsync was called
@@ -466,8 +546,8 @@ describe("promptAndWait", () => {
     expect(promptCall.path.id).toBe("session-1");
     expect(promptCall.body.parts[0].text).toBe("Generate docs");
 
-    // status was polled
-    expect(client.session.status).toHaveBeenCalled();
+    // tracker.track was called with session ID and label
+    expect(tracker.track).toHaveBeenCalledWith("session-1", "test-label");
 
     // messages were read
     expect(client.session.messages).toHaveBeenCalledWith({ path: { id: "session-1" } });
@@ -480,12 +560,13 @@ describe("promptAndWait", () => {
 
   it("should pass agent option to promptAsync", async () => {
     const client = makeClient();
+    const tracker = makeTracker();
 
     await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { agent: "hemline-doc", pollIntervalMs: 1, maxTimeoutMs: 5000 },
+      { agent: "hemline-doc", tracker },
     );
 
     const promptCall = (client.session.promptAsync as ReturnType<typeof vi.fn>).mock.calls[0]![0];
@@ -496,12 +577,10 @@ describe("promptAndWait", () => {
     const client = makeClient({
       promptAsyncResult: { data: undefined, error: "Bad request" },
     });
+    const tracker = makeTracker();
 
     await expect(
-      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], {
-        pollIntervalMs: 1,
-        maxTimeoutMs: 5000,
-      }),
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
     ).rejects.toThrow("Prompt rejected");
   });
 
@@ -509,12 +588,10 @@ describe("promptAndWait", () => {
     const client = makeClient({
       promptAsyncError: new Error("Network failure"),
     });
+    const tracker = makeTracker();
 
     await expect(
-      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], {
-        pollIntervalMs: 1,
-        maxTimeoutMs: 5000,
-      }),
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
     ).rejects.toThrow("Network failure");
   });
 
@@ -522,12 +599,10 @@ describe("promptAndWait", () => {
     const client = makeClient({
       promptAsyncResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
     });
+    const tracker = makeTracker();
 
     await expect(
-      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], {
-        pollIntervalMs: 1,
-        maxTimeoutMs: 5000,
-      }),
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -535,12 +610,10 @@ describe("promptAndWait", () => {
     const client = makeClient({
       promptAsyncError: { status: 403, message: "Forbidden" },
     });
+    const tracker = makeTracker();
 
     await expect(
-      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], {
-        pollIntervalMs: 1,
-        maxTimeoutMs: 5000,
-      }),
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
     ).rejects.toThrow(AuthExpiredError);
   });
 
@@ -553,12 +626,13 @@ describe("promptAndWait", () => {
         error: undefined,
       },
     });
+    const tracker = makeTracker();
 
     const result = await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { pollIntervalMs: 1, maxTimeoutMs: 5000 },
+      { tracker },
     );
 
     expect(result).toEqual([]);
@@ -568,24 +642,23 @@ describe("promptAndWait", () => {
     const client = makeClient({
       messagesError: { status: 401, message: "Unauthorized" },
     });
+    const tracker = makeTracker();
 
     await expect(
-      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], {
-        pollIntervalMs: 1,
-        maxTimeoutMs: 5000,
-      }),
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
     ).rejects.toThrow(AuthExpiredError);
   });
 
   it("should call verbose callback during the flow", async () => {
     const client = makeClient();
+    const tracker = makeTracker();
     const verbose = vi.fn();
 
     await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { verbose, pollIntervalMs: 1, maxTimeoutMs: 5000 },
+      { verbose, tracker },
     );
 
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -596,11 +669,7 @@ describe("promptAndWait", () => {
   // ── Timeout recovery ──────────────────────────────────────────────────
 
   it("should recover files from tool history on timeout", async () => {
-    // Status always returns busy → timeout
     const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "busy" } } },
-      ],
       messagesResult: {
         data: [
           {
@@ -614,13 +683,14 @@ describe("promptAndWait", () => {
         error: undefined,
       },
     });
+    const tracker = makeTracker({ trackResult: "timeout" });
     const verbose = vi.fn();
 
     const result = await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { verbose, pollIntervalMs: 1, maxTimeoutMs: 10 },
+      { verbose, tracker },
     );
 
     // Should return a synthetic text part with recovered file paths
@@ -637,9 +707,6 @@ describe("promptAndWait", () => {
 
   it("should return response parts on timeout when no files recovered from tool history", async () => {
     const client = makeClient({
-      statusResults: [
-        { data: { "session-1": { type: "busy" } } },
-      ],
       messagesResult: {
         data: [
           {
@@ -652,13 +719,14 @@ describe("promptAndWait", () => {
         error: undefined,
       },
     });
+    const tracker = makeTracker({ trackResult: "timeout" });
     const verbose = vi.fn();
 
     const result = await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { verbose, pollIntervalMs: 1, maxTimeoutMs: 10 },
+      { verbose, tracker },
     );
 
     // Should return the existing response parts (even though timed out)
@@ -668,24 +736,6 @@ describe("promptAndWait", () => {
 
     const calls = verbose.mock.calls.map((c) => c[0] as string);
     expect(calls.some((c) => c.includes("No files recovered"))).toBe(true);
-  });
-
-  it("should thread directory option to pollForIdle / status()", async () => {
-    const client = makeClient();
-
-    await promptAndWait(
-      client,
-      "session-1",
-      [{ type: "text", text: "test" }],
-      { pollIntervalMs: 1, maxTimeoutMs: 5000, directory: "/my/project" },
-    );
-
-    // status() should have been called with the directory
-    const statusMock = client.session.status as ReturnType<typeof vi.fn>;
-    expect(statusMock).toHaveBeenCalled();
-    for (const call of statusMock.mock.calls) {
-      expect(call[0]).toEqual({ query: { directory: "/my/project" } });
-    }
   });
 
   it("should find the last assistant message (not first)", async () => {
@@ -708,12 +758,13 @@ describe("promptAndWait", () => {
         error: undefined,
       },
     });
+    const tracker = makeTracker();
 
     const result = await promptAndWait(
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { pollIntervalMs: 1, maxTimeoutMs: 5000 },
+      { tracker },
     );
 
     expect(result).toEqual([

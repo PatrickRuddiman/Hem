@@ -5,10 +5,13 @@
  * Reviews all written documentation files, restructures/renames/deduplicates
  * for consistency.
  *
- * Architecture (v2):
+ * Architecture (v3 — parallel workers with broadcast):
  *   - Absorbs the old DeduplicationAgent's responsibility.
- *   - Reads all generated docs from disk.
- *   - Renames, moves, merges, or deletes files as needed.
+ *   - For large file sets (>8 files), splits work across N parallel workers.
+ *   - Workers communicate via an MCP broadcast tool + prompt injection.
+ *   - The orchestrator intercepts broadcast tool calls via SSE and relays
+ *     messages to all peer workers + their active subagents.
+ *   - For small file sets (≤8 files), falls back to the single-agent path.
  *   - Returns an `AgentManifest` listing the final set of files.
  */
 
@@ -20,10 +23,25 @@ import {
 } from "../session.js";
 import type { AgentManifest } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { ArbiterAgent } from "./arbiter-agent.js";
+
+// ── Constants ───────────────────────────────────────────────────────────
+
+/** File count threshold: use parallel workers above this, single agent below. */
+export const PARALLEL_THRESHOLD = 8;
+
+/** Maximum number of parallel org workers. */
+export const MAX_WORKERS = 4;
+
+/**
+ * MCP tool name as it appears in SSE events.
+ * Format: "{mcp-server-name}_{tool-name}"
+ */
+export const BROADCAST_TOOL_NAME = "hemline-broadcast_broadcast";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
-/** Parameters for the organization agent prompt. */
+/** Parameters for the single-agent organization prompt. */
 export interface OrgPromptParams {
   /** Project name. */
   projectName: string;
@@ -31,6 +49,28 @@ export interface OrgPromptParams {
   destinationPath: string;
   /** Relative paths of all generated documentation files. */
   allDocFiles: string[];
+}
+
+/** Parameters for a parallel org worker prompt. */
+export interface OrgWorkerPromptParams {
+  /** Project name. */
+  projectName: string;
+  /** Absolute path to the destination directory. */
+  destinationPath: string;
+  /** Files assigned to THIS worker (relative paths). */
+  assignedFiles: string[];
+  /** ALL documentation files across all workers (for cross-reference awareness). */
+  allDocFiles: string[];
+  /** Label for this worker, e.g. "org-worker-1". */
+  workerLabel: string;
+  /** Total number of parallel workers. */
+  totalWorkers: number;
+}
+
+/** A single worker assignment: label → file list. */
+export interface WorkerAssignment {
+  label: string;
+  files: string[];
 }
 
 // ── Agent ───────────────────────────────────────────────────────────────
@@ -49,6 +89,7 @@ export class OrganizationAgent {
 
   /**
    * Run the organization pass over all generated documentation.
+   * Automatically selects single-agent or parallel mode based on file count.
    *
    * @param params  - Organization parameters including file paths.
    * @param verbose - Optional logging callback (writes to stderr).
@@ -56,6 +97,20 @@ export class OrganizationAgent {
    * @throws If session creation or prompting fails.
    */
   async run(
+    params: OrgPromptParams,
+    verbose?: (msg: string) => void,
+  ): Promise<AgentManifest> {
+    if (params.allDocFiles.length > PARALLEL_THRESHOLD) {
+      return this.runParallel(params, verbose);
+    }
+    return this.runSingle(params, verbose);
+  }
+
+  /**
+   * Single-agent organization pass (original behavior).
+   * Used when file count is ≤ PARALLEL_THRESHOLD.
+   */
+  async runSingle(
     params: OrgPromptParams,
     verbose?: (msg: string) => void,
   ): Promise<AgentManifest> {
@@ -120,7 +175,322 @@ export class OrganizationAgent {
   }
 
   /**
-   * Builds the organization prompt.
+   * Parallel organization pass using multiple workers with an arbiter.
+   *
+   * 1. Assigns files to workers via round-robin.
+   * 2. Subscribes to SSE events for broadcast interception.
+   * 3. Creates an arbiter session (long-lived coordinator).
+   * 4. Creates N worker sessions in parallel.
+   * 5. Relays broadcast messages to all peers + arbiter (excluding sender)
+   *    and their active subagents via promptAsync.
+   * 6. Waits for all workers to complete.
+   * 7. Sends a final prompt to the arbiter so it can wrap up.
+   * 8. Merges manifests from all workers.
+   */
+  async runParallel(
+    params: OrgPromptParams,
+    verbose?: (msg: string) => void,
+  ): Promise<AgentManifest> {
+    const tag = "org-parallel";
+    const { projectName, destinationPath, allDocFiles } = params;
+
+    // 1. Assign files to workers (round-robin)
+    const assignments = assignFilesToWorkers(allDocFiles, MAX_WORKERS);
+
+    if (verbose) {
+      verbose(`[${tag}] Splitting ${allDocFiles.length} files across ${assignments.length} workers + 1 arbiter`);
+      for (const a of assignments) {
+        verbose(`[${tag}]   ${a.label}: ${a.files.length} files`);
+      }
+    }
+
+    // 2. Track all sessions: sessionId → label (workers + arbiter)
+    const allSessions = new Map<string, string>();
+    // Track which sessions are workers (for manifest merging — excludes arbiter)
+    const workerSessionIds = new Set<string>();
+    // Track parent→child session relationships: childSessionId → parentSessionId
+    const childSessions = new Map<string, string>();
+    // 3. Subscribe to SSE events for broadcast interception
+    let sseStream: AsyncGenerator<unknown, void, unknown> | null = null;
+    let sseLoopDone = false;
+
+    const startSseRelay = async (): Promise<void> => {
+      try {
+        const subscribeResult = await this.client.event.subscribe();
+        sseStream = subscribeResult.stream as AsyncGenerator<unknown, void, unknown>;
+      } catch (err: unknown) {
+        if (verbose) {
+          verbose(`[${tag}] ⚠ Failed to subscribe to SSE events: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        return;
+      }
+
+      if (verbose) {
+        verbose(`[${tag}] SSE relay started`);
+      }
+
+      try {
+        for await (const rawEvent of sseStream) {
+          if (sseLoopDone) break;
+
+          const event = rawEvent as { type?: string; properties?: Record<string, unknown> };
+          if (!event.type || !event.properties) continue;
+
+          if (event.type === "message.part.updated") {
+            const part = event.properties.part as {
+              type?: string;
+              sessionID?: string;
+              tool?: string;
+              state?: { status?: string; input?: Record<string, unknown> };
+            } | undefined;
+
+            if (!part || part.type !== "tool") continue;
+
+            // ── Detect broadcast tool calls ──────────────────────
+            if (
+              part.tool === BROADCAST_TOOL_NAME &&
+              part.state?.status === "running" &&
+              part.sessionID &&
+              part.state.input
+            ) {
+              const message = part.state.input.message as string | undefined;
+              const senderSessionId = part.sessionID;
+              const senderLabel = allSessions.get(senderSessionId);
+
+              if (message && senderLabel) {
+                if (verbose) {
+                  verbose(`[${tag}] 📢 Broadcast from ${senderLabel}: ${message}`);
+                }
+
+                // Relay to all peers + their subagents (excluding sender)
+                const relayText = `Message from ${senderLabel}: ${message}`;
+                const relayTargets: Array<{ id: string; label: string }> = [];
+
+                for (const [sessionId, label] of allSessions) {
+                  if (sessionId === senderSessionId) continue;
+                  relayTargets.push({ id: sessionId, label });
+
+                  // Also include this session's active subagents
+                  for (const [childId, parentId] of childSessions) {
+                    if (parentId === sessionId) {
+                      relayTargets.push({ id: childId, label: `${label}/subagent` });
+                    }
+                  }
+                }
+
+                // Fire all relay prompts concurrently (fire-and-forget)
+                const relayPromises = relayTargets.map(async (target) => {
+                  try {
+                    await this.client.session.promptAsync({
+                      path: { id: target.id },
+                      body: {
+                        parts: [{ type: "text" as const, text: relayText }],
+                      },
+                    });
+                    if (verbose) {
+                      verbose(`[${tag}]   → Relayed to ${target.label} (${target.id.slice(0, 8)}…)`);
+                    }
+                  } catch (err: unknown) {
+                    if (verbose) {
+                      verbose(`[${tag}]   ✗ Relay to ${target.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+                    }
+                  }
+                });
+
+                // Don't await — let relays happen async while SSE loop continues
+                void Promise.allSettled(relayPromises);
+              }
+            }
+          }
+
+          // ── Track child sessions via session.created events ────
+          if (event.type === "session.created") {
+            const props = event.properties as {
+              session?: { id?: string; parentID?: string };
+            };
+            if (props.session?.id && props.session.parentID) {
+              const parentId = props.session.parentID;
+              // Only track if the parent is one of our sessions (worker or arbiter)
+              if (allSessions.has(parentId)) {
+                childSessions.set(props.session.id, parentId);
+                if (verbose) {
+                  const parentLabel = allSessions.get(parentId);
+                  verbose(`[${tag}] · Subagent ${props.session.id.slice(0, 8)}… spawned by ${parentLabel}`);
+                }
+              }
+              // Also check if parent is itself a tracked child (nested subagents)
+              else if (childSessions.has(parentId)) {
+                const rootParent = childSessions.get(parentId)!;
+                childSessions.set(props.session.id, rootParent);
+                if (verbose) {
+                  const rootLabel = allSessions.get(rootParent);
+                  verbose(`[${tag}] · Nested subagent ${props.session.id.slice(0, 8)}… (root: ${rootLabel})`);
+                }
+              }
+            }
+          }
+        }
+      } catch (err: unknown) {
+        // SSE stream can error when the server shuts down or on network issues.
+        // This is expected during cleanup — only log if we're still running.
+        if (!sseLoopDone && verbose) {
+          verbose(`[${tag}] ⚠ SSE stream error: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    };
+
+    // Start SSE relay in background (don't await — runs concurrently)
+    const sseRelayPromise = startSseRelay();
+
+    try {
+      // 4. Create arbiter session (long-lived coordinator) via ArbiterAgent
+      const arbiter = new ArbiterAgent(this.client, this.tracker);
+      const { sessionId: arbiterSessionId } = await arbiter.run(
+        {
+          projectName,
+          destinationPath,
+          allDocFiles,
+          workerLabels: assignments.map((a) => a.label),
+          totalWorkers: assignments.length,
+        },
+        verbose,
+      );
+      allSessions.set(arbiterSessionId, "arbiter");
+
+      // 5. Create worker sessions and send prompts concurrently
+      const workerPromises = assignments.map(async (assignment) => {
+        const prompt = OrganizationAgent.buildWorkerPrompt({
+          projectName,
+          destinationPath,
+          assignedFiles: assignment.files,
+          allDocFiles,
+          workerLabel: assignment.label,
+          totalWorkers: assignments.length,
+        });
+
+        if (verbose) {
+          verbose(`[${tag}] ${assignment.label}: prompt ${prompt.length.toLocaleString()} chars`);
+        }
+
+        // Create session
+        let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
+        try {
+          createResult = await this.client.session.create({
+            body: { title: `hemline: ${assignment.label}` },
+          });
+        } catch (err: unknown) {
+          if (isAuthExpired(err)) {
+            throw new AuthExpiredError("the configured provider", err);
+          }
+          throw err;
+        }
+
+        if (createResult.error || !createResult.data) {
+          if (isAuthExpired(createResult.error)) {
+            throw new AuthExpiredError(
+              "the configured provider",
+              createResult.error,
+            );
+          }
+          throw new Error(
+            `Failed to create session for ${assignment.label}: ${String(createResult.error ?? "unknown error")}`,
+          );
+        }
+
+        const sessionId = createResult.data.id;
+        allSessions.set(sessionId, assignment.label);
+        workerSessionIds.add(sessionId);
+
+        if (verbose) {
+          verbose(`[${tag}] ${assignment.label}: session ${sessionId}`);
+        }
+
+        // Send prompt and wait for completion
+        const responseParts = await promptAndWait(
+          this.client,
+          sessionId,
+          [{ type: "text" as const, text: prompt }],
+          {
+            verbose,
+            agent: "hemline-org",
+            tracker: this.tracker,
+            label: assignment.label,
+          },
+        );
+
+        return extractFilesWritten(responseParts);
+      });
+
+      // 6. Wait for all workers to complete
+      const results = await Promise.allSettled(workerPromises);
+
+      // 7. Check for auth errors first
+      for (const result of results) {
+        if (
+          result.status === "rejected" &&
+          result.reason instanceof AuthExpiredError
+        ) {
+          throw result.reason;
+        }
+      }
+
+      // 8. Signal the arbiter that all workers are done
+      await arbiter.wrapUp(arbiterSessionId, verbose);
+
+      // 9. Merge manifests from all workers (arbiter excluded — it doesn't edit files)
+      const mergedFiles: string[] = [];
+      const warnings: string[] = [];
+
+      for (let i = 0; i < results.length; i++) {
+        const result = results[i]!;
+        const label = assignments[i]!.label;
+
+        if (result.status === "fulfilled") {
+          mergedFiles.push(...result.value.filesWritten);
+          if (verbose) {
+            verbose(
+              `[${tag}] ${label}: reported ${result.value.filesWritten.length} file(s)`,
+            );
+          }
+        } else {
+          const msg = result.reason instanceof Error
+            ? result.reason.message
+            : String(result.reason);
+          warnings.push(`${label} failed: ${msg}`);
+          if (verbose) {
+            verbose(`[${tag}] ✗ ${label} failed: ${msg}`);
+          }
+          // Fall back: include the worker's original assigned files in the manifest
+          mergedFiles.push(...assignments[i]!.files);
+        }
+      }
+
+      if (warnings.length > 0 && verbose) {
+        verbose(`[${tag}] ⚠ ${warnings.length} worker(s) failed; using original file lists as fallback`);
+      }
+
+      // Deduplicate (in case workers report overlapping files)
+      const uniqueFiles = [...new Set(mergedFiles)];
+
+      if (verbose) {
+        verbose(`[${tag}] ✓ Merged manifest: ${uniqueFiles.length} file(s)`);
+      }
+
+      return { filesWritten: uniqueFiles };
+    } finally {
+      // 10. Stop the SSE relay loop
+      sseLoopDone = true;
+      // The SSE stream will naturally close when the server shuts down,
+      // but we set the flag so any in-flight iterations exit cleanly.
+      await Promise.race([
+        sseRelayPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, 1000)),
+      ]);
+    }
+  }
+
+  /**
+   * Builds the single-agent organization prompt (original behavior).
    */
   static buildPrompt(params: OrgPromptParams): string {
     const { projectName, destinationPath, allDocFiles } = params;
@@ -157,8 +527,9 @@ export class OrganizationAgent {
       "",
       "Read ALL the documentation files listed above, then:",
       "",
-      "1. **Deduplicate**: If multiple files cover the same topic, merge them into a",
-      "   single canonical file. Delete or replace duplicates with redirect notes.",
+      "1. **Deduplicate**: If multiple files cover the same topic, merge ALL content",
+      "   into a single canonical file. **Delete the duplicate entirely.** Do NOT",
+      "   leave redirect stubs, 'see also' pages, or slim placeholder files.",
       "",
       "2. **Consistent naming**: Ensure all filenames use kebab-case and are descriptive.",
       "   Rename files if needed (create new file, delete old).",
@@ -197,4 +568,218 @@ export class OrganizationAgent {
 
     return parts.join("\n");
   }
+
+  /**
+   * Builds the prompt for a parallel org worker.
+   *
+   * Each worker gets:
+   *   - A scoped identity (e.g. "org-worker-1 of 3")
+   *   - Its assigned file subset
+   *   - The full file list for cross-reference awareness
+   *   - Instructions for using the broadcast tool
+   *   - Scoped task list (only edit YOUR files)
+   */
+  static buildWorkerPrompt(params: OrgWorkerPromptParams): string {
+    const {
+      projectName,
+      destinationPath,
+      assignedFiles,
+      allDocFiles,
+      workerLabel,
+      totalWorkers,
+    } = params;
+    const parts: string[] = [];
+
+    // ── Role section ──────────────────────────────────────────────────
+    parts.push(
+      `You are **${workerLabel}**, a documentation organization agent. Your job is to`,
+      `review your assigned subset of generated documentation files for **${projectName}**`,
+      `and ensure they are well-organized, consistent, and free of duplication.`,
+      "",
+      `You are one of ${totalWorkers} workers running in parallel. Each worker owns a`,
+      `specific set of files. You coordinate with other workers via the broadcast tool.`,
+      "",
+      `**You edit files directly using the edit tool.** Do NOT return Markdown content`,
+      `in your response text. After making changes, return a JSON manifest.`,
+      "",
+    );
+
+    // ── Destination directory ─────────────────────────────────────────
+    parts.push(
+      "## Destination directory",
+      "",
+      `All documentation files are in: \`${destinationPath}\``,
+      "",
+    );
+
+    // ── Assigned files ────────────────────────────────────────────────
+    parts.push(
+      "## Your assigned files",
+      "",
+      "You are responsible for organizing these files:",
+      "",
+    );
+    for (const file of assignedFiles) {
+      parts.push(`- \`${destinationPath}/${file}\``);
+    }
+    parts.push("");
+
+    // ── All files (for cross-reference awareness) ─────────────────────
+    if (allDocFiles.length > assignedFiles.length) {
+      parts.push(
+        "## All documentation files (for reference)",
+        "",
+        "Other workers are handling these files. You may read them for context",
+        "but do NOT edit files outside your assigned list.",
+        "",
+      );
+      const otherFiles = allDocFiles.filter((f) => !assignedFiles.includes(f));
+      for (const file of otherFiles) {
+        parts.push(`- \`${destinationPath}/${file}\``);
+      }
+      parts.push("");
+    }
+
+    // ── Tasks (scoped) ────────────────────────────────────────────────
+    parts.push(
+      "## Your tasks",
+      "",
+      "Read ALL of your assigned documentation files, then:",
+      "",
+      "1. **Deduplicate**: If files in YOUR subset cover the same topic, merge ALL",
+      "   content into one canonical file and **delete the duplicate entirely**.",
+      "   Do NOT create redirect stubs, 'see also' pages, or slim placeholder",
+      "   files — the duplicate must be fully removed. If you spot a duplicate",
+      "   that spans another worker's files, broadcast a SUGGESTION — the arbiter",
+      "   will decide how to handle it.",
+      "",
+      "2. **Consistent naming**: Ensure your files use kebab-case. If you rename a",
+      "   file, broadcast the rename immediately.",
+      "",
+      "3. **Consistent structure**: Ensure your files follow a consistent heading",
+      "   hierarchy and section ordering.",
+      "",
+      "4. **Directory organization**: Organize your files logically. The ONLY hard",
+      "   rule: troubleshooting guides MUST remain in the `tsgs/` subdirectory.",
+      "   If you move files, broadcast the move.",
+      "",
+      "5. **Fix broken links**: Update internal links in your files. If another",
+      "   worker or the arbiter broadcasts a rename or deletion, update any",
+      "   references in your files.",
+      "",
+      "If your files are already well-organized, make no changes.",
+      "",
+    );
+
+    // ── Coordination section ──────────────────────────────────────────
+    parts.push(
+      "## Coordination with other workers and the arbiter",
+      "",
+      "You can communicate using the **broadcast** tool. An **arbiter** agent is",
+      "running alongside all workers. The arbiter receives all broadcasts and",
+      "issues DECISION messages to coordinate cross-subset work.",
+      "",
+      "### When to broadcast",
+      "",
+      "Broadcast whenever you make a change that could affect other workers' files:",
+      "",
+      '- **File renames/moves**:',
+      '  `broadcast({ message: "RENAMED: auth/overview.md → auth/authentication-overview.md (kebab-case alignment)" })`',
+      "",
+      '- **File deletions (dedup merges)**:',
+      '  `broadcast({ message: "DELETED: auth/api-keys.md (merged into auth/authentication-overview.md)" })`',
+      "",
+      '- **Structural conventions**:',
+      '  `broadcast({ message: "CONVENTION: All API reference docs moved under api/ subdirectory" })`',
+      "",
+      '- **Suggestions for cross-subset issues** (the arbiter will act on these):',
+      '  `broadcast({ message: "SUGGESTION: auth/api-keys.md and api/authentication.md look like duplicates" })`',
+      "",
+      '- **Acknowledgements** (only when you actually took action):',
+      '  `broadcast({ message: "ACK: Updated 3 links to auth/authentication-overview.md" })`',
+      "",
+      "### When you receive messages",
+      "",
+      "Messages appear as user messages prefixed with the sender's label.",
+      "",
+      "- **From other workers** (RENAMED, DELETED, CONVENTION): If a file you",
+      "  link to was renamed or deleted, update your references. If a convention",
+      "  was established, follow it for consistency.",
+      "",
+      "- **From the arbiter** (DECISION): When you receive a `DECISION: @your-label`",
+      "  message, you **MUST** execute the instruction. The arbiter decides how to",
+      "  resolve cross-subset issues. After executing, broadcast an ACK describing",
+      "  what you did.",
+      "",
+      "### Rules",
+      "",
+      "- Only reorganize files in YOUR assigned list. For cross-subset issues,",
+      "  broadcast a SUGGESTION and let the arbiter decide.",
+      "- Do NOT ACK messages you cannot act on. Only ACK when you actually",
+      "  edited files or updated links. No \"noted\" or \"not my files\" messages.",
+      "- Do NOT broadcast progress updates, questions, or file contents.",
+      "- Keep messages short and actionable.",
+      "",
+    );
+
+    // ── Output format ─────────────────────────────────────────────────
+    parts.push(
+      "## Output format",
+      "",
+      "After making changes (including any changes requested by the arbiter),",
+      "respond with ONLY a JSON manifest listing the final state of YOUR",
+      "assigned files (including unchanged ones):",
+      "",
+      "```json",
+      `{ "filesWritten": ["auth/overview.md", "auth/oauth-flow.md"] }`,
+      "```",
+      "",
+      "- Paths relative to the destination directory",
+      "- List ALL files in your subset that still exist (not just changed ones)",
+      "- If you deleted a file, omit it from the manifest",
+    );
+
+    return parts.join("\n");
+  }
+
+}
+
+// ── File Assignment ─────────────────────────────────────────────────────
+
+/**
+ * Assigns documentation files to workers using round-robin distribution.
+ *
+ * Files are sorted alphabetically first so that files in the same
+ * directory tend to land on adjacent workers, preserving some locality.
+ * Then they are dealt out in order: file 0 → worker 1, file 1 → worker 2,
+ * …, wrapping around. This guarantees perfectly balanced workloads (±1 file).
+ *
+ * @param files      - Relative file paths (e.g. "auth/overview.md").
+ * @param maxWorkers - Maximum number of workers to create.
+ * @returns An array of worker assignments, each with a label and file list.
+ */
+export function assignFilesToWorkers(
+  files: string[],
+  maxWorkers: number,
+): WorkerAssignment[] {
+  if (files.length === 0) return [];
+
+  const numWorkers = Math.min(maxWorkers, files.length);
+
+  if (numWorkers <= 1) {
+    return [{ label: "org-worker-1", files: [...files] }];
+  }
+
+  const sorted = [...files].sort();
+
+  const workers: WorkerAssignment[] = [];
+  for (let i = 0; i < numWorkers; i++) {
+    workers.push({ label: `org-worker-${i + 1}`, files: [] });
+  }
+
+  for (let i = 0; i < sorted.length; i++) {
+    workers[i % numWorkers]!.files.push(sorted[i]!);
+  }
+
+  return workers;
 }

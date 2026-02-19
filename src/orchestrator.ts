@@ -18,7 +18,8 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { resolve, join } from "node:path";
+import { resolve, join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import pLimit from "p-limit";
 import fg from "fast-glob";
 import type {
@@ -136,12 +137,30 @@ export async function createOrchestrator(
     external_directory: "allow" as const,
   };
 
+  // Resolve the path to the compiled broadcast MCP server script.
+  // At runtime, this file lives at dist/orchestrator.js, so the broadcast
+  // script is at dist/broadcast-mcp.js in the same directory.
+  const thisDir = dirname(fileURLToPath(import.meta.url));
+  const broadcastMcpPath = join(thisDir, "broadcast-mcp.js");
+
   try {
     const port = await findPort();
     const { client, server } = await factory({
       port,
       config: {
         ...(modelString != null && { model: modelString }),
+        /*
+         * Register the broadcast MCP server for inter-agent communication.
+         * Org workers call the `broadcast` tool to relay messages to peers.
+         * The orchestrator intercepts these calls via SSE and routes them.
+         */
+        mcp: {
+          "hemline-broadcast": {
+            type: "local" as const,
+            command: ["node", broadcastMcpPath],
+            enabled: true,
+          },
+        },
         /*
          * Safety: Global baseline denies all permissions. Per-agent overrides
          * (below) grant narrowly-scoped access. Any agent name not listed
