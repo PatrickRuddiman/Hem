@@ -71,6 +71,7 @@ import {
   writeArchitectureOverview,
   scanDocFiles,
   ensureDestinationDir,
+  removeEmptyDirs,
 } from "./output.js";
 
 // ── Version ────────────────────────────────────────────────────────────
@@ -106,6 +107,7 @@ export interface Dependencies {
   writeArchitectureOverview: typeof writeArchitectureOverview;
   scanDocFiles: typeof scanDocFiles;
   ensureDestinationDir: typeof ensureDestinationDir;
+  removeEmptyDirs: typeof removeEmptyDirs;
 }
 
 /** Default (production) dependency bag. */
@@ -131,6 +133,7 @@ export const defaultDeps: Dependencies = {
   writeArchitectureOverview,
   scanDocFiles,
   ensureDestinationDir,
+  removeEmptyDirs,
 };
 
 // ── Handlers ───────────────────────────────────────────────────────────
@@ -460,7 +463,7 @@ export async function handleGenerate(
         updateState({ phase: "organization" });
 
         const orgAgent = new OrganizationAgent(orchestrator.client as any, tracker);
-        const orgResult = await orgAgent.run(
+        await orgAgent.run(
           {
             projectName,
             destinationPath: absoluteDestination,
@@ -469,10 +472,9 @@ export async function handleGenerate(
           verboseLog,
         );
 
-        // Update the file list with the org agent's result
-        if (orgResult.filesWritten.length > 0) {
-          allDocFiles = orgResult.filesWritten;
-        }
+        // Re-scan disk to discover what files exist after organization
+        allDocFiles = await deps.scanDocFiles(absoluteDestination);
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
       } catch (orgError: unknown) {
         if (orgError instanceof AuthExpiredError) {
           throw orgError;
@@ -489,7 +491,7 @@ export async function handleGenerate(
         updateState({ phase: "crossref" });
 
         const xrefAgent = new CrossRefAgent(orchestrator.client as any, tracker);
-        const xrefResult = await xrefAgent.run(
+        await xrefAgent.run(
           {
             projectName,
             destinationPath: absoluteDestination,
@@ -498,9 +500,9 @@ export async function handleGenerate(
           verboseLog,
         );
 
-        if (xrefResult.filesWritten.length > 0) {
-          allDocFiles = xrefResult.filesWritten;
-        }
+        // Re-scan disk to discover what files exist after cross-referencing
+        allDocFiles = await deps.scanDocFiles(absoluteDestination);
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
       } catch (xrefError: unknown) {
         if (xrefError instanceof AuthExpiredError) {
           throw xrefError;
@@ -517,7 +519,7 @@ export async function handleGenerate(
         updateState({ phase: "architecture" });
 
         const archAgent = new ArchitectureAgent(orchestrator.client as any, tracker);
-        const archResult = await archAgent.run(
+        await archAgent.run(
           {
             projectName,
             sourceRoot: resolve(cliOptions.source),
@@ -533,9 +535,9 @@ export async function handleGenerate(
           verboseLog,
         );
 
-        if (archResult.filesWritten.length > 0) {
-          allDocFiles = [...allDocFiles, ...archResult.filesWritten];
-        }
+        // Re-scan disk to discover what files exist after architecture overview
+        allDocFiles = await deps.scanDocFiles(absoluteDestination);
+        allDocFiles = allDocFiles.filter(f => f !== "index.md");
       } catch (archErr: unknown) {
         if (archErr instanceof AuthExpiredError) {
           throw archErr;
@@ -570,6 +572,9 @@ export async function handleGenerate(
           updateState({ indexFiles });
         }
       }
+
+      // ── Step 10j: Remove empty directories left behind by agents ─────
+      await deps.removeEmptyDirs(absoluteDestination);
     } finally {
       tracker.stop();
       await orchestrator.shutdown();

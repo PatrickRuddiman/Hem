@@ -6,7 +6,6 @@ import type {
   ProgressState,
   ExplorationFindings,
   GenerationContext,
-  AgentManifest,
 } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import type { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
@@ -55,18 +54,8 @@ export function makeCLIOptions(overrides?: Partial<CLIOptions>): CLIOptions {
 }
 
 /**
- * Create a mock AgentManifest for a successful doc agent run on a group.
- * Uses the group id as both the subdirectory and filename (agent-chosen structure).
- */
-export function makeSuccessfulManifest(group: FileGroup): AgentManifest {
-  return {
-    filesWritten: [`${group.id}/${group.id}.md`],
-  };
-}
-
-/**
- * Create a mock DocumentationAgent whose `run` method returns a predefined
- * manifest for each group. Optionally makes specific group IDs fail.
+ * Create a mock DocumentationAgent whose `run` method returns void.
+ * Optionally makes specific group IDs fail.
  */
 export function makeMockAgent(options?: {
   failGroupIds?: string[];
@@ -75,11 +64,10 @@ export function makeMockAgent(options?: {
     async (
       group: FileGroup,
       _context: GenerationContext,
-    ): Promise<AgentManifest> => {
+    ): Promise<void> => {
       if (options?.failGroupIds?.includes(group.id)) {
         throw new Error(`Session failed for "${group.id}"`);
       }
-      return makeSuccessfulManifest(group);
     },
   );
   return { run: runFn } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };

@@ -41,8 +41,11 @@ function makeArbiterParams(overrides?: Partial<ArbiterPromptParams>): ArbiterPro
       "user/overview.md",
       "api/endpoints.md",
     ],
-    workerLabels: overrides?.workerLabels ?? ["org-worker-1", "org-worker-2", "org-worker-3"],
-    totalWorkers: overrides?.totalWorkers ?? 3,
+    workerAssignments: overrides?.workerAssignments ?? [
+      { label: "org-worker-1", files: ["auth/overview.md"] },
+      { label: "org-worker-2", files: ["user/overview.md"] },
+      { label: "org-worker-3", files: ["api/endpoints.md"] },
+    ],
   };
 }
 
@@ -121,8 +124,10 @@ describe("ArbiterAgent", () => {
 
     it("should list all worker labels", () => {
       const params = makeArbiterParams({
-        workerLabels: ["org-worker-1", "org-worker-2"],
-        totalWorkers: 2,
+        workerAssignments: [
+          { label: "org-worker-1", files: ["auth/overview.md"] },
+          { label: "org-worker-2", files: ["user/overview.md"] },
+        ],
       });
 
       const prompt = ArbiterAgent.buildPrompt(params);
@@ -149,6 +154,33 @@ describe("ArbiterAgent", () => {
 
       expect(prompt).toContain("auth/overview.md");
       expect(prompt).toContain("user/profile.md");
+    });
+
+    it("should render per-worker file assignments", () => {
+      const params = makeArbiterParams({
+        workerAssignments: [
+          { label: "org-worker-1", files: ["auth/overview.md", "auth/api-keys.md"] },
+          { label: "org-worker-2", files: ["user/overview.md"] },
+        ],
+      });
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("Worker file assignments");
+      expect(prompt).toContain("### org-worker-1");
+      expect(prompt).toContain("### org-worker-2");
+      // Worker 1's files should be listed under worker 1
+      expect(prompt).toContain("auth/overview.md");
+      expect(prompt).toContain("auth/api-keys.md");
+      expect(prompt).toContain("user/overview.md");
+    });
+
+    it("per-worker section instructs targeting the file owner", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("target the worker that owns the affected file");
     });
 
     it("should describe message types (RENAMED, DELETED, CONVENTION, SUGGESTION, ACK)", () => {
@@ -197,6 +229,101 @@ describe("ArbiterAgent", () => {
 
       expect(prompt).toContain('"status": "complete"');
       expect(prompt).toContain("```json");
+    });
+
+    // ── Structured DECISION grammar (Phase 3) ──────────────────────────
+
+    it("should contain MERGE decision format with source INTO target syntax", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("MERGE");
+      expect(prompt).toContain("INTO");
+      // The example should show the full pattern
+      expect(prompt).toContain("DECISION: @org-worker-2 MERGE");
+      expect(prompt).toContain("INTO auth/authentication-overview.md");
+    });
+
+    it("should contain DELETE decision format", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("DECISION: @org-worker-2 DELETE");
+      expect(prompt).toContain("DELETE auth/api-keys.md");
+    });
+
+    it("should contain UPDATE-LINKS decision format", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("UPDATE-LINKS");
+      expect(prompt).toContain("DECISION: @org-worker-3 UPDATE-LINKS");
+    });
+
+    it("should contain free-form decision format", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("Free-form");
+      expect(prompt).toContain("doesn't fit the above patterns");
+    });
+
+    it("should state that orchestrator parses DECISIONs for sequencing", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("orchestrator parses these to sequence operations");
+    });
+
+    it("should instruct issuing MERGE before DELETE with orchestrator sequencing", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("issue the MERGE first, then the DELETE");
+      expect(prompt).toContain("orchestrator will automatically hold the DELETE until the MERGE");
+    });
+
+    it("should contain decision guidelines about two separate DECISION messages for duplicates", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("two separate");
+      expect(prompt).toContain("DECISION messages");
+      expect(prompt).toContain("CANONICAL file to merge content from the duplicate");
+    });
+
+    it("should mention UPDATE-LINKS in decision guidelines for rename/deletion link updates", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("UPDATE-LINKS DECISION to each affected worker");
+    });
+
+    it("should NOT contain stale 'manifest' references", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).not.toContain("manifest");
+      expect(prompt).not.toContain("filesWritten");
+    });
+
+    it("should describe RECALL mechanism", () => {
+      const params = makeArbiterParams();
+
+      const prompt = ArbiterAgent.buildPrompt(params);
+
+      expect(prompt).toContain("RECALL:");
+      expect(prompt).toContain("RECALL: @org-worker-2");
+      expect(prompt).toContain("spawn a **new** session");
     });
   });
 

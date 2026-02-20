@@ -8,19 +8,17 @@
  *
  * Architecture (v2):
  *   - The agent writes `architecture.md` directly via the edit tool.
- *   - Returns an `AgentManifest` listing files written.
+ *   - The pipeline discovers what was written by scanning disk afterward.
  *   - Reads existing generated docs from disk for context.
  *   - Runs as the last content agent in the pipeline (after org + xref).
  */
 
 import {
   promptAndWait,
-  extractFilesWritten,
   type SessionClient,
   type SessionTracker,
 } from "../session.js";
 import type {
-  AgentManifest,
   ExplorationFindings,
 } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -51,7 +49,8 @@ export interface ArchPromptParams {
  * An agent that uses an LLM to generate the architecture overview
  * document for a project's documentation.
  *
- * Writes `architecture.md` directly via the edit tool and returns a manifest.
+ * Writes `architecture.md` directly via the edit tool. The pipeline
+ * discovers what was written by scanning disk afterward.
  */
 export class ArchitectureAgent {
   constructor(
@@ -64,13 +63,12 @@ export class ArchitectureAgent {
    *
    * @param params  - All inputs needed for the architecture prompt.
    * @param verbose - Optional logging callback (writes to stderr).
-   * @returns An `AgentManifest` listing the files written.
-   * @throws If session creation, prompting, or response extraction fails.
+   * @throws If session creation or prompting fails.
    */
   async run(
     params: ArchPromptParams,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     const tag = "arch-agent";
 
     // 1. Build prompt
@@ -112,23 +110,16 @@ export class ArchitectureAgent {
     }
 
     // 3. Send prompt and wait for response — use hemline-arch agent
-    const responseParts = await promptAndWait(
+    await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
       { verbose, agent: "hemline-arch", tracker: this.tracker, label: "architecture" },
     );
 
-    // 4. Extract manifest from response
-    const manifest = extractFilesWritten(responseParts);
-
     if (verbose) {
-      verbose(
-        `[${tag}] Agent reported ${manifest.filesWritten.length} file(s): ${manifest.filesWritten.join(", ") || "(none)"}`,
-      );
+      verbose(`[${tag}] Agent completed`);
     }
-
-    return manifest;
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -157,7 +148,7 @@ export class ArchitectureAgent {
       "",
       `**You write files directly using the edit tool.** Do NOT return Markdown content`,
       `in your response text. Instead, use the edit tool to create \`architecture.md\``,
-      `in the destination directory. After writing, return a JSON manifest.`,
+      `in the destination directory. When you are done, stop.`,
       "",
     );
 
@@ -278,19 +269,12 @@ export class ArchitectureAgent {
       "",
     );
 
-    // 10. Output format — JSON manifest
-    parts.push("## Output format", "");
+    // 10. Done
+    parts.push("## When you are done", "");
     parts.push(
-      `After writing \`architecture.md\` using the edit tool, respond with ONLY`,
-      `a JSON manifest:`,
-      "",
-      "```json",
-      `{ "filesWritten": ["architecture.md"] }`,
-      "```",
-      "",
-      "Key rules:",
-      "- Write the file using the edit tool — do NOT return Markdown in your response",
-      "- The JSON manifest must be the ONLY content in your final response",
+      `After writing \`architecture.md\` using the edit tool, simply stop.`,
+      `Do NOT return a JSON manifest or any other structured output.`,
+      `The pipeline will scan the destination directory to discover what you wrote.`,
     );
 
     return parts.join("\n");

@@ -87,7 +87,6 @@ export function createMockResults(): GenerationResult[] {
   return [
     {
       groupId: "other",
-      filesWritten: ["features/other.md"],
       status: "generated",
       error: undefined,
     },
@@ -99,7 +98,6 @@ export function createMockResultsWithFailure(): GenerationResult[] {
   return [
     {
       groupId: "other",
-      filesWritten: [],
       status: "failed",
       error: "Generation timed out",
     },
@@ -167,6 +165,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     writeArchitectureOverview: vi.fn().mockResolvedValue(undefined),
     scanDocFiles: vi.fn().mockResolvedValue(["features/other.md"]),
     ensureDestinationDir: vi.fn().mockResolvedValue(undefined),
+    removeEmptyDirs: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 

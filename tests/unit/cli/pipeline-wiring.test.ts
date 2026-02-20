@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
 const { mockArchRun, mockOrgRun, mockXrefRun } = vi.hoisted(() => ({
-  mockArchRun: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }),
-  mockOrgRun: vi.fn().mockResolvedValue({ filesWritten: [] }),
-  mockXrefRun: vi.fn().mockResolvedValue({ filesWritten: [] }),
+  mockArchRun: vi.fn().mockResolvedValue(undefined),
+  mockOrgRun: vi.fn().mockResolvedValue(undefined),
+  mockXrefRun: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
@@ -44,9 +44,9 @@ vi.mock("../../../src/agents/grouping-agent.js", () => ({
 }));
 
 beforeEach(() => {
-  mockArchRun.mockReset().mockResolvedValue({ filesWritten: ["architecture.md"] });
-  mockOrgRun.mockReset().mockResolvedValue({ filesWritten: [] });
-  mockXrefRun.mockReset().mockResolvedValue({ filesWritten: [] });
+  mockArchRun.mockReset().mockResolvedValue(undefined);
+  mockOrgRun.mockReset().mockResolvedValue(undefined);
+  mockXrefRun.mockReset().mockResolvedValue(undefined);
 });
 
 import { handleGenerate, getExitCode } from "../../../src/index.js";
@@ -95,7 +95,6 @@ describe("CLI entry point — getExitCode", () => {
       ...createMockResults(),
       {
         groupId: "extra",
-        filesWritten: [],
         status: "failed",
         error: "something broke",
       },
@@ -165,20 +164,23 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         writeArchitectureOverview: vi.fn().mockImplementation(async () => {
           callOrder.push("writeArchitectureOverview");
         }),
+        removeEmptyDirs: vi.fn().mockImplementation(async () => {
+          callOrder.push("removeEmptyDirs");
+        }),
       });
 
       // Track agent runs via the module-level mocks
       mockOrgRun.mockImplementation(async () => {
         callOrder.push("organizationAgent.run");
-        return { filesWritten: [] };
+        return undefined;
       });
       mockXrefRun.mockImplementation(async () => {
         callOrder.push("crossRefAgent.run");
-        return { filesWritten: [] };
+        return undefined;
       });
       mockArchRun.mockImplementation(async () => {
         callOrder.push("architectureAgent.run");
-        return { filesWritten: ["architecture.md"] };
+        return undefined;
       });
 
       await handleGenerate(
@@ -194,11 +196,15 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "generateDocumentation",
         "scanDocFiles",            // allDocFiles scan (post-generation)
         "organizationAgent.run",
+        "scanDocFiles",            // re-scan after organization phase
         "crossRefAgent.run",
+        "scanDocFiles",            // re-scan after cross-ref phase
         "architectureAgent.run",
+        "scanDocFiles",            // re-scan after architecture phase
         "scanDocFiles",            // TOC scan
         "generateTableOfContents",
         "writeTableOfContents",
+        "removeEmptyDirs",
       ]);
     });
 
@@ -319,7 +325,6 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         ...createMockResults(),
         {
           groupId: "extra",
-          filesWritten: [],
           status: "failed",
           error: "oops",
         },

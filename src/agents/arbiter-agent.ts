@@ -20,6 +20,7 @@ import {
   type SessionTracker,
 } from "../session.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import type { WorkerAssignment } from "./organization-agent.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -31,10 +32,8 @@ export interface ArbiterPromptParams {
   destinationPath: string;
   /** ALL documentation files (for full awareness). */
   allDocFiles: string[];
-  /** Labels of all parallel workers. */
-  workerLabels: string[];
-  /** Total number of parallel workers. */
-  totalWorkers: number;
+  /** Worker assignments mapping each worker label to its owned files. */
+  workerAssignments: WorkerAssignment[];
 }
 
 // ── Agent ───────────────────────────────────────────────────────────────
@@ -191,9 +190,10 @@ export class ArbiterAgent {
       projectName,
       destinationPath,
       allDocFiles,
-      workerLabels,
-      totalWorkers,
+      workerAssignments,
     } = params;
+    const totalWorkers = workerAssignments.length;
+    const workerLabels = workerAssignments.map((a) => a.label);
     const parts: string[] = [];
 
     // ── Role ──────────────────────────────────────────────────────────
@@ -206,8 +206,8 @@ export class ArbiterAgent {
       `and make all file changes themselves. You issue DECISION messages to tell`,
       `workers what to do.`,
       "",
-      `**IMPORTANT: Workers are terminated immediately after they output their`,
-      `manifest.** If a worker has already completed and you need further changes`,
+      `**IMPORTANT: Workers are terminated immediately after they finish.**`,
+      `If a worker has already completed and you need further changes`,
       `to their files, use the RECALL mechanism (see below).`,
       "",
     );
@@ -228,7 +228,23 @@ export class ArbiterAgent {
       "",
     );
 
-    // ── All files ─────────────────────────────────────────────────────
+    // ── Worker file assignments ─────────────────────────────────────
+    parts.push(
+      "## Worker file assignments",
+      "",
+      "Each worker owns a specific subset of files. When issuing DECISION",
+      "directives, always target the worker that owns the affected file(s).",
+      "",
+    );
+    for (const { label, files } of workerAssignments) {
+      parts.push(`### ${label}`, "");
+      for (const file of files) {
+        parts.push(`- \`${destinationPath}/${file}\``);
+      }
+      parts.push("");
+    }
+
+    // ── All files (flat list for cross-reference) ─────────────────────
     parts.push(
       "## All documentation files",
       "",
@@ -266,16 +282,35 @@ export class ArbiterAgent {
       "   (e.g., \"these two files across different workers look like duplicates\"),",
       "   evaluate it and issue a DECISION telling the appropriate worker(s) what to do.",
       "",
-      "3. **Issue DECISION messages.** Use the broadcast tool with this format:",
+      "3. **Issue DECISION messages.** Use the broadcast tool with one of these",
+      "   structured formats. The orchestrator parses these to sequence operations",
+      "   correctly (e.g., ensuring MERGE completes before DELETE on the same file).",
       "",
-      '   `broadcast({ message: "DECISION: @org-worker-2 merge content from auth/api-keys.md into auth/authentication-overview.md and delete auth/api-keys.md (duplicate of org-worker-4\'s file)" })`',
+      "   **MERGE** — tell a worker to merge content from a source file into a target:",
       "",
-      "   **ALWAYS address decisions to a specific worker using `@org-worker-N`.**",
-      "   Messages without an `@` tag are broadcast to ALL workers, which wastes",
-      "   resources. Only use `@all-workers` when every worker needs to act.",
-      "   The addressed worker owns the files they were assigned and will execute",
-      "   the instruction. If multiple workers need to act, issue multiple decisions",
-      "   each tagged to the specific worker.",
+      '   `broadcast({ message: "DECISION: @org-worker-2 MERGE auth/api-keys.md INTO auth/authentication-overview.md\\nMerge all API key setup instructions into the authentication overview." })`',
+      "",
+      "   **DELETE** — tell a worker to delete a file:",
+      "",
+      '   `broadcast({ message: "DECISION: @org-worker-2 DELETE auth/api-keys.md\\nThis file has been merged into auth/authentication-overview.md." })`',
+      "",
+      "   **UPDATE-LINKS** — tell a worker to update internal links in a file:",
+      "",
+      '   `broadcast({ message: "DECISION: @org-worker-3 UPDATE-LINKS guides/setup.md\\nUpdate the link to auth/api-keys.md → auth/authentication-overview.md" })`',
+      "",
+      "   **Free-form** — for anything that doesn't fit the above patterns:",
+      "",
+      '   `broadcast({ message: "DECISION: @org-worker-1 Rename the \'overview\' section heading to \'Introduction\' for consistency" })`',
+      "",
+      "   **Rules for DECISION messages:**",
+      "   - **ALWAYS** address decisions to a specific worker using `@org-worker-N`.",
+      "   - Messages without an `@` tag are broadcast to ALL workers, which wastes",
+      "     resources. Only use `@all-workers` when every worker needs to act.",
+      "   - When resolving duplicates, issue the MERGE first, then the DELETE.",
+      "     The orchestrator will automatically hold the DELETE until the MERGE",
+      "     completes.",
+      "   - If multiple workers need to act, issue multiple decisions each tagged",
+      "     to the specific worker.",
       "",
       "4. **Resolve conflicts.** If two workers propose contradictory conventions",
       "   or make conflicting changes, issue a DECISION picking one approach.",
@@ -289,7 +324,7 @@ export class ArbiterAgent {
     parts.push(
       "## RECALL mechanism",
       "",
-      "Workers are terminated immediately after they output their manifest. If",
+      "Workers are terminated immediately after they finish. If",
       "you discover during wrap-up that a worker's files need further changes",
       "(e.g., you spot issues after all workers have completed), you can recall",
       "a worker by broadcasting a message with this exact prefix:",
@@ -298,7 +333,7 @@ export class ArbiterAgent {
       "",
       "The orchestrator will intercept this message and spawn a **new** session",
       "with that worker's original file assignment plus your fix instructions.",
-      "The recalled worker will make the edits and produce a new manifest.",
+      "The recalled worker will make the edits directly.",
       "",
       "Rules for RECALL:",
       "- Use `RECALL:` prefix followed by `@org-worker-N` and clear instructions.",
@@ -312,14 +347,16 @@ export class ArbiterAgent {
     parts.push(
       "## Decision guidelines",
       "",
-      "- When resolving duplicate files across workers, tell the worker who owns",
-      "  the CANONICAL file to merge content from the duplicate into their file.",
-      "  Then tell the worker who owns the duplicate to delete it entirely.",
+      "- When resolving duplicate files across workers, issue **two separate**",
+      "  DECISION messages: first a MERGE telling the worker who owns the",
+      "  CANONICAL file to merge content from the duplicate, then a DELETE",
+      "  telling the worker who owns the duplicate to delete it entirely.",
+      "  The orchestrator ensures the DELETE waits for the MERGE to complete.",
       "  Do NOT instruct workers to create redirect stubs or placeholder files —",
       "  duplicates must be fully removed.",
       "",
       "- When a rename or deletion affects links in other workers' files, issue",
-      "  a DECISION to each affected worker telling them to update their links.",
+      "  an UPDATE-LINKS DECISION to each affected worker.",
       "",
       "- Keep decisions specific and actionable. Include file paths and what",
       "  exactly should be done.",

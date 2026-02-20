@@ -20,7 +20,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
   return {
     ...actual,
     promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["architecture.md"] }' },
+      { type: "text", text: "Architecture documentation complete." },
     ] as MessagePart[]),
   };
 });
@@ -33,7 +33,6 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  *   - formatGroupSummaries: formatting group summaries for the prompt
  *   - buildPrompt: prompt construction from ArchPromptParams
  *   - run(): full pipeline with mock client, error handling, AuthExpiredError propagation
- *     (returns AgentManifest)
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -130,7 +129,7 @@ function makeClient(overrides?: {
     );
   } else {
     vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["architecture.md"] }' },
+      { type: "text", text: "Architecture documentation complete." },
     ] as MessagePart[]);
   }
 
@@ -148,6 +147,8 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
       subscribe: vi.fn().mockResolvedValue({
@@ -379,15 +380,15 @@ describe("ArchitectureAgent.buildPrompt", () => {
     expect(prompt).toContain("Component Index");
   });
 
-  it("should include output format instructions for JSON manifest", () => {
+  it("should include completion instructions for when agent is done", () => {
     const params = makeParams();
 
     const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("## Output format");
-    expect(prompt).toContain("filesWritten");
-    expect(prompt).toContain("architecture.md");
-    expect(prompt).toContain("JSON manifest");
+    expect(prompt).toContain("## When you are done");
+    expect(prompt).toContain("simply stop");
+    expect(prompt).toContain("Do NOT return a JSON manifest");
+    expect(prompt).toContain("scan the destination directory");
   });
 
   it("should include generated doc files for reading context", () => {
@@ -496,7 +497,7 @@ describe("ArchitectureAgent.run", () => {
     vi.mocked(promptAndWait).mockClear();
     // Restore default mock implementation
     vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["architecture.md"] }' },
+      { type: "text", text: "Architecture documentation complete." },
     ] as MessagePart[]);
   });
 
@@ -524,41 +525,41 @@ describe("ArchitectureAgent.run", () => {
     expect(options?.agent).toBe("hemline-arch");
   });
 
-  it("should return an AgentManifest with filesWritten", async () => {
+  it("should resolve successfully (void) with a text response", async () => {
     const params = makeParams();
     const client = makeClient({
       responseParts: [
-        { type: "text", text: '{ "filesWritten": ["architecture.md"] }' },
+        { type: "text", text: "Architecture documentation complete." },
       ],
     });
 
-    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(client, mockTracker).run(params);
 
-    expect(manifest.filesWritten).toEqual(["architecture.md"]);
+    expect(result).toBeUndefined();
   });
 
-  it("should extract filesWritten from fenced JSON response", async () => {
+  it("should resolve successfully (void) with a fenced code response", async () => {
     const params = makeParams();
     const client = makeClient({
       responseParts: [
-        { type: "text", text: '```json\n{ "filesWritten": ["architecture.md"] }\n```' },
+        { type: "text", text: "```\nDone writing architecture.md\n```" },
       ],
     });
 
-    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(client, mockTracker).run(params);
 
-    expect(manifest.filesWritten).toEqual(["architecture.md"]);
+    expect(result).toBeUndefined();
   });
 
-  it("should return empty filesWritten for empty response", async () => {
+  it("should resolve successfully (void) for empty response", async () => {
     const params = makeParams();
     const client = makeClient({
       responseParts: [{ type: "text", text: "" }],
     });
 
-    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(client, mockTracker).run(params);
 
-    expect(manifest.filesWritten).toEqual([]);
+    expect(result).toBeUndefined();
   });
 
   it("should throw when session creation fails with error", async () => {
@@ -623,14 +624,14 @@ describe("ArchitectureAgent.run", () => {
     const client = makeClient({
       responseParts: [
         { type: "image" },
-        { type: "text", text: '{ "filesWritten": ["architecture.md"] }' },
+        { type: "text", text: "Architecture documentation complete." },
         { type: "tool_use" },
       ],
     });
 
-    const manifest = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(client, mockTracker).run(params);
 
-    expect(manifest.filesWritten).toEqual(["architecture.md"]);
+    expect(result).toBeUndefined();
   });
 
   it("should throw AuthExpiredError when createResult.error indicates auth failure", async () => {
@@ -652,6 +653,13 @@ describe("ArchitectureAgent.run", () => {
         promptAsync: vi.fn(),
         status: vi.fn(),
         messages: vi.fn(),
+        abort: vi.fn(),
+        delete: vi.fn(),
+      },
+      event: {
+        subscribe: vi.fn().mockResolvedValue({
+          stream: (async function* () { /* empty */ })(),
+        }),
       },
     };
 

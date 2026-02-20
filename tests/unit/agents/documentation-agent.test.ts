@@ -22,7 +22,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
   return {
     ...actual,
     promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["auth/test-group.md"] }' },
+      { type: "text", text: "Documentation complete." },
     ] as MessagePart[]),
   };
 });
@@ -34,7 +34,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  *   - buildPrompt: prompt construction from FileGroup and GenerationContext
  *   - formatFindings: exploration findings formatting
  *   - summarizeCrossGroupFindings: cross-group context summarization
- *   - run(): full pipeline with mock client (returns AgentManifest)
+ *   - run(): full pipeline with mock client (returns void)
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -107,7 +107,7 @@ function makeClient(overrides?: {
     );
   } else {
     vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["auth/test-group.md"] }' },
+      { type: "text", text: "Documentation complete." },
     ] as MessagePart[]);
   }
 
@@ -566,15 +566,15 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(prompt).toContain("/project/docs");
   });
 
-  it("should include output format instructions for JSON manifest", () => {
+  it("should include stop instructions instead of JSON manifest", () => {
     const group = makeGroup();
     const context = makeContext();
 
     const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("## Output format");
-    expect(prompt).toContain("filesWritten");
-    expect(prompt).toContain("JSON manifest");
+    expect(prompt).toContain("## When you are done");
+    expect(prompt).toContain("simply stop");
+    expect(prompt).toContain("Do NOT return a JSON manifest");
   });
 
   // ── Quality Standard: Answer Every Question (T014) ──────────────────
@@ -719,7 +719,7 @@ describe("DocumentationAgent.run", () => {
     vi.mocked(promptAndWait).mockClear();
     // Restore default mock implementation after restoreAllMocks
     vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["auth/test-group.md"] }' },
+      { type: "text", text: "Documentation complete." },
     ] as MessagePart[]);
   });
 
@@ -767,34 +767,34 @@ describe("DocumentationAgent.run", () => {
 
     // run() should succeed without needing real files on disk
     const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
-    expect(result.filesWritten).toBeDefined();
+    expect(result).toBeUndefined();
   });
 
-  it("should return an AgentManifest with filesWritten", async () => {
+  it("should resolve successfully with void return", async () => {
     const group = makeGroup();
     const client = makeClient({
       responseParts: [
         {
           type: "text",
-          text: '{ "filesWritten": ["auth/test-group.md", "tsgs/test-troubleshooting.md"] }',
+          text: "All documentation files have been written.",
         },
       ],
     });
 
-    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
-    expect(manifest.filesWritten).toEqual(["auth/test-group.md", "tsgs/test-troubleshooting.md"]);
+    expect(result).toBeUndefined();
   });
 
-  it("should return empty filesWritten for empty response", async () => {
+  it("should resolve successfully even with empty response", async () => {
     const group = makeGroup();
     const client = makeClient({
       responseParts: [{ type: "text", text: "" }],
     });
 
-    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
-    expect(manifest.filesWritten).toEqual([]);
+    expect(result).toBeUndefined();
   });
 
   it("should throw when session creation fails with error", async () => {
@@ -848,13 +848,13 @@ describe("DocumentationAgent.run", () => {
     const client = makeClient({
       responseParts: [
         { type: "image", text: undefined },
-        { type: "text", text: '{ "filesWritten": ["auth/overview.md"] }' },
+        { type: "text", text: "Done writing documentation." },
       ],
     });
 
-    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
-    expect(manifest.filesWritten).toContain("auth/overview.md");
+    expect(result).toBeUndefined();
   });
 
   it("should include exploration findings in the prompt when present in context", async () => {
@@ -880,19 +880,19 @@ describe("DocumentationAgent.run", () => {
     expect(promptText).toContain("How are tokens refreshed?");
   });
 
-  it("should extract filesWritten from JSON in fenced code block", async () => {
+  it("should resolve successfully regardless of response content", async () => {
     const group = makeGroup();
     const client = makeClient({
       responseParts: [
         {
           type: "text",
-          text: 'Here is the manifest:\n```json\n{ "filesWritten": ["infra/services.md"] }\n```',
+          text: "Here are the files I wrote:\n- infra/services.md\n\nAll done.",
         },
       ],
     });
 
-    const manifest = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
-    expect(manifest.filesWritten).toEqual(["infra/services.md"]);
+    expect(result).toBeUndefined();
   });
 });

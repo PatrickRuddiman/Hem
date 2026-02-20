@@ -2,9 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
 const { mockArchRun, mockOrgRun, mockXrefRun } = vi.hoisted(() => ({
-  mockArchRun: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }),
-  mockOrgRun: vi.fn().mockResolvedValue({ filesWritten: [] }),
-  mockXrefRun: vi.fn().mockResolvedValue({ filesWritten: [] }),
+  mockArchRun: vi.fn().mockResolvedValue(undefined),
+  mockOrgRun: vi.fn().mockResolvedValue(undefined),
+  mockXrefRun: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
@@ -44,9 +44,9 @@ vi.mock("../../../src/agents/grouping-agent.js", () => ({
 }));
 
 beforeEach(() => {
-  mockArchRun.mockReset().mockResolvedValue({ filesWritten: ["architecture.md"] });
-  mockOrgRun.mockReset().mockResolvedValue({ filesWritten: [] });
-  mockXrefRun.mockReset().mockResolvedValue({ filesWritten: [] });
+  mockArchRun.mockReset().mockResolvedValue(undefined);
+  mockOrgRun.mockReset().mockResolvedValue(undefined);
+  mockXrefRun.mockReset().mockResolvedValue(undefined);
 });
 
 import { handleGenerate } from "../../../src/index.js";
@@ -156,9 +156,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      // scanDocFiles is called twice: once to build allDocFiles (post-generation)
-      // and once to scan for the TOC.
-      expect(deps.scanDocFiles).toHaveBeenCalledTimes(2);
+      // scanDocFiles is called 5 times: once after generation, once after org,
+      // once after crossref, once after architecture, and once for the TOC.
+      expect(deps.scanDocFiles).toHaveBeenCalledTimes(5);
       expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
       const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
       // First arg should be the project name (basename of source)
@@ -361,7 +361,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       // Track ArchitectureAgent.run via the module-level mock
       mockArchRun.mockImplementation(async () => {
         callOrder.push("architectureAgent.run");
-        return { filesWritten: ["architecture.md"] };
+        return undefined;
       });
 
       const deps = createMockDeps({

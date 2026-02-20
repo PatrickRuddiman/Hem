@@ -3,8 +3,7 @@
  *
  * Provides the `SessionClient` interface, the centralized `SessionTracker`
  * for monitoring session completion, the shared `promptAndWait()` helper
- * for sending prompts, JSON extraction, and manifest parsing helpers
- * used by agent classes.
+ * for sending prompts, and JSON extraction helpers used by agent classes.
  *
  * `promptAndWait()` uses the async prompt flow:
  *   1. `session.promptAsync()` — fire the prompt without blocking
@@ -12,14 +11,11 @@
  *   3. Wait for the tracker to resolve (session disappears from the
  *      server's status map, meaning it has completed)
  *   4. Read `session.messages()` to extract the response
- *   5. If the hard ceiling is hit, recover file list from tool history
- *      (PatchPart.files entries written by the edit tool)
  *
  * LLM-specific prompt building and session orchestration have been
  * extracted into dedicated agent classes under `src/agents/`.
  */
 
-import type { AgentManifest } from "./types.js";
 import { isAuthExpired, AuthExpiredError } from "./auth.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
@@ -404,27 +400,10 @@ export async function promptAndWait(
   const responseParts = lastAssistant.parts;
 
   if (trackResult === "timeout") {
-    // ── Step 4: Timeout — recover from tool history ──────────────────
     if (verbose) {
-      verbose(`[opencode] Session ${sessionId} timed out, recovering from tool history...`);
+      verbose(`[opencode] Session ${sessionId} timed out`);
     }
-    const recoveredFiles = extractFilesFromToolHistory(messages);
-
-    if (recoveredFiles.length > 0) {
-      if (verbose) {
-        verbose(`[opencode] Recovered ${recoveredFiles.length} file(s) from tool history`);
-      }
-      // Return a synthetic text part containing the recovered manifest
-      return [{
-        type: "text",
-        text: JSON.stringify({ filesWritten: recoveredFiles }),
-      }];
-    }
-
     // No files recovered — return whatever response parts exist (may be empty)
-    if (verbose) {
-      verbose(`[opencode] No files recovered from tool history`);
-    }
   }
 
   if (verbose) {
@@ -480,39 +459,6 @@ function findLastAssistantMessage(
     }
   }
   return undefined;
-}
-
-// ── Tool history extraction ─────────────────────────────────────────────
-
-/**
- * Extracts file paths from tool call history in session messages.
- *
- * Looks for `PatchPart` entries (type `"patch"`) which contain a
- * `files` array of paths the edit tool wrote. This is the fallback
- * when the agent wrote files but didn't produce a JSON manifest.
- *
- * @param messages - All messages from the session.
- * @returns Deduplicated array of file paths.
- */
-export function extractFilesFromToolHistory(
-  messages: Array<{ info: { role: string }; parts: Array<MessagePart> }>,
-): string[] {
-  const files = new Set<string>();
-
-  for (const msg of messages) {
-    for (const part of msg.parts) {
-      // PatchPart — has files array
-      if (part.type === "patch" && Array.isArray(part.files)) {
-        for (const f of part.files) {
-          if (typeof f === "string" && f.endsWith(".md")) {
-            files.add(f);
-          }
-        }
-      }
-    }
-  }
-
-  return [...files].sort();
 }
 
 // ── Sleep helper ────────────────────────────────────────────────────────
@@ -681,60 +627,3 @@ export function extractConcepts(content: string): string[] {
   return Array.from(unique);
 }
 
-// ── Agent Manifest Extraction ───────────────────────────────────────────
-
-/**
- * Extracts an `AgentManifest` from the LLM response text.
- *
- * Agents that write files directly return a JSON manifest:
- *   `{ "filesWritten": ["path1.md", "path2.md"] }`
- *
- * This function extracts the JSON from the response text (which may
- * contain preamble commentary) and parses it into an `AgentManifest`.
- *
- * @param parts - The response parts from `promptAndWait()`.
- * @returns The parsed `AgentManifest`.
- * @throws If the response does not contain a valid manifest.
- */
-export function extractFilesWritten(
-  parts: Array<MessagePart>,
-): AgentManifest {
-  const textParts = parts.filter(
-    (p): p is MessagePart & { text: string } =>
-      p.type === "text" && typeof p.text === "string",
-  );
-
-  const raw = textParts.map((p) => p.text).join("\n");
-
-  if (raw.trim().length === 0) {
-    return { filesWritten: [] };
-  }
-
-  const jsonStr = extractJSON(raw);
-
-  try {
-    const parsed = JSON.parse(jsonStr) as Record<string, unknown>;
-
-    if (Array.isArray(parsed.filesWritten)) {
-      return {
-        filesWritten: parsed.filesWritten.filter(
-          (f): f is string => typeof f === "string",
-        ),
-      };
-    }
-
-    // Fallback: if the response is a flat array of strings
-    if (Array.isArray(parsed)) {
-      return {
-        filesWritten: (parsed as unknown[]).filter(
-          (f): f is string => typeof f === "string",
-        ),
-      };
-    }
-
-    return { filesWritten: [] };
-  } catch {
-    // JSON parsing failed — return empty manifest
-    return { filesWritten: [] };
-  }
-}

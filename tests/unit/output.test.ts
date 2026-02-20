@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
-import { mkdir, rm, stat, readFile, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, readFile, writeFile, readdir, access, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import {
   ensureDestinationDir,
   resolveOutputPath,
@@ -10,6 +11,7 @@ import {
   writeArchitectureOverview,
   scanDocFiles,
   toKebabCase,
+  removeEmptyDirs,
 } from "../../src/output.js";
 
 /*
@@ -706,6 +708,114 @@ describe("output", () => {
 
     it("should handle names with numbers", () => {
       expect(toKebabCase("Redis 6 Cluster")).toBe("redis-6-cluster");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // removeEmptyDirs
+  // ────────────────────────────────────────────────────────────────────
+  describe("removeEmptyDirs", () => {
+    let tmpRoot: string;
+
+    beforeAll(async () => {
+      tmpRoot = await mkdtemp(join(tmpdir(), "hemline-removeEmptyDirs-"));
+    });
+
+    afterAll(async () => {
+      await rm(tmpRoot, { recursive: true, force: true });
+    });
+
+    /** Create a fresh destination dir inside tmpRoot for each test. */
+    async function makeDest(name: string): Promise<string> {
+      const dest = join(tmpRoot, name);
+      await mkdir(dest, { recursive: true });
+      return dest;
+    }
+
+    async function pathExists(p: string): Promise<boolean> {
+      try {
+        await access(p);
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    it("should remove a single empty subdirectory", async () => {
+      const dest = await makeDest("single-empty");
+      await mkdir(join(dest, "empty-dir"), { recursive: true });
+
+      await removeEmptyDirs(dest);
+
+      expect(await pathExists(join(dest, "empty-dir"))).toBe(false);
+      // Root destination still exists
+      expect(await dirExists(dest)).toBe(true);
+    });
+
+    it("should remove nested empty directories bottom-up", async () => {
+      const dest = await makeDest("nested-empty");
+      await mkdir(join(dest, "a", "b", "c"), { recursive: true });
+
+      await removeEmptyDirs(dest);
+
+      expect(await pathExists(join(dest, "a", "b", "c"))).toBe(false);
+      expect(await pathExists(join(dest, "a", "b"))).toBe(false);
+      expect(await pathExists(join(dest, "a"))).toBe(false);
+      expect(await dirExists(dest)).toBe(true);
+    });
+
+    it("should leave directories that contain files", async () => {
+      const dest = await makeDest("has-file");
+      await mkdir(join(dest, "has-file"), { recursive: true });
+      await writeFile(join(dest, "has-file", "readme.md"), "# Hello");
+
+      await removeEmptyDirs(dest);
+
+      expect(await dirExists(join(dest, "has-file"))).toBe(true);
+      const content = await readFile(join(dest, "has-file", "readme.md"), "utf-8");
+      expect(content).toBe("# Hello");
+    });
+
+    it("should NOT remove the root destination directory", async () => {
+      const dest = await makeDest("empty-root");
+      // dest exists but is completely empty
+
+      await removeEmptyDirs(dest);
+
+      expect(await dirExists(dest)).toBe(true);
+    });
+
+    it("should handle a mixed scenario — remove only empty dirs", async () => {
+      const dest = await makeDest("mixed");
+      // keep/ has a file — should survive
+      await mkdir(join(dest, "keep"), { recursive: true });
+      await writeFile(join(dest, "keep", "file.md"), "content");
+      // empty/ has nothing — should be removed
+      await mkdir(join(dest, "empty"), { recursive: true });
+      // nested/also-empty/ has nothing — both levels should be removed
+      await mkdir(join(dest, "nested", "also-empty"), { recursive: true });
+
+      await removeEmptyDirs(dest);
+
+      // keep/ and its file remain
+      expect(await dirExists(join(dest, "keep"))).toBe(true);
+      const content = await readFile(join(dest, "keep", "file.md"), "utf-8");
+      expect(content).toBe("content");
+
+      // empty dirs are gone
+      expect(await pathExists(join(dest, "empty"))).toBe(false);
+      expect(await pathExists(join(dest, "nested", "also-empty"))).toBe(false);
+      expect(await pathExists(join(dest, "nested"))).toBe(false);
+
+      // Root survives
+      expect(await dirExists(dest)).toBe(true);
+    });
+
+    it("should handle non-existent destination gracefully", async () => {
+      const nonExistent = join(tmpRoot, "does-not-exist-at-all");
+
+      // Should not throw
+      await expect(removeEmptyDirs(nonExistent)).resolves.toBeUndefined();
     });
   });
 });

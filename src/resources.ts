@@ -1,12 +1,13 @@
 /**
  * Resource-aware concurrency limits.
  *
- * OpenCode sessions are memory-hungry (~2 GB per instance) and CPU-intensive.
+ * OpenCode runs as a single server process with multiple sessions sharing
+ * memory (~512 MB per session). Sessions are CPU-intensive.
  * This module inspects system resources at runtime to compute a safe upper
  * bound on the number of concurrent sessions hemline should run.
  *
  * Rules:
- *   - Memory: 1 session per 2 GB of **free** system memory.
+ *   - Memory: 1 session per 512 MB of **free** system memory.
  *   - CPU:    1 session per 2 CPU cores.
  *   - Effective limit: `min(memoryLimit, cpuLimit)`, at least 1.
  *
@@ -16,7 +17,7 @@
 import { freemem, cpus } from "node:os";
 
 /** Bytes of free memory required per concurrent session. */
-const BYTES_PER_SESSION = 2 * 1024 * 1024 * 1024; // 2 GB
+const BYTES_PER_SESSION = 512 * 1024 * 1024; // 512 MB
 
 /** CPU cores required per concurrent session. */
 const CORES_PER_SESSION = 2;

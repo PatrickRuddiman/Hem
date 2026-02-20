@@ -12,19 +12,21 @@
  *   - The orchestrator intercepts broadcast tool calls via SSE and relays
  *     messages to all peer workers + their active subagents.
  *   - For small file sets (≤8 files), falls back to the single-agent path.
- *   - Returns an `AgentManifest` listing the final set of files.
+ *   - The pipeline discovers the final file set by scanning disk afterward.
  */
 
 import {
   promptAndWait,
-  extractFilesWritten,
   type SessionClient,
   type SessionTracker,
 } from "../session.js";
-import type { AgentManifest } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 import { ArbiterAgent } from "./arbiter-agent.js";
 import { computeMaxConcurrency } from "../resources.js";
+import {
+  DecisionQueue,
+  parseDecision,
+} from "../decision-queue.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
@@ -84,7 +86,8 @@ export interface WorkerAssignment {
  * An agent that reviews all generated documentation and restructures
  * for consistency — deduplicating, renaming, and reorganizing files.
  *
- * Writes/edits files directly via the edit tool and returns a manifest.
+ * Writes/edits files directly via the edit tool. The pipeline discovers
+ * the final file set by scanning disk afterward.
  */
 export class OrganizationAgent {
   constructor(
@@ -98,13 +101,12 @@ export class OrganizationAgent {
    *
    * @param params  - Organization parameters including file paths.
    * @param verbose - Optional logging callback (writes to stderr).
-   * @returns An `AgentManifest` listing the final set of documentation files.
    * @throws If session creation or prompting fails.
    */
   async run(
     params: OrgPromptParams,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     if (params.allDocFiles.length > PARALLEL_THRESHOLD) {
       return this.runParallel(params, verbose);
     }
@@ -118,7 +120,7 @@ export class OrganizationAgent {
   async runSingle(
     params: OrgPromptParams,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     const tag = "org-agent";
 
     // 1. Build prompt
@@ -160,23 +162,16 @@ export class OrganizationAgent {
     }
 
     // 3. Send prompt — use hemline-org agent
-    const responseParts = await promptAndWait(
+    await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
       { verbose, agent: "hemline-org", tracker: this.tracker, label: "organization" },
     );
 
-    // 4. Extract manifest
-    const manifest = extractFilesWritten(responseParts);
-
     if (verbose) {
-      verbose(
-        `[${tag}] Agent reported ${manifest.filesWritten.length} file(s): ${manifest.filesWritten.join(", ") || "(none)"}`,
-      );
+      verbose(`[${tag}] Agent completed`);
     }
-
-    return manifest;
   }
 
   /**
@@ -195,12 +190,11 @@ export class OrganizationAgent {
    * 8. Intercepts RECALL: broadcasts to respawn a worker for fixes.
    * 9. Sends a final prompt to the arbiter so it can wrap up.
    * 10. Kills the arbiter session.
-   * 11. Merges manifests from all workers + any recall sessions.
    */
   async runParallel(
     params: OrgPromptParams,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     const tag = "org-parallel";
     const { projectName, destinationPath, allDocFiles } = params;
 
@@ -236,11 +230,36 @@ export class OrganizationAgent {
       assignmentsByLabel.set(a.label, a);
     }
 
-    // Recall results collected asynchronously
-    const recallResults: AgentManifest[] = [];
+    // Pending recall promises collected asynchronously
     const pendingRecalls: Promise<void>[] = [];
 
-    // 3. Subscribe to SSE events for broadcast interception
+    // 3a. Decision queue — sequences MERGE/DELETE to prevent race conditions
+    //     Instantiated here so it's in scope for the SSE relay and cleanup.
+    const decisionQueue = new DecisionQueue({
+      destPath: destinationPath,
+      relay: async (target, text) => {
+        try {
+          await this.client.session.promptAsync({
+            path: { id: target.id },
+            body: {
+              parts: [{ type: "text" as const, text }],
+              agent: "hemline-org",
+            },
+          });
+          if (verbose) {
+            verbose(`[${tag}]   → Relayed to ${target.label} (${target.id.slice(0, 8)}…)`);
+          }
+        } catch (err: unknown) {
+          if (verbose) {
+            verbose(`[${tag}]   ✗ Relay to ${target.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+      },
+      timeoutMs: undefined, // use default (60 s)
+      verbose,
+    });
+
+    // 3b. Subscribe to SSE events for broadcast interception
     let sseStream: AsyncGenerator<unknown, void, unknown> | null = null;
     let sseLoopDone = false;
 
@@ -314,9 +333,7 @@ export class OrganizationAgent {
                       assignments.length,
                       instructions,
                       verbose,
-                    ).then((manifest) => {
-                      recallResults.push(manifest);
-                    }).catch((err: unknown) => {
+                    ).catch((err: unknown) => {
                       if (verbose) {
                         verbose(`[${tag}] ✗ Recall of ${targetLabel} failed: ${err instanceof Error ? err.message : String(err)}`);
                       }
@@ -380,26 +397,39 @@ export class OrganizationAgent {
 
                 // Fire relay prompts concurrently (fire-and-forget)
                 if (relayTargets.length > 0) {
-                  const relayPromises = relayTargets.map(async (target) => {
-                    try {
-                      await this.client.session.promptAsync({
-                        path: { id: target.id },
-                        body: {
-                          parts: [{ type: "text" as const, text: relayText }],
-                        },
-                      });
-                      if (verbose) {
-                        verbose(`[${tag}]   → Relayed to ${target.label} (${target.id.slice(0, 8)}…)`);
-                      }
-                    } catch (err: unknown) {
-                      if (verbose) {
-                        verbose(`[${tag}]   ✗ Relay to ${target.label} failed: ${err instanceof Error ? err.message : String(err)}`);
-                      }
-                    }
-                  });
+                  // Check if this is a DECISION from the arbiter — route through queue
+                  const parsedDecision = !senderIsWorker ? parseDecision(message) : undefined;
 
-                  // Don't await — let relays happen async while SSE loop continues
-                  void Promise.allSettled(relayPromises);
+                  if (parsedDecision) {
+                    // DECISION → route through DecisionQueue for sequencing
+                    const decisionPromises = relayTargets.map(async (target) => {
+                      await decisionQueue.handleDecision(parsedDecision, target, relayText);
+                    });
+                    void Promise.allSettled(decisionPromises);
+                  } else {
+                    // Non-DECISION → relay directly (fire-and-forget)
+                    const relayPromises = relayTargets.map(async (target) => {
+                      try {
+                        await this.client.session.promptAsync({
+                          path: { id: target.id },
+                          body: {
+                            parts: [{ type: "text" as const, text: relayText }],
+                            agent: "hemline-org",
+                          },
+                        });
+                        if (verbose) {
+                          verbose(`[${tag}]   → Relayed to ${target.label} (${target.id.slice(0, 8)}…)`);
+                        }
+                      } catch (err: unknown) {
+                        if (verbose) {
+                          verbose(`[${tag}]   ✗ Relay to ${target.label} failed: ${err instanceof Error ? err.message : String(err)}`);
+                        }
+                      }
+                    });
+
+                    // Don't await — let relays happen async while SSE loop continues
+                    void Promise.allSettled(relayPromises);
+                  }
                 }
               }
             }
@@ -444,6 +474,9 @@ export class OrganizationAgent {
     // Start SSE relay in background (don't await — runs concurrently)
     const sseRelayPromise = startSseRelay();
 
+    // Start the decision queue filesystem watcher
+    decisionQueue.start();
+
     try {
       // 4. Create arbiter session (long-lived coordinator) via ArbiterAgent
       const arbiter = new ArbiterAgent(this.client, this.tracker);
@@ -452,8 +485,7 @@ export class OrganizationAgent {
           projectName,
           destinationPath,
           allDocFiles,
-          workerLabels: assignments.map((a) => a.label),
-          totalWorkers: assignments.length,
+          workerAssignments: assignments,
         },
         verbose,
       );
@@ -509,7 +541,7 @@ export class OrganizationAgent {
         }
 
         // Send prompt and wait for completion
-        const responseParts = await promptAndWait(
+        await promptAndWait(
           this.client,
           sessionId,
           [{ type: "text" as const, text: prompt }],
@@ -521,17 +553,15 @@ export class OrganizationAgent {
           },
         );
 
-        const manifest = extractFilesWritten(responseParts);
-
         // ── Kill the worker session immediately ──────────────────
         // Worker is done — free resources.  Mark as completed first
         // so the relay loop stops sending messages to it, then abort
-        // and delete the session.
+        // and delete the session.  Release any queued decisions that
+        // were blocked on this worker's actions.
         completedSessions.add(sessionId);
         allSessions.delete(sessionId);
+        decisionQueue.releaseForWorker(assignment.label);
         await this.killSession(sessionId, assignment.label, verbose);
-
-        return manifest;
       });
 
       // 6. Wait for all workers to complete
@@ -563,53 +593,27 @@ export class OrganizationAgent {
       allSessions.delete(arbiterSessionId);
       await this.killSession(arbiterSessionId, "arbiter", verbose);
 
-      // 11. Merge manifests from all workers + recall results
-      const mergedFiles: string[] = [];
-      const warnings: string[] = [];
-
+      // 11. Log any worker failures (the pipeline discovers files via disk scan)
       for (let i = 0; i < results.length; i++) {
         const result = results[i]!;
         const label = assignments[i]!.label;
 
-        if (result.status === "fulfilled") {
-          mergedFiles.push(...result.value.filesWritten);
-          if (verbose) {
-            verbose(
-              `[${tag}] ${label}: reported ${result.value.filesWritten.length} file(s)`,
-            );
-          }
-        } else {
+        if (result.status === "rejected") {
           const msg = result.reason instanceof Error
             ? result.reason.message
             : String(result.reason);
-          warnings.push(`${label} failed: ${msg}`);
           if (verbose) {
             verbose(`[${tag}] ✗ ${label} failed: ${msg}`);
           }
-          // Fall back: include the worker's original assigned files in the manifest
-          mergedFiles.push(...assignments[i]!.files);
+        } else if (verbose) {
+          verbose(`[${tag}] ✓ ${label} completed`);
         }
       }
-
-      // Include recall results
-      for (const recall of recallResults) {
-        mergedFiles.push(...recall.filesWritten);
-      }
-
-      if (warnings.length > 0 && verbose) {
-        verbose(`[${tag}] ⚠ ${warnings.length} worker(s) failed; using original file lists as fallback`);
-      }
-
-      // Deduplicate (in case workers report overlapping files)
-      const uniqueFiles = [...new Set(mergedFiles)];
-
-      if (verbose) {
-        verbose(`[${tag}] ✓ Merged manifest: ${uniqueFiles.length} file(s)`);
-      }
-
-      return { filesWritten: uniqueFiles };
     } finally {
-      // 12. Stop the SSE relay loop
+      // 12. Stop the decision queue (releases remaining items, closes watcher)
+      decisionQueue.stop();
+
+      // 13. Stop the SSE relay loop
       sseLoopDone = true;
       // The SSE stream will naturally close when the server shuts down,
       // but we set the flag so any in-flight iterations exit cleanly.
@@ -662,7 +666,7 @@ export class OrganizationAgent {
     totalWorkers: number,
     instructions: string,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     const tag = `recall-${assignment.label}`;
 
     const prompt = [
@@ -686,11 +690,7 @@ export class OrganizationAgent {
       "- Use the edit tool to make the requested fixes directly.",
       "- Only modify files in your assigned list unless the arbiter specifically",
       "  instructed otherwise.",
-      "- When done, respond with ONLY a JSON manifest of your final files:",
-      "",
-      "```json",
-      `{ "filesWritten": ["path/to/file.md"] }`,
-      "```",
+      "- When you have completed all fixes, stop.",
     ].join("\n");
 
     if (verbose) {
@@ -721,7 +721,7 @@ export class OrganizationAgent {
     }
 
     try {
-      const responseParts = await promptAndWait(
+      await promptAndWait(
         this.client,
         sessionId,
         [{ type: "text" as const, text: prompt }],
@@ -733,11 +733,9 @@ export class OrganizationAgent {
         },
       );
 
-      const manifest = extractFilesWritten(responseParts);
       if (verbose) {
-        verbose(`[${tag}] Reported ${manifest.filesWritten.length} file(s)`);
+        verbose(`[${tag}] Recall completed`);
       }
-      return manifest;
     } finally {
       // Always kill the recall session
       await this.killSession(sessionId, tag, verbose);
@@ -757,7 +755,7 @@ export class OrganizationAgent {
       `well-organized, consistent, and free of duplication.`,
       "",
       `**You edit files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text. After making changes, return a JSON manifest.`,
+      `in your response text.`,
       "",
     );
 
@@ -805,20 +803,14 @@ export class OrganizationAgent {
     );
 
     parts.push(
-      "## Output format",
+      "## When you are done",
       "",
-      "After making any changes using the edit tool, respond with ONLY a JSON manifest",
-      "listing ALL documentation files that currently exist (the final set, not just",
-      "what you changed):",
-      "",
-      "```json",
-      `{ "filesWritten": ["auth/overview.md", "user/overview.md", "tsgs/common-errors.md"] }`,
-      "```",
+      "After making all changes using the edit tool, stop. The pipeline will",
+      "scan the destination directory to discover the final file set.",
       "",
       "Key rules:",
       "- Edit files using the edit tool — do NOT return Markdown in your response",
-      "- The manifest must list ALL final documentation files (not just changed ones)",
-      "- Paths must be relative to the destination directory",
+      "- When all edits are complete, stop",
     );
 
     return parts.join("\n");
@@ -857,10 +849,10 @@ export class OrganizationAgent {
       `**You MUST edit files directly using the edit tool.** You have full write access`,
       `— use it. Do NOT delegate file edits to the arbiter or anyone else. Do NOT`,
       `return Markdown content in your response text. Make your changes with the edit`,
-      `tool, then return a JSON manifest.`,
+      `tool, then stop when done.`,
       "",
-      `**IMPORTANT: Your session will be terminated immediately after you output your`,
-      `manifest.** Complete all edits first, then output the manifest as your final act.`,
+      `**IMPORTANT: Your session will be terminated when you finish.** Complete all`,
+      `edits first, then stop.`,
       "",
     );
 
@@ -962,11 +954,26 @@ export class OrganizationAgent {
       "",
       "Messages appear as user messages prefixed with the sender's label.",
       "You will only receive messages from **the arbiter** (DECISION messages).",
+      "Decision types you may receive:",
       "",
-      "- **From the arbiter** (DECISION): When you receive a `DECISION: @your-label`",
-      "  message, you **MUST** execute the instruction using the edit tool. The",
-      "  arbiter decides how to resolve cross-subset issues. After executing,",
-      "  broadcast an ACK describing what you did.",
+      "- **MERGE**: `DECISION: @your-label MERGE <source> INTO <target>` —",
+      "  read content from the source file and merge it into the target file.",
+      "  After merging, broadcast an ACK.",
+      "",
+      "- **DELETE**: `DECISION: @your-label DELETE <filepath>` —",
+      "  delete the specified file using the bash tool: `rm <filepath>`.",
+      "  After deleting, broadcast an ACK.",
+      "",
+      "- **UPDATE-LINKS**: `DECISION: @your-label UPDATE-LINKS <filepath>` —",
+      "  update internal links in the specified file. After updating,",
+      "  broadcast an ACK.",
+      "",
+      "- **Free-form**: `DECISION: @your-label <instructions>` —",
+      "  execute the instructions directly. After executing, broadcast an ACK.",
+      "",
+      "You **MUST** execute each DECISION yourself. Use the edit tool for",
+      "MERGE and UPDATE-LINKS decisions, and the bash tool (`rm`) for DELETE",
+      "decisions. The arbiter decides how to resolve cross-subset issues.",
       "",
       "### Rules",
       "",
@@ -981,23 +988,16 @@ export class OrganizationAgent {
       "",
     );
 
-    // ── Output format ─────────────────────────────────────────────────
+    // ── When done ──────────────────────────────────────────────────────
     parts.push(
-      "## Output format",
+      "## When you are done",
       "",
       "After making ALL changes (including any changes requested by the arbiter),",
-      "respond with ONLY a JSON manifest listing the final state of YOUR",
-      "assigned files (including unchanged ones):",
+      "stop. The pipeline will scan the destination directory to discover the",
+      "final file set.",
       "",
-      "```json",
-      `{ "filesWritten": ["auth/overview.md", "auth/oauth-flow.md"] }`,
-      "```",
-      "",
-      "- Paths relative to the destination directory",
-      "- List ALL files in your subset that still exist (not just changed ones)",
-      "- If you deleted a file, omit it from the manifest",
-      "- **Your session will be killed immediately after you output this manifest.**",
-      "  Make sure all edits are complete BEFORE outputting the manifest.",
+      "- Make sure all edits are complete before stopping.",
+      "- **Your session will be terminated when you finish.**",
     );
 
     return parts.join("\n");

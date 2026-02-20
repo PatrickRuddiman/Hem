@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import type {
-  AgentManifest,
   AgentPermissionConfig,
   AuthState,
   CLIOptions,
@@ -150,37 +149,20 @@ describe("types", () => {
     expect(group.type).toBe("horizontal");
   });
 
-  // ── AgentManifest ──────────────────────────────────────────────────
-
-  it("should accept a valid AgentManifest", () => {
-    const manifest: AgentManifest = {
-      filesWritten: ["auth/overview.md", "tsgs/auth-issues.md"],
-    };
-    expect(manifest.filesWritten).toHaveLength(2);
-  });
-
-  it("should accept AgentManifest with empty filesWritten", () => {
-    const manifest: AgentManifest = { filesWritten: [] };
-    expect(manifest.filesWritten).toHaveLength(0);
-  });
-
   // ── GenerationResult ─────────────────────────────────────────────
 
   it("should accept a valid GenerationResult", () => {
     const result: GenerationResult = {
       groupId: "user-feature",
-      filesWritten: ["user/overview.md"],
       status: "generated",
       error: undefined,
     };
     expect(result.status).toBe("generated");
-    expect(result.filesWritten).toHaveLength(1);
   });
 
   it("should accept a failed GenerationResult", () => {
     const result: GenerationResult = {
       groupId: "user-feature",
-      filesWritten: [],
       status: "failed",
       error: "Prompt timeout",
     };

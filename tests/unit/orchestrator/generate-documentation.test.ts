@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { generateDocumentation } from "../../../src/orchestrator.js";
-import type { FileGroup, GenerationContext, AgentManifest } from "../../../src/types.js";
+import type { FileGroup, GenerationContext } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import {
   makeGroup,
   makeCLIOptions,
-  makeSuccessfulManifest,
   makeMockAgent,
   type ProgressState,
 } from "./_fixtures.js";
@@ -219,7 +218,6 @@ describe("orchestrator", () => {
       expect(results).toHaveLength(2);
       expect(results[0]!.status).toBe("failed");
       expect(results[0]!.error).toContain("user-feature");
-      expect(results[0]!.filesWritten).toEqual([]);
       expect(results[1]!.status).toBe("generated");
       expect(mockAgent.run).toHaveBeenCalledTimes(3);
     });
@@ -246,12 +244,11 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             callCount++;
             if (callCount === 1) {
               throw new Error("transient failure");
             }
-            return makeSuccessfulManifest(group);
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -441,7 +438,7 @@ describe("orchestrator", () => {
 
     // ── Return value structure ──────────────────────────────────────────
 
-    it("returns results with correct groupId and filesWritten", async () => {
+    it("returns results with correct groupId and status", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const groups = [group];
       const opts = makeCLIOptions();
@@ -455,7 +452,7 @@ describe("orchestrator", () => {
       );
 
       expect(results[0]!.groupId).toBe("user-feature");
-      expect(results[0]!.filesWritten).toEqual(["user-feature/user-feature.md"]);
+      expect(results[0]!.status).toBe("generated");
     });
 
     it("returns results in the same order as input groups", async () => {

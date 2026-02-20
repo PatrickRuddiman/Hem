@@ -4,12 +4,11 @@ import {
   runDocAgent,
 } from "../../../src/orchestrator.js";
 import { AuthExpiredError } from "../../../src/auth.js";
-import type { FileGroup, GenerationContext, AgentManifest } from "../../../src/types.js";
+import type { FileGroup, GenerationContext } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import {
   makeGroup,
   makeCLIOptions,
-  makeSuccessfulManifest,
   makeMockAgent,
   type ProgressState,
 } from "./_fixtures.js";
@@ -20,6 +19,25 @@ vi.mock("node:fs/promises", () => ({
   writeFile: vi.fn().mockResolvedValue(undefined),
   readFile: vi.fn().mockResolvedValue("file content"),
 }));
+
+// Mock computeMaxConcurrency to return a deterministic value so tests
+// don't depend on host machine resources (memory/CPU).  When the user
+// supplies an explicit concurrency value we honour it (clamped to the
+// fake ceiling of 10); when omitted we return 10 — high enough that
+// the "default concurrency" test can saturate all groups.
+vi.mock("../../../src/resources.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/resources.js")>();
+  return {
+    ...actual,
+    computeMaxConcurrency: vi.fn().mockImplementation((userRequested?: number) => {
+      const resourceLimit = 10;
+      if (userRequested != null && userRequested > 0) {
+        return Math.min(userRequested, resourceLimit);
+      }
+      return resourceLimit;
+    }),
+  };
+});
 
 describe("orchestrator", () => {
   describe("generateDocumentation — parallel execution & advanced scenarios", () => {
@@ -47,12 +65,12 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             active++;
             if (active > maxActive) maxActive = active;
             await new Promise((resolve) => setTimeout(resolve, 10));
             active--;
-            return makeSuccessfulManifest(group);
+            return;
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -103,12 +121,12 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             active++;
             if (active > maxActive) maxActive = active;
             await new Promise((resolve) => setTimeout(resolve, 10));
             active--;
-            return makeSuccessfulManifest(group);
+            return;
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -136,12 +154,12 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             active++;
             if (active > maxActive) maxActive = active;
             await new Promise((resolve) => setTimeout(resolve, 10));
             active--;
-            return makeSuccessfulManifest(group);
+            return;
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -221,12 +239,12 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             callCounts[group.id] = (callCounts[group.id] ?? 0) + 1;
             if (group.id === "a" && callCounts[group.id] === 1) {
               throw new Error("transient error");
             }
-            return makeSuccessfulManifest(group);
+            return;
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -297,7 +315,6 @@ describe("orchestrator", () => {
       expect(results).toHaveLength(3);
       results.forEach((result) => {
         expect(result.status).toBe("generated");
-        expect(result.filesWritten.length).toBeGreaterThan(0);
         expect(result.error).toBeUndefined();
       });
     });
@@ -319,7 +336,6 @@ describe("orchestrator", () => {
       const failedResult = results.find((r) => r.groupId === "b")!;
       expect(failedResult.status).toBe("failed");
       expect(failedResult.error).toContain("Session failed");
-      expect(failedResult.filesWritten).toEqual([]);
     });
 
     it("maintains independent progress for each parallel group during failures (T032)", async () => {
@@ -389,7 +405,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = {
         run: vi.fn(
-          async (): Promise<AgentManifest> => {
+          async (): Promise<void> => {
             throw new AuthExpiredError("anthropic");
           },
         ),
@@ -413,11 +429,11 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             if (group.id === "b") {
               throw new AuthExpiredError("openai");
             }
-            return makeSuccessfulManifest(group);
+            return;
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -433,7 +449,7 @@ describe("orchestrator", () => {
       const opts = makeCLIOptions();
       const mockAgent = {
         run: vi.fn(
-          async (): Promise<AgentManifest> => {
+          async (): Promise<void> => {
             throw new AuthExpiredError("github-copilot");
           },
         ),
@@ -479,11 +495,11 @@ describe("orchestrator", () => {
           async (
             group: FileGroup,
             _context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             if (group.id === "b") {
               throw new AuthExpiredError("anthropic");
             }
-            return makeSuccessfulManifest(group);
+            return;
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
@@ -501,7 +517,7 @@ describe("orchestrator", () => {
       let callCount = 0;
       const mockAgent = {
         run: vi.fn(
-          async (): Promise<AgentManifest> => {
+          async (): Promise<void> => {
             callCount++;
             if (callCount === 1) {
               throw new Error("transient network error");
@@ -556,8 +572,8 @@ describe("orchestrator", () => {
         const verbose = vi.fn();
 
         const mockAgent = {
-          run: vi.fn(async (): Promise<AgentManifest> => {
-            return makeSuccessfulManifest(group);
+          run: vi.fn(async (): Promise<void> => {
+            return;
           }),
         } as unknown as DocumentationAgent;
 
@@ -569,7 +585,7 @@ describe("orchestrator", () => {
         );
 
         const calls = verbose.mock.calls.map((c) => c[0] as string);
-        expect(calls.some((c) => c.includes("Doc agent wrote"))).toBe(true);
+        expect(calls.some((c) => c.includes("Doc agent completed"))).toBe(true);
       });
 
       it("should log retry attempt when verbose=true", async () => {
@@ -579,10 +595,10 @@ describe("orchestrator", () => {
 
         let callCount = 0;
         const mockAgent = {
-          run: vi.fn(async (g: FileGroup): Promise<AgentManifest> => {
+          run: vi.fn(async (g: FileGroup): Promise<void> => {
             callCount++;
             if (callCount === 1) throw new Error("First attempt fails");
-            return makeSuccessfulManifest(g);
+            return;
           }),
         } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
 

@@ -21,7 +21,7 @@
  */
 
 import { resolve, join, normalize, relative, dirname } from "node:path";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readdir, rmdir } from "node:fs/promises";
 import fg from "fast-glob";
 import { isPathWithin } from "./discovery.js";
 
@@ -321,4 +321,51 @@ export async function writeArchitectureOverview(
   const absoluteDestination = resolve(destinationPath);
   const outputPath = join(absoluteDestination, "architecture.md");
   await writeFile(outputPath, content, "utf-8");
+}
+
+// ── Cleanup ───────────────────────────────────────────────────────────
+
+/**
+ * Recursively removes empty subdirectories within `destinationPath`.
+ *
+ * Walks bottom-up so that nested empty directories are pruned first,
+ * allowing their parent to become empty and be pruned in turn.
+ * The root `destinationPath` itself is never removed.
+ *
+ * Silently ignores errors (permission issues, race conditions, etc.).
+ *
+ * @param destinationPath - Absolute path to the destination directory.
+ */
+export async function removeEmptyDirs(
+  destinationPath: string,
+): Promise<void> {
+  const root = resolve(destinationPath);
+
+  async function walk(dir: string): Promise<void> {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    // Recurse into subdirectories first (bottom-up)
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        await walk(join(dir, entry.name));
+      }
+    }
+
+    // After recursing, try to remove this dir if it's now empty
+    // (but never the root destination itself)
+    if (dir !== root) {
+      try {
+        await rmdir(dir); // throws ENOTEMPTY if not empty
+      } catch {
+        // Not empty or other error — ignore
+      }
+    }
+  }
+
+  await walk(root);
 }

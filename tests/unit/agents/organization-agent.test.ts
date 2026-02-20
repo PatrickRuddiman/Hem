@@ -20,9 +20,17 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/session.js")>();
   return {
     ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["auth/overview.md"] }' },
-    ] as MessagePart[]),
+    promptAndWait: vi.fn().mockResolvedValue([] as MessagePart[]),
+  };
+});
+
+// Mock computeMaxConcurrency to return a deterministic high value
+// so tests don't depend on host machine resources (memory/CPU).
+vi.mock("../../../src/resources.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/resources.js")>();
+  return {
+    ...actual,
+    computeMaxConcurrency: vi.fn().mockReturnValue(10),
   };
 });
 
@@ -72,9 +80,7 @@ function makeClient(overrides?: {
       overrides.responseParts as MessagePart[],
     );
   } else {
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{ "filesWritten": ["auth/overview.md"] }' },
-    ] as MessagePart[]);
+    vi.mocked(promptAndWait).mockResolvedValue([]);
   }
 
   return {
@@ -297,13 +303,15 @@ describe("OrganizationAgent", () => {
       expect(prompt).toContain("placeholder files");
     });
 
-    it("should contain output format JSON example", () => {
+    it("should contain stop instructions (no JSON manifest)", () => {
       const params = makeParams();
 
       const prompt = OrganizationAgent.buildPrompt(params);
 
-      expect(prompt).toContain("filesWritten");
-      expect(prompt).toContain("```json");
+      expect(prompt).toContain("When you are done");
+      expect(prompt).toContain("stop");
+      expect(prompt).not.toContain("filesWritten");
+      expect(prompt).not.toContain("```json");
     });
 
     it('should contain "tsgs/" rule', () => {
@@ -447,14 +455,93 @@ describe("OrganizationAgent", () => {
       expect(prompt).toContain("including any changes requested by the arbiter");
     });
 
-    it("should contain output format", () => {
+    it("should contain stop instructions (no JSON manifest)", () => {
       const params = makeWorkerParams();
 
       const prompt = OrganizationAgent.buildWorkerPrompt(params);
 
-      expect(prompt).toContain("Output format");
-      expect(prompt).toContain("filesWritten");
-      expect(prompt).toContain("```json");
+      expect(prompt).toContain("When you are done");
+      expect(prompt).toContain("stop");
+      expect(prompt).not.toContain("Output format");
+      expect(prompt).not.toContain("filesWritten");
+      expect(prompt).not.toContain("```json");
+    });
+
+    // ── Structured DECISION types (Phase 3) ─────────────────────────
+
+    it("should describe MERGE decision type with source INTO target syntax", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("MERGE");
+      expect(prompt).toContain("INTO");
+      expect(prompt).toContain("DECISION: @your-label MERGE");
+    });
+
+    it("should describe DELETE decision type", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("DECISION: @your-label DELETE");
+      expect(prompt).toContain("delete the specified file");
+    });
+
+    it("DELETE instructions tell worker to use rm via bash tool", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("rm <filepath>");
+      expect(prompt).toContain("bash tool");
+    });
+
+    it("should describe UPDATE-LINKS decision type", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("DECISION: @your-label UPDATE-LINKS");
+      expect(prompt).toContain("update internal links");
+    });
+
+    it("should describe free-form decision type", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("Free-form");
+      expect(prompt).toContain("DECISION: @your-label <instructions>");
+    });
+
+    it("should instruct workers to execute each DECISION using the edit tool", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("**MUST** execute each DECISION");
+      expect(prompt).toContain("edit tool");
+    });
+
+    it("should instruct workers to broadcast an ACK after each decision type", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      // All four decision type descriptions should mention broadcasting an ACK
+      expect(prompt).toContain("After merging, broadcast an ACK");
+      expect(prompt).toContain("After deleting, broadcast an ACK");
+      expect(prompt).toContain("After updating,");
+      expect(prompt).toContain("After executing, broadcast an ACK");
+    });
+
+    it("should state that messages come only from the arbiter", () => {
+      const params = makeWorkerParams();
+
+      const prompt = OrganizationAgent.buildWorkerPrompt(params);
+
+      expect(prompt).toContain("only receive messages from **the arbiter**");
     });
   });
 
@@ -493,14 +580,10 @@ describe("OrganizationAgent", () => {
       const mock = vi.mocked(promptAndWait);
       // Worker promptAndWait calls
       for (let i = 0; i < numWorkers; i++) {
-        mock.mockResolvedValueOnce([
-          { type: "text", text: `{ "filesWritten": ["worker${i + 1}/file.md"] }` },
-        ] as MessagePart[]);
+        mock.mockResolvedValueOnce([]);
       }
       // Arbiter wrap-up promptAndWait call
-      mock.mockResolvedValueOnce([
-        { type: "text", text: '{ "status": "complete" }' },
-      ] as MessagePart[]);
+      mock.mockResolvedValueOnce([]);
 
       const client: SessionClient = {
         session: {
@@ -555,14 +638,10 @@ describe("OrganizationAgent", () => {
       const mock = vi.mocked(promptAndWait);
       // Worker promptAndWait calls
       for (let i = 0; i < numWorkers; i++) {
-        mock.mockResolvedValueOnce([
-          { type: "text", text: `{ "filesWritten": ["worker${i + 1}/file.md"] }` },
-        ] as MessagePart[]);
+        mock.mockResolvedValueOnce([]);
       }
       // Arbiter wrap-up
-      mock.mockResolvedValueOnce([
-        { type: "text", text: '{ "status": "complete" }' },
-      ] as MessagePart[]);
+      mock.mockResolvedValueOnce([]);
 
       const client: SessionClient = {
         session: {
@@ -616,17 +695,13 @@ describe("OrganizationAgent", () => {
       expect(options?.agent).toBe("hemline-org");
     });
 
-    it("should return extracted manifest", async () => {
+    it("should return void", async () => {
       const params = makeParams();
-      const client = makeClient({
-        responseParts: [
-          { type: "text", text: '{ "filesWritten": ["auth/overview.md", "user/profile.md"] }' },
-        ],
-      });
+      const client = makeClient();
 
-      const manifest = await new OrganizationAgent(client, mockTracker).runSingle(params);
+      const result = await new OrganizationAgent(client, mockTracker).runSingle(params);
 
-      expect(manifest.filesWritten).toEqual(["auth/overview.md", "user/profile.md"]);
+      expect(result).toBeUndefined();
     });
 
     it("should throw AuthExpiredError when session.create returns auth error", async () => {
@@ -704,7 +779,6 @@ describe("OrganizationAgent", () => {
     function buildParallelClient(opts: {
       numWorkers: number;
       workerResponses?: Array<Array<{ type: string; text?: string }>>;
-      arbiterWrapUpResponse?: Array<{ type: string; text?: string }>;
     }): SessionClient {
       const totalSessions = opts.numWorkers + 1; // arbiter + workers
       const createMock = vi.fn();
@@ -723,17 +797,11 @@ describe("OrganizationAgent", () => {
         }
       } else {
         for (let i = 0; i < opts.numWorkers; i++) {
-          mock.mockResolvedValueOnce([
-            { type: "text", text: `{ "filesWritten": ["worker${i + 1}/file.md"] }` },
-          ] as MessagePart[]);
+          mock.mockResolvedValueOnce([]);
         }
       }
       // Arbiter wrap-up promptAndWait call
-      mock.mockResolvedValueOnce(
-        (opts.arbiterWrapUpResponse ?? [
-          { type: "text", text: '{ "status": "complete" }' },
-        ]) as MessagePart[],
-      );
+      mock.mockResolvedValueOnce([]);
 
       return {
         session: {
@@ -807,51 +875,28 @@ describe("OrganizationAgent", () => {
       expect(promptAndWait).toHaveBeenCalledTimes(numWorkers + 1);
     });
 
-    it("should return merged manifest from workers only (not arbiter)", async () => {
+    it("should return void (no merged manifest)", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
-      const client = buildParallelClient({
-        numWorkers: 4,
-        workerResponses: [
-          [{ type: "text", text: '{ "filesWritten": ["dir0/file0.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir0/file1.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir1/file0.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir1/file1.md"] }' }],
-        ],
-      });
+      const client = buildParallelClient({ numWorkers: 4 });
 
-      const manifest = await new OrganizationAgent(client, mockTracker).runParallel(params);
+      const result = await new OrganizationAgent(client, mockTracker).runParallel(params);
 
-      expect(manifest.filesWritten).toContain("dir0/file0.md");
-      expect(manifest.filesWritten).toContain("dir0/file1.md");
-      expect(manifest.filesWritten).toContain("dir1/file0.md");
-      expect(manifest.filesWritten).toContain("dir1/file1.md");
-      // Arbiter's response should NOT contribute to the manifest
-      expect(manifest.filesWritten).not.toContain("complete");
+      expect(result).toBeUndefined();
     });
 
-    it("should deduplicate files in merged manifest", async () => {
+    it("should complete without error when workers return void", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(MAX_WORKERS, files.length);
-      const client = buildParallelClient({
-        numWorkers,
-        workerResponses: [
-          [{ type: "text", text: '{ "filesWritten": ["shared/file.md", "dir0/file.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["shared/file.md", "dir1/file.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir0/extra.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir1/extra.md"] }' }],
-        ],
-      });
+      const client = buildParallelClient({ numWorkers });
 
-      const manifest = await new OrganizationAgent(client, mockTracker).runParallel(params);
+      const result = await new OrganizationAgent(client, mockTracker).runParallel(params);
 
-      const count = manifest.filesWritten.filter((f) => f === "shared/file.md").length;
-      expect(count).toBe(1);
-      expect(manifest.filesWritten).toHaveLength(5); // shared + dir0 + dir1 + 2 extras
+      expect(result).toBeUndefined();
     });
 
-    it("should fall back to original files when a worker fails (non-auth error)", async () => {
+    it("should complete when a worker fails (non-auth error) — pipeline discovers files via disk", async () => {
       const files = makeParallelFiles(2); // 4 files → min(4, 4) = 4 workers
       const params = makeParams({ allDocFiles: files });
 
@@ -865,20 +910,12 @@ describe("OrganizationAgent", () => {
 
       // Workers: first succeeds, second fails, third+fourth succeed
       vi.mocked(promptAndWait)
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "filesWritten": ["dir0/reorganized.md"] }' },
-        ] as MessagePart[])
+        .mockResolvedValueOnce([])
         .mockRejectedValueOnce(new Error("Worker timed out"))
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "filesWritten": ["dir1/file0.md"] }' },
-        ] as MessagePart[])
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "filesWritten": ["dir1/file1.md"] }' },
-        ] as MessagePart[])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
         // Arbiter wrap-up
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "status": "complete" }' },
-        ] as MessagePart[]);
+        .mockResolvedValueOnce([]);
 
       const client: SessionClient = {
         session: {
@@ -896,13 +933,10 @@ describe("OrganizationAgent", () => {
         },
       };
 
-      const manifest = await new OrganizationAgent(client, mockTracker).runParallel(params);
+      // Should not throw — non-auth worker failures are tolerated
+      const result = await new OrganizationAgent(client, mockTracker).runParallel(params);
 
-      // Should include successful workers' output + failed worker's original files as fallback
-      expect(manifest.filesWritten.length).toBeGreaterThanOrEqual(2);
-      const allFiles = new Set(manifest.filesWritten);
-      // Successful worker's file should be present
-      expect(allFiles.has("dir0/reorganized.md")).toBe(true);
+      expect(result).toBeUndefined();
     });
 
     it("should throw AuthExpiredError if ANY worker hits auth error", async () => {
@@ -919,16 +953,10 @@ describe("OrganizationAgent", () => {
 
       // Workers: some succeed, one throws AuthExpiredError
       vi.mocked(promptAndWait)
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "filesWritten": ["dir0/file.md"] }' },
-        ] as MessagePart[])
+        .mockResolvedValueOnce([])
         .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"))
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "filesWritten": ["dir1/file0.md"] }' },
-        ] as MessagePart[])
-        .mockResolvedValueOnce([
-          { type: "text", text: '{ "filesWritten": ["dir1/file1.md"] }' },
-        ] as MessagePart[]);
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
 
       const client: SessionClient = {
         session: {
@@ -963,9 +991,7 @@ describe("OrganizationAgent", () => {
         // Second worker throws auth error
         .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"));
 
-      vi.mocked(promptAndWait).mockResolvedValueOnce([
-        { type: "text", text: '{ "filesWritten": ["dir0/file.md"] }' },
-      ] as MessagePart[]);
+      vi.mocked(promptAndWait).mockResolvedValueOnce([]);
 
       const client: SessionClient = {
         session: {
@@ -1029,9 +1055,7 @@ describe("OrganizationAgent", () => {
         // Second worker returns auth error
         .mockResolvedValueOnce({ data: undefined, error: { status: 401, message: "Unauthorized" } });
 
-      vi.mocked(promptAndWait).mockResolvedValueOnce([
-        { type: "text", text: '{ "filesWritten": ["dir0/file.md"] }' },
-      ] as MessagePart[]);
+      vi.mocked(promptAndWait).mockResolvedValueOnce([]);
 
       const client: SessionClient = {
         session: {
@@ -1069,21 +1093,12 @@ describe("OrganizationAgent", () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(MAX_WORKERS, files.length);
-      const client = buildParallelClient({
-        numWorkers,
-        workerResponses: [
-          [{ type: "text", text: '{ "filesWritten": ["dir0/file0.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir0/file1.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir1/file0.md"] }' }],
-          [{ type: "text", text: '{ "filesWritten": ["dir1/file1.md"] }' }],
-        ],
-      });
+      const client = buildParallelClient({ numWorkers });
 
-      const manifest = await new OrganizationAgent(client, mockTracker).runParallel(params);
+      const result = await new OrganizationAgent(client, mockTracker).runParallel(params);
 
       // The method should complete successfully — the finally block ran
-      expect(manifest.filesWritten).toContain("dir0/file0.md");
-      expect(manifest.filesWritten).toContain("dir1/file1.md");
+      expect(result).toBeUndefined();
     });
 
     it("should still clean up SSE when workers throw", async () => {
@@ -1144,7 +1159,7 @@ describe("OrganizationAgent", () => {
       expect(verbose).toHaveBeenCalled();
       const calls = verbose.mock.calls.map((c) => c[0] as string);
       expect(calls.some((c) => c.includes("Splitting"))).toBe(true);
-      expect(calls.some((c) => c.includes("Merged manifest"))).toBe(true);
+      expect(calls.some((c) => c.includes("completed"))).toBe(true);
     });
 
     it("should handle arbiter wrap-up failure gracefully (non-fatal)", async () => {
@@ -1163,9 +1178,7 @@ describe("OrganizationAgent", () => {
       const mock = vi.mocked(promptAndWait);
       // Worker responses succeed
       for (let i = 0; i < numWorkers; i++) {
-        mock.mockResolvedValueOnce([
-          { type: "text", text: `{ "filesWritten": ["worker${i + 1}/file.md"] }` },
-        ] as MessagePart[]);
+        mock.mockResolvedValueOnce([]);
       }
       // Arbiter wrap-up fails
       mock.mockRejectedValueOnce(new Error("Arbiter timed out"));
@@ -1187,10 +1200,10 @@ describe("OrganizationAgent", () => {
       };
 
       // Should NOT throw — arbiter failure is non-fatal
-      const manifest = await new OrganizationAgent(client, mockTracker).runParallel(params);
+      const result = await new OrganizationAgent(client, mockTracker).runParallel(params);
 
-      // Worker manifests should still be merged
-      expect(manifest.filesWritten.length).toBeGreaterThan(0);
+      // Workers completed their work — pipeline discovers files via disk
+      expect(result).toBeUndefined();
     });
   });
 

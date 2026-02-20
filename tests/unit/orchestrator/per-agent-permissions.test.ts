@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createOrchestrator, READ_ONLY_BASH } from "../../../src/orchestrator.js";
+import { createOrchestrator, READ_ONLY_BASH, ORG_AGENT_BASH } from "../../../src/orchestrator.js";
 import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helpers.js";
 
 /*
@@ -9,12 +9,12 @@ import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helper
  *   - createOrchestrator configures per-agent permission overrides
  *   - The global baseline remains deny-all (edit, bash, webfetch)
  *   - Each of the 6 agents has the correct permission profile:
- *     hemline-explore: edit deny,  bash READ_ONLY_BASH, webfetch allow
- *     hemline-doc:     edit allow, bash READ_ONLY_BASH, webfetch allow,  external_directory allow
- *     hemline-arch:    edit allow, bash READ_ONLY_BASH, webfetch allow,  external_directory allow
- *     hemline-org:     edit allow, bash READ_ONLY_BASH, webfetch allow,  external_directory allow
- *     hemline-xref:    edit allow, bash READ_ONLY_BASH, webfetch allow,  external_directory allow
- *     hemline-group:   edit deny,  bash READ_ONLY_BASH, webfetch deny
+ *     hemline-explore: edit deny,  bash READ_ONLY_BASH,  webfetch allow
+ *     hemline-doc:     edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
+ *     hemline-arch:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
+ *     hemline-org:     edit allow, bash ORG_AGENT_BASH,  webfetch allow,  external_directory allow
+ *     hemline-xref:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
+ *     hemline-group:   edit deny,  bash READ_ONLY_BASH,  webfetch deny
  *   - Exactly 6 agent profiles are configured
  *
  * Reference: plan.md lines 172-251.
@@ -202,6 +202,22 @@ describe("orchestrator", () => {
       expect(config.agent["hemline-org"].permission.edit).toBe("allow");
     });
 
+    it("hemline-org: bash is ORG_AGENT_BASH (READ_ONLY_BASH + rm)", async () => {
+      const factory = makeMockFactory();
+      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+
+      const config = getFactoryConfig(factory);
+      expect(config.agent["hemline-org"].permission.bash).toEqual(ORG_AGENT_BASH);
+    });
+
+    it("hemline-org: webfetch is allow", async () => {
+      const factory = makeMockFactory();
+      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+
+      const config = getFactoryConfig(factory);
+      expect(config.agent["hemline-org"].permission.webfetch).toBe("allow");
+    });
+
     it("hemline-org: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
@@ -306,15 +322,30 @@ describe("orchestrator", () => {
       ]);
     });
 
-    it("all agents have READ_ONLY_BASH for bash", async () => {
+    it("all agents except hemline-org have READ_ONLY_BASH for bash", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       for (const [name, agentConfig] of Object.entries(config.agent)) {
+        if (name === "hemline-org") continue;
         const bash = (agentConfig as { permission: { bash: unknown } }).permission.bash;
         expect(bash, `${name} should have READ_ONLY_BASH`).toEqual(READ_ONLY_BASH);
       }
+    });
+
+    it("hemline-org has ORG_AGENT_BASH for bash (READ_ONLY_BASH + rm)", async () => {
+      const factory = makeMockFactory();
+      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+
+      const config = getFactoryConfig(factory);
+      const orgBash = config.agent["hemline-org"].permission.bash;
+      expect(orgBash).toEqual(ORG_AGENT_BASH);
+      // ORG_AGENT_BASH extends READ_ONLY_BASH with rm
+      expect(orgBash["rm *"]).toBe("allow");
+      // Verify it still has the read-only commands
+      expect(orgBash["cat *"]).toBe("allow");
+      expect(orgBash["*"]).toBe("deny");
     });
 
     it("writing agents have external_directory: allow (flat string)", async () => {

@@ -8,14 +8,12 @@ import type {
   ExplorationFindings,
   FileGroup,
   GenerationContext,
-  AgentManifest,
 } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
 import type { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
 import {
   makeGroup,
   makeCLIOptions,
-  makeSuccessfulManifest,
   makeMockAgent,
   makeExplorationFindings,
   makeMockExplorationAgent,
@@ -343,9 +341,8 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
         callOrder.push("explore");
         return makeExplorationFindings("user");
       });
-      docAgent.run.mockImplementation(async (group: FileGroup) => {
+      docAgent.run.mockImplementation(async (_group: FileGroup) => {
         callOrder.push("document");
-        return makeSuccessfulManifest(group);
       });
 
       await generateDocumentation(
@@ -588,7 +585,7 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
           async (
             group: FileGroup,
             context: GenerationContext,
-          ): Promise<AgentManifest> => {
+          ): Promise<void> => {
             if (group.id === "user") {
               userCallCount++;
               contextSnapshots.push({
@@ -599,7 +596,6 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
                 throw new Error("transient failure");
               }
             }
-            return makeSuccessfulManifest(group);
           },
         ),
       } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };

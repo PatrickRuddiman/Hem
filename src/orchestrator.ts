@@ -32,7 +32,6 @@ import type {
   ProgressState,
   GroupStatus,
   ExplorationFindings,
-  AgentManifest,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
@@ -63,6 +62,17 @@ export const READ_ONLY_BASH = {
   "git status *": "allow",
   "git diff *": "allow",
   "*": "deny",
+} as const;
+
+/**
+ * Extended bash permission set for organization workers. Inherits all
+ * read-only commands from {@link READ_ONLY_BASH} and additionally allows
+ * `rm` so workers can delete files when executing arbiter DELETE decisions
+ * instead of writing empty content as a deletion proxy.
+ */
+export const ORG_AGENT_BASH = {
+  ...READ_ONLY_BASH,
+  "rm *": "allow",
 } as const;
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -138,6 +148,15 @@ export async function createOrchestrator(
     external_directory: "allow" as const,
   };
 
+  // Organization workers additionally need `rm` to execute arbiter DELETE
+  // decisions (instead of writing empty content as a deletion proxy).
+  const orgAgentPermission = {
+    edit: "allow" as const,
+    bash: ORG_AGENT_BASH,
+    webfetch: "allow" as const,
+    external_directory: "allow" as const,
+  };
+
   // Resolve the path to the compiled broadcast MCP server script.
   // At runtime, this file lives at dist/orchestrator.js, so the broadcast
   // script is at dist/broadcast-mcp.js in the same directory.
@@ -175,11 +194,15 @@ export async function createOrchestrator(
         /*
          * Per-agent permission overrides.
          *
-         * Writing agents (doc, arch, org, xref):
+         * Writing agents (doc, arch, xref):
          *   - edit: "allow" — agents write documentation files directly
          *   - external_directory: scoped to destination directory only
          *   - bash: READ_ONLY_BASH — can inspect source files
          *   - webfetch: "allow" — can fetch external documentation
+         *
+         * Organization agent (org):
+         *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
+         *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
          *
          * Read-only agents (explore, group):
          *   - edit: "deny" — cannot write files
@@ -200,7 +223,7 @@ export async function createOrchestrator(
             permission: writingAgentPermission,
           },
           "hemline-org": {
-            permission: writingAgentPermission,
+            permission: orgAgentPermission,
           },
           "hemline-xref": {
             permission: writingAgentPermission,
@@ -323,6 +346,9 @@ export async function scanExistingDocs(
  * @param groups           - The file groups to explore.
  * @param options          - CLI options including source path and concurrency.
  * @param onProgress       - Callback to update progress state.
+ * @param onGroupComplete  - Optional callback invoked each time a group's
+ *                           exploration finishes successfully. Used by the
+ *                           streaming pipeline to launch doc agents eagerly.
  * @returns All successful `ExplorationFindings[]`.
  */
 export async function runExploration(
@@ -330,6 +356,7 @@ export async function runExploration(
   groups: FileGroup[],
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
+  onGroupComplete?: (groupId: string, findings: ExplorationFindings) => void,
 ): Promise<ExplorationFindings[]> {
   const sourceRoot = resolve(options.source);
 
@@ -388,6 +415,8 @@ export async function runExploration(
           onProgress({
             explorationStatuses: [...explorationStatuses],
           });
+
+          onGroupComplete?.(group.id, findings);
 
           return findings;
         } catch (error: unknown) {
@@ -466,14 +495,15 @@ export async function runExploration(
 /**
  * Runs the doc agent for a single file group.
  *
- * The agent writes documentation files directly via the edit tool and
- * returns a JSON manifest of files written. Hemline does NOT write files.
+ * The agent writes documentation files directly via the edit tool.
+ * The pipeline discovers what was produced by scanning the destination
+ * directory afterward.
  *
  * @param agent           - The documentation agent instance.
  * @param group           - The file group to document.
  * @param context         - Shared generation context.
  * @param verbose         - Optional verbose logger.
- * @returns A `GenerationResult` with the list of files written.
+ * @returns A `GenerationResult` indicating success or failure.
  */
 export async function runDocAgent(
   agent: DocumentationAgent,
@@ -481,17 +511,16 @@ export async function runDocAgent(
   context: GenerationContext,
   verbose?: (msg: string) => void,
 ): Promise<GenerationResult> {
-  const manifest = await agent.run(group, context, verbose);
+  await agent.run(group, context, verbose);
 
   if (verbose) {
     verbose(
-      `[orchestrator] Doc agent wrote ${manifest.filesWritten.length} file(s) for "${group.id}": ${manifest.filesWritten.join(", ")}`,
+      `[orchestrator] Doc agent completed for "${group.id}"`,
     );
   }
 
   return {
     groupId: group.id,
-    filesWritten: manifest.filesWritten,
     status: "generated",
     error: undefined,
   };
@@ -500,12 +529,13 @@ export async function runDocAgent(
 /**
  * Generates documentation for all file groups in parallel.
  *
- * Implements the two-phase pipeline:
- *   - **Exploration phase**: If an `explorationAgent` is provided,
- *     runs exploration sessions in parallel to discover questions,
- *     integrations, complexity signals, and cross-group dependencies.
- *   - **Documentation phase**: Runs doc-agent sessions in parallel.
- *     Each agent writes files directly and returns a manifest.
+ * Implements a streaming pipeline that overlaps exploration and documentation:
+ *   - **Exploration + existing docs scan** run in parallel.
+ *   - **Documentation** for each group starts as soon as its exploration
+ *     finishes, rather than waiting for all explorations to complete.
+ *   - Each doc agent receives accumulated exploration findings at launch time.
+ *
+ * When no `explorationAgent` is provided, all doc agents launch immediately.
  *
  * @param agent              - The documentation agent instance.
  * @param groups             - The file groups to document.
@@ -535,30 +565,85 @@ export async function generateDocumentation(
       }
     : undefined;
 
-  // ── Exploration phase ───────────────────────────────────────────
-  let allFindings: ExplorationFindings[] = [];
+  // ── Per-group exploration gates ─────────────────────────────────
+  // Each group gets a promise that resolves when its exploration finishes
+  // (or immediately if no exploration agent is provided).
+  const groupGates = new Map<string, { resolve: (findings: ExplorationFindings | undefined) => void; reject: (err: unknown) => void }>();
+  const groupGatePromises = new Map<string, Promise<ExplorationFindings | undefined>>();
+
+  for (const group of groups) {
+    const gate = {} as { resolve: (findings: ExplorationFindings | undefined) => void; reject: (err: unknown) => void };
+    const promise = new Promise<ExplorationFindings | undefined>((res, rej) => {
+      gate.resolve = res;
+      gate.reject = rej;
+    });
+    // Suppress unhandled-rejection warnings: gate promises may be rejected
+    // before the doc agent starts awaiting (due to concurrency limits).
+    // The await at the doc agent still re-throws the rejection.
+    promise.catch(() => {});
+    groupGates.set(group.id, gate);
+    groupGatePromises.set(group.id, promise);
+  }
+
+  // Accumulated findings — grows as explorations complete.
+  const allFindings: ExplorationFindings[] = [];
+
+  // ── Launch exploration + existingDocs scan in parallel ───────────
+  let explorationPromise: Promise<ExplorationFindings[]> | undefined;
+  let existingDocsPromise: Promise<Array<{ path: string; content: string }>>;
 
   if (explorationAgent) {
     if (verbose) {
       verbose(`[orchestrator] Exploration phase: ${groups.length} groups`);
     }
 
-    allFindings = await runExploration(
+    explorationPromise = runExploration(
       explorationAgent,
       groups,
       options,
       onProgress,
+      // Streaming callback: resolve the gate for each completed group
+      (groupId, findings) => {
+        allFindings.push(findings);
+        groupGates.get(groupId)?.resolve(findings);
+      },
     );
 
-    if (verbose) {
-      verbose(
-        `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored`,
-      );
+    // When exploration fully settles, resolve any remaining gates for groups
+    // whose exploration failed so their doc agents can proceed without findings.
+    // On AuthExpiredError, reject all remaining gates to abort doc agents.
+    explorationPromise.then(
+      () => {
+        for (const gate of groupGates.values()) {
+          gate.resolve(undefined);
+        }
+      },
+      (err: unknown) => {
+        if (err instanceof AuthExpiredError) {
+          // Reject remaining gates — doc agents will propagate the error
+          for (const gate of groupGates.values()) {
+            gate.reject(err);
+          }
+        } else {
+          // Non-auth errors: still let doc agents proceed
+          for (const gate of groupGates.values()) {
+            gate.resolve(undefined);
+          }
+        }
+      },
+    );
+  } else {
+    // No exploration — resolve all gates immediately
+    for (const gate of groupGates.values()) {
+      gate.resolve(undefined);
     }
   }
 
-  // ── Scan existing docs for merge context ─────────────────────────
-  const existingDocs = await scanExistingDocs(destinationPath, verbose);
+  // Scan existing docs in parallel with exploration
+  existingDocsPromise = scanExistingDocs(destinationPath, verbose);
+
+  // ── Wait for existing docs (needed before launching any doc agent) ──
+  const existingDocs = await existingDocsPromise;
 
   if (verbose) {
     verbose(
@@ -572,20 +657,6 @@ export async function generateDocumentation(
   if (verbose) {
     verbose(`[orchestrator] Documentation phase: ${groups.length} groups, concurrency=${options.concurrency}`);
   }
-
-  // Build the shared generation context
-  const context: GenerationContext = {
-    projectName,
-    sourceRoot: resolve(options.source),
-    destinationPath,
-    allGroups: groups.map((group) => ({
-      id: group.id,
-      label: group.label,
-      files: group.files.map((f) => f.path),
-    })),
-    explorationFindings: allFindings,
-    existingDocs,
-  };
 
   // Initialize per-group session tracking
   const sessions: GenerationSession[] = groups.map((group) => ({
@@ -626,6 +697,9 @@ export async function generateDocumentation(
   const results = await Promise.allSettled(
     groups.map((group, i) =>
       limit(async (): Promise<GenerationResult> => {
+        // Wait for this group's exploration to finish (or resolve immediately)
+        const groupFindings = await groupGatePromises.get(group.id);
+
         const session = sessions[i]!;
 
         session.status = "active";
@@ -636,12 +710,18 @@ export async function generateDocumentation(
           groupStatuses: [...groupStatuses],
         });
 
-        // Build per-group context with group-specific exploration findings
-        const groupFindings = allFindings.find(
-          (f) => f.groupId === group.id,
-        );
+        // Build per-group context with accumulated findings at this point
         const groupContext: GenerationContext = {
-          ...context,
+          projectName,
+          sourceRoot: resolve(options.source),
+          destinationPath,
+          allGroups: groups.map((g) => ({
+            id: g.id,
+            label: g.label,
+            files: g.files.map((f) => f.path),
+          })),
+          explorationFindings: [...allFindings],
+          existingDocs,
           groupFindings,
         };
 
@@ -725,7 +805,6 @@ export async function generateDocumentation(
 
             return {
               groupId: group.id,
-              filesWritten: [],
               status: "failed",
               error: retryMessage,
             };
@@ -734,6 +813,32 @@ export async function generateDocumentation(
       }),
     ),
   );
+
+  // ── Wait for exploration to fully settle ────────────────────────
+  // (it may still be running for groups that didn't gate a doc agent,
+  //  e.g. groups whose exploration failed)
+  if (explorationPromise) {
+    try {
+      await explorationPromise;
+    } catch (err: unknown) {
+      if (err instanceof AuthExpiredError) {
+        throw err;
+      }
+      // Non-auth exploration errors were already handled inside runExploration
+    }
+
+    if (verbose) {
+      verbose(
+        `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored`,
+      );
+    }
+  }
+
+  // Resolve any remaining gates for groups whose exploration failed
+  // (they never got an onGroupComplete callback)
+  for (const gate of groupGates.values()) {
+    gate.resolve(undefined);
+  }
 
   // Check for AuthExpiredError in settled results
   for (const result of results) {
@@ -756,7 +861,6 @@ export async function generateDocumentation(
         : String(result.reason);
     return {
       groupId: "unknown",
-      filesWritten: [],
       status: "failed" as const,
       error,
     };

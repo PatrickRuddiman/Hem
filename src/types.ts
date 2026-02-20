@@ -98,23 +98,13 @@ export interface FileGroup {
 // ── Generation ──────────────────────────────────────────────────────────
 
 /**
- * Manifest returned by an agent that writes documentation files directly.
- * The agent writes files via the edit tool and reports what it wrote.
- */
-export interface AgentManifest {
-  /** Relative paths of files written or edited within the destination. */
-  filesWritten: string[];
-}
-
-/**
  * Result of a single doc-agent run for one file group.
- * The agent writes files directly; this tracks what was produced.
+ * The agent writes files directly to disk; the pipeline discovers
+ * what was produced by scanning the destination directory.
  */
 export interface GenerationResult {
   /** The `FileGroup.id` this result corresponds to. */
   groupId: string;
-  /** Relative paths of files the agent wrote within the destination. */
-  filesWritten: string[];
   /** Current status. */
   status: "generated" | "failed";
   /** Error message if generation failed. */

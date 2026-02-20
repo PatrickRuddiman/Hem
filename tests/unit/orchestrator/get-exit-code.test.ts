@@ -7,7 +7,6 @@ describe("orchestrator", () => {
     function makeResult(status: "generated" | "failed"): GenerationResult {
       return {
         groupId: "test",
-        filesWritten: status === "generated" ? ["test/test.md"] : [],
         status,
         error: status === "failed" ? "error" : undefined,
       };

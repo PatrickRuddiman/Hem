@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   createSessionTracker,
-  extractFilesFromToolHistory,
   promptAndWait,
   POLL_INTERVAL_MS,
   MAX_PROMPT_TIMEOUT_MS,
@@ -11,16 +10,15 @@ import { AuthExpiredError } from "../../src/auth.js";
 
 /*
  * Tests for src/session.ts — centralized session tracker, prompt flow,
- * and tool history recovery.
+ * and timeout recovery.
  *
  * Covers:
  *   - createSessionTracker: single/multiple session tracking, pop on
  *     completion, timeout, auth error propagation, lazy start/pause,
  *     verbose logging
- *   - extractFilesFromToolHistory: PatchPart file extraction
  *   - promptAndWait: full async flow (promptAsync → tracker → messages)
- *   - Timeout recovery: when tracker returns "timeout", files recovered
- *     from tool history
+ *   - Timeout recovery: when tracker returns "timeout", response parts
+ *     returned as-is
  *   - Constants: exported values
  */
 
@@ -419,113 +417,6 @@ describe("createSessionTracker", () => {
   });
 });
 
-// ── extractFilesFromToolHistory ──────────────────────────────────────────
-
-describe("extractFilesFromToolHistory", () => {
-  it("should extract .md file paths from patch parts", () => {
-    const messages = [
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "patch", files: ["docs/auth.md", "docs/api.md"] } as MessagePart,
-        ],
-      },
-    ];
-
-    const result = extractFilesFromToolHistory(messages);
-
-    expect(result).toEqual(["docs/api.md", "docs/auth.md"]);
-  });
-
-  it("should deduplicate files across messages", () => {
-    const messages = [
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "patch", files: ["docs/auth.md"] } as MessagePart,
-        ],
-      },
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "patch", files: ["docs/auth.md", "docs/api.md"] } as MessagePart,
-        ],
-      },
-    ];
-
-    const result = extractFilesFromToolHistory(messages);
-
-    expect(result).toEqual(["docs/api.md", "docs/auth.md"]);
-  });
-
-  it("should only include .md files", () => {
-    const messages = [
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "patch", files: ["docs/auth.md", "src/auth.ts", "README.txt"] } as MessagePart,
-        ],
-      },
-    ];
-
-    const result = extractFilesFromToolHistory(messages);
-
-    expect(result).toEqual(["docs/auth.md"]);
-  });
-
-  it("should return empty array when no patch parts exist", () => {
-    const messages = [
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "text", text: "Here is the result" } as MessagePart,
-          { type: "tool", tool: "edit" } as MessagePart,
-        ],
-      },
-    ];
-
-    const result = extractFilesFromToolHistory(messages);
-
-    expect(result).toEqual([]);
-  });
-
-  it("should return empty array for empty messages", () => {
-    const result = extractFilesFromToolHistory([]);
-
-    expect(result).toEqual([]);
-  });
-
-  it("should skip non-string entries in files array", () => {
-    const messages = [
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "patch", files: ["docs/auth.md", 42 as unknown as string, null as unknown as string] } as MessagePart,
-        ],
-      },
-    ];
-
-    const result = extractFilesFromToolHistory(messages);
-
-    expect(result).toEqual(["docs/auth.md"]);
-  });
-
-  it("should return sorted results", () => {
-    const messages = [
-      {
-        info: { role: "assistant" },
-        parts: [
-          { type: "patch", files: ["docs/z-file.md", "docs/a-file.md", "docs/m-file.md"] } as MessagePart,
-        ],
-      },
-    ];
-
-    const result = extractFilesFromToolHistory(messages);
-
-    expect(result).toEqual(["docs/a-file.md", "docs/m-file.md", "docs/z-file.md"]);
-  });
-});
-
 // ── promptAndWait ────────────────────────────────────────────────────────
 
 describe("promptAndWait", () => {
@@ -668,7 +559,7 @@ describe("promptAndWait", () => {
 
   // ── Timeout recovery ──────────────────────────────────────────────────
 
-  it("should recover files from tool history on timeout", async () => {
+  it("should return response parts as-is on timeout", async () => {
     const client = makeClient({
       messagesResult: {
         data: [
@@ -693,19 +584,18 @@ describe("promptAndWait", () => {
       { verbose, tracker },
     );
 
-    // Should return a synthetic text part with recovered file paths
-    expect(result).toHaveLength(1);
-    expect(result[0].type).toBe("text");
-    const parsed = JSON.parse(result[0].text!);
-    expect(parsed.filesWritten).toEqual(["auth/api.md", "auth/overview.md"]);
+    // Should return the accumulated response parts as-is (no synthesized manifest)
+    expect(result).toEqual([
+      { type: "patch", files: ["auth/overview.md", "auth/api.md"] },
+      { type: "text", text: "I wrote some files" },
+    ]);
 
-    // Verbose should mention recovery
+    // Verbose should mention timeout
     const calls = verbose.mock.calls.map((c) => c[0] as string);
     expect(calls.some((c) => c.includes("timed out"))).toBe(true);
-    expect(calls.some((c) => c.includes("Recovered 2 file(s)"))).toBe(true);
   });
 
-  it("should return response parts on timeout when no files recovered from tool history", async () => {
+  it("should return response parts on timeout even with only text parts", async () => {
     const client = makeClient({
       messagesResult: {
         data: [
@@ -729,13 +619,14 @@ describe("promptAndWait", () => {
       { verbose, tracker },
     );
 
-    // Should return the existing response parts (even though timed out)
+    // Should return the existing response parts as-is (even though timed out)
     expect(result).toEqual([
       { type: "text", text: "I was working on it..." },
     ]);
 
+    // Verbose should mention timeout
     const calls = verbose.mock.calls.map((c) => c[0] as string);
-    expect(calls.some((c) => c.includes("No files recovered"))).toBe(true);
+    expect(calls.some((c) => c.includes("timed out"))).toBe(true);
   });
 
   it("should find the last assistant message (not first)", async () => {

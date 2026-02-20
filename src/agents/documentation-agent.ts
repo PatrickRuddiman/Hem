@@ -2,8 +2,8 @@
  * LLM-assisted documentation generation agent for hemline.
  *
  * Uses an OpenCode session to generate documentation for a single file
- * group. The agent writes documentation files directly via the edit tool
- * and returns a JSON manifest of files written.
+ * group. The agent writes documentation files directly via the edit tool.
+ * The pipeline discovers what was written by scanning disk afterward.
  *
  * Architecture (v2):
  *   - The agent has full autonomy over file naming, structure, and how
@@ -12,19 +12,16 @@
  *   - If existing docs are provided, the agent merges inline.
  *   - If troubleshooting-worthy patterns are found, the agent writes
  *     TSG files inline.
- *   - The agent returns a JSON manifest: `{ "filesWritten": [...] }`
  */
 
 import {
   promptAndWait,
-  extractFilesWritten,
   type SessionClient,
   type SessionTracker,
 } from "../session.js";
 import type {
   FileGroup,
   GenerationContext,
-  AgentManifest,
   ExplorationFindings,
 } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -33,7 +30,7 @@ import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
 /**
  * An agent that uses an LLM to generate documentation for a single
- * file group. The agent writes files directly and returns a manifest.
+ * file group. The agent writes files directly via the edit tool.
  */
 export class DocumentationAgent {
   constructor(
@@ -48,14 +45,13 @@ export class DocumentationAgent {
    * @param context - Shared generation context (includes exploration findings,
    *                  existing docs for merge, destination path).
    * @param verbose - Optional logging callback (writes to stderr).
-   * @returns An `AgentManifest` listing the files written.
-   * @throws If session creation, prompting, or response extraction fails.
+   * @throws If session creation or prompting fails.
    */
   async run(
     group: FileGroup,
     context: GenerationContext,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     const tag = `doc-agent:${group.id}`;
 
     // 1. Build prompt (file contents are NOT embedded — agent reads via tools)
@@ -97,23 +93,16 @@ export class DocumentationAgent {
     }
 
     // 3. Send prompt and wait for response — use hemline-doc agent
-    const responseParts = await promptAndWait(
+    await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
       { verbose, agent: "hemline-doc", tracker: this.tracker, label: `doc:${group.id}` },
     );
 
-    // 4. Extract manifest from response
-    const manifest = extractFilesWritten(responseParts);
-
     if (verbose) {
-      verbose(
-        `[${tag}] Agent reported ${manifest.filesWritten.length} file(s): ${manifest.filesWritten.join(", ") || "(none)"}`,
-      );
+      verbose(`[${tag}] Agent completed`);
     }
-
-    return manifest;
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -240,7 +229,7 @@ export class DocumentationAgent {
       "",
       `**You write files directly using the edit tool.** Do NOT return Markdown content`,
       `in your response text. Instead, use the edit tool to create and write files in`,
-      `the destination directory. After writing all files, return a JSON manifest.`,
+      `the destination directory. When you are done writing all files, stop.`,
       "",
     );
 
@@ -421,27 +410,12 @@ export class DocumentationAgent {
       parts.push("");
     }
 
-    // 10. Output format — JSON manifest
-    parts.push("## Output format", "");
+    // 10. Done
+    parts.push("## When you are done", "");
     parts.push(
-      `After writing all documentation files using the edit tool, respond with ONLY`,
-      `a JSON manifest listing the relative paths of files you wrote (relative to the`,
-      `destination directory):`,
-      "",
-      "```json",
-      `{`,
-      `  "filesWritten": [`,
-      `    "auth/user-authentication.md",`,
-      `    "tsgs/auth-token-expiry.md"`,
-      `  ]`,
-      `}`,
-      "```",
-      "",
-      "Key rules:",
-      "- Write files using the edit tool — do NOT return Markdown in your response",
-      "- The JSON manifest must be the ONLY content in your final response",
-      "- Paths in `filesWritten` must be relative to the destination directory",
-      "- Every file you wrote MUST appear in the manifest",
+      `After writing all documentation files using the edit tool, simply stop.`,
+      `Do NOT return a JSON manifest or any other structured output.`,
+      `The pipeline will scan the destination directory to discover what you wrote.`,
     );
 
     return parts.join("\n");

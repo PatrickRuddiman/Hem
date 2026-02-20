@@ -8,16 +8,14 @@
  * Architecture (v2):
  *   - Reads all generated docs from disk.
  *   - Adds cross-reference links between related pages.
- *   - Returns an `AgentManifest` listing the final set of files.
+ *   - The pipeline discovers the final file set by scanning disk afterward.
  */
 
 import {
   promptAndWait,
-  extractFilesWritten,
   type SessionClient,
   type SessionTracker,
 } from "../session.js";
-import type { AgentManifest } from "../types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -38,7 +36,8 @@ export interface CrossRefPromptParams {
  * An agent that reads all generated documentation and adds inter-document
  * cross-reference links for improved navigation.
  *
- * Edits files directly via the edit tool and returns a manifest.
+ * Edits files directly via the edit tool. The pipeline discovers the
+ * final file set by scanning disk afterward.
  */
 export class CrossRefAgent {
   constructor(
@@ -51,13 +50,12 @@ export class CrossRefAgent {
    *
    * @param params  - Cross-reference parameters including file paths.
    * @param verbose - Optional logging callback (writes to stderr).
-   * @returns An `AgentManifest` listing the final set of documentation files.
    * @throws If session creation or prompting fails.
    */
   async run(
     params: CrossRefPromptParams,
     verbose?: (msg: string) => void,
-  ): Promise<AgentManifest> {
+  ): Promise<void> {
     const tag = "xref-agent";
 
     // 1. Build prompt
@@ -99,23 +97,16 @@ export class CrossRefAgent {
     }
 
     // 3. Send prompt — use hemline-xref agent
-    const responseParts = await promptAndWait(
+    await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
       { verbose, agent: "hemline-xref", tracker: this.tracker, label: "cross-references" },
     );
 
-    // 4. Extract manifest
-    const manifest = extractFilesWritten(responseParts);
-
     if (verbose) {
-      verbose(
-        `[${tag}] Agent reported ${manifest.filesWritten.length} file(s): ${manifest.filesWritten.join(", ") || "(none)"}`,
-      );
+      verbose(`[${tag}] Agent completed`);
     }
-
-    return manifest;
   }
 
   /**
@@ -131,7 +122,7 @@ export class CrossRefAgent {
       `to improve navigation between related pages.`,
       "",
       `**You edit files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text. After making changes, return a JSON manifest.`,
+      `in your response text. When you are done making changes, stop.`,
       "",
     );
 
@@ -176,19 +167,11 @@ export class CrossRefAgent {
     );
 
     parts.push(
-      "## Output format",
+      "## When you are done",
       "",
-      "After making changes using the edit tool, respond with ONLY a JSON manifest",
-      "listing ALL documentation files that currently exist:",
-      "",
-      "```json",
-      `{ "filesWritten": ["auth/overview.md", "user/overview.md", "tsgs/auth-issues.md"] }`,
-      "```",
-      "",
-      "Key rules:",
-      "- Edit files using the edit tool — do NOT return Markdown in your response",
-      "- The manifest must list ALL final documentation files",
-      "- Paths must be relative to the destination directory",
+      "After making changes using the edit tool, simply stop.",
+      "Do NOT return a JSON manifest or any other structured output.",
+      "The pipeline will scan the destination directory to discover the final file set.",
     );
 
     return parts.join("\n");
