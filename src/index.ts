@@ -25,7 +25,9 @@
 import { Command } from "commander";
 import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
+import { realpathSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type {
   CLIOptions,
   ModelSelection,
@@ -849,11 +851,17 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
 
 // ── Parse & run ────────────────────────────────────────────────────────
 
-const scriptUrl = new URL(import.meta.url).pathname;
+const scriptPath = fileURLToPath(import.meta.url);
 const isDirectRun =
   process.argv[1] !== undefined &&
-  (scriptUrl === process.argv[1] ||
-    scriptUrl === new URL(`file://${process.argv[1]}`).pathname);
+  (() => {
+    try {
+      return realpathSync(process.argv[1]!) === scriptPath;
+    } catch {
+      // Fallback for broken symlinks or permission errors
+      return process.argv[1] === scriptPath;
+    }
+  })();
 
 if (isDirectRun) {
   const prog = buildProgram();
