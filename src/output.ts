@@ -174,10 +174,39 @@ export function generateTableOfContents(
   );
   lines.push("");
 
+  // Append the navigable link list
+  lines.push(generateTocLinkList(projectName, docFiles));
+
+  return lines.join("\n");
+}
+
+/**
+ * Generates only the navigable link-list portion of the table of contents.
+ *
+ * This is the body that gets inserted into an AI-generated index.md via
+ * the `<!-- TOC -->` placeholder, or appended to the procedural fallback
+ * header by `generateTableOfContents()`.
+ *
+ * Produces:
+ *   - Quick Navigation (link to architecture.md, if present)
+ *   - Subdirectory sections (alphabetical)
+ *   - Troubleshooting Guides section
+ *   - Overview section (top-level non-special files)
+ *
+ * @param projectName - The project name (unused currently, reserved for future heading customization).
+ * @param docFiles    - Relative paths of all documentation files.
+ * @returns Markdown string containing only the sectioned link list.
+ */
+export function generateTocLinkList(
+  _projectName: string,
+  docFiles: string[],
+): string {
+  const lines: string[] = [];
+
   // Navigation links
   const hasArch = docFiles.includes("architecture.md");
   if (hasArch) {
-    lines.push("## Quick Navigation");
+    lines.push("## Quick navigation");
     lines.push("");
     lines.push(
       "- [Architecture Overview](./architecture.md) — High-level system design and component interactions",
@@ -252,6 +281,29 @@ export function generateTableOfContents(
 }
 
 /**
+ * Replaces the `<!-- TOC -->` placeholder in AI-generated index content
+ * with the procedurally generated table of contents link list.
+ *
+ * If the placeholder is not found, the link list is appended at the end
+ * as a safety fallback.
+ *
+ * @param agentContent - The AI-generated index.md content containing `<!-- TOC -->`.
+ * @param tocLinkList  - The procedural link list from `generateTocLinkList()`.
+ * @returns The final index.md content with the placeholder replaced.
+ */
+export function replaceTocPlaceholder(
+  agentContent: string,
+  tocLinkList: string,
+): string {
+  const placeholder = "<!-- TOC -->";
+  if (agentContent.includes(placeholder)) {
+    return agentContent.replace(placeholder, tocLinkList);
+  }
+  // Fallback: append TOC at the end
+  return agentContent.trimEnd() + "\n\n" + tocLinkList;
+}
+
+/**
  * Converts a directory name to a section heading.
  *
  * Converts kebab-case directory names to Title Case:
@@ -269,24 +321,50 @@ export function dirToHeading(dir: string): string {
 }
 
 /**
+ * Known acronyms and special-cased words for title generation.
+ *
+ * When converting kebab-case filenames to Title Case, these words are
+ * replaced with their canonical casing rather than naive first-letter
+ * capitalization (e.g., `llm` → `LLM`, not `Llm`).
+ */
+const ACRONYM_MAP: Record<string, string> = {
+  llm: "LLM",
+  cli: "CLI",
+  sdk: "SDK",
+  sse: "SSE",
+  mcp: "MCP",
+  tsg: "TSG",
+  tsgs: "TSGs",
+  api: "API",
+  ui: "UI",
+  opencode: "OpenCode",
+};
+
+/**
  * Derives a display title from a file path.
  *
- * Converts kebab-case filenames to Title Case:
+ * Converts kebab-case filenames to Title Case with acronym awareness:
  *   `features/user-authentication.md` → `User Authentication`
+ *   `llm-grouping-agent.md`          → `LLM Grouping Agent`
+ *   `sse-relay-lifecycle.md`          → `SSE Relay Lifecycle`
  *
  * @param filePath - Relative file path.
  * @returns A human-readable title.
  */
-function fileToTitle(filePath: string): string {
+export function fileToTitle(filePath: string): string {
   // Extract filename without extension and directory
   const parts = filePath.split("/");
   const filename = parts[parts.length - 1] ?? filePath;
   const stem = filename.replace(/\.md$/, "");
 
-  // Convert kebab-case to Title Case
+  // Convert kebab-case to Title Case with acronym awareness
   return stem
     .split("-")
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (ACRONYM_MAP[lower]) return ACRONYM_MAP[lower];
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
     .join(" ");
 }
 

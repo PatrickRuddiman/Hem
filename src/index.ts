@@ -24,8 +24,8 @@
 
 import { Command } from "commander";
 import { createRequire } from "node:module";
-import { resolve, basename } from "node:path";
-import { access } from "node:fs/promises";
+import { resolve, basename, join } from "node:path";
+import { access, readFile } from "node:fs/promises";
 import type {
   CLIOptions,
   ModelSelection,
@@ -55,6 +55,7 @@ import { groupFiles } from "./grouping.js";
 import { GroupingAgent } from "./agents/grouping-agent.js";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ArchitectureAgent } from "./agents/architecture-agent.js";
+import { IndexAgent } from "./agents/index-agent.js";
 import { OrganizationAgent } from "./agents/organization-agent.js";
 import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
@@ -67,6 +68,8 @@ export { getExitCode };
 import { renderDashboard } from "./progress.js";
 import {
   generateTableOfContents,
+  generateTocLinkList,
+  replaceTocPlaceholder,
   writeTableOfContents,
   writeArchitectureOverview,
   scanDocFiles,
@@ -549,18 +552,69 @@ export async function handleGenerate(
         });
       }
 
-      // ── Step 10i: TOC generation (programmatic, scans disk) ────────────
+      // ── Step 10i: Index page generation (AI-generated + procedural TOC) ──
       {
         updateState({ phase: "indexing" });
         const indexFiles: string[] = [];
 
         try {
-          // Scan actual files on disk for the TOC
+          // Scan actual files on disk for the TOC link list
           const diskFiles = await deps.scanDocFiles(absoluteDestination);
-          const tocContent = deps.generateTableOfContents(projectName, diskFiles);
-          await deps.writeTableOfContents(absoluteDestination, tocContent);
+
+          let indexWritten = false;
+
+          // Try AI-generated index.md with <!-- TOC --> placeholder
+          try {
+            const indexAgent = new IndexAgent(orchestrator.client as any, tracker);
+            await indexAgent.run(
+              {
+                projectName,
+                destinationPath: absoluteDestination,
+                allDocFiles,
+                allFindings: explorationFindings,
+                allGroupSummaries: groups.map((group) => ({
+                  id: group.id,
+                  label: group.label,
+                  files: group.files.map((f) => f.path),
+                })),
+              },
+              verboseLog,
+            );
+
+            // Read back what the agent wrote
+            const indexPath = join(absoluteDestination, "index.md");
+            const agentContent = await readFile(indexPath, "utf-8");
+
+            // Replace <!-- TOC --> placeholder with procedural link list
+            const tocLinkList = generateTocLinkList(projectName, diskFiles);
+            const finalContent = replaceTocPlaceholder(agentContent, tocLinkList);
+            await deps.writeTableOfContents(absoluteDestination, finalContent);
+            indexWritten = true;
+          } catch (agentErr: unknown) {
+            if (agentErr instanceof AuthExpiredError) {
+              throw agentErr;
+            }
+            const msg =
+              agentErr instanceof Error ? agentErr.message : String(agentErr);
+            if (verboseLog) {
+              verboseLog(`[index-agent] Failed, falling back to procedural TOC: ${msg}`);
+            }
+            updateState({
+              warnings: [`Index page agent failed (using fallback): ${msg}`],
+            });
+          }
+
+          // Fallback: procedural TOC generation
+          if (!indexWritten) {
+            const tocContent = deps.generateTableOfContents(projectName, diskFiles);
+            await deps.writeTableOfContents(absoluteDestination, tocContent);
+          }
+
           indexFiles.push("index.md");
         } catch (tocErr: unknown) {
+          if (tocErr instanceof AuthExpiredError) {
+            throw tocErr;
+          }
           const msg =
             tocErr instanceof Error ? tocErr.message : String(tocErr);
           updateState({
@@ -580,7 +634,14 @@ export async function handleGenerate(
       await orchestrator.shutdown();
     }
 
-    // ── Step 10j: Complete phase ──────────────────────────────────────
+    // ── Step 10k: Complete phase ──────────────────────────────────────
+    // Final disk scan to get the actual page count (includes all agent output).
+    // This runs AFTER orchestrator shutdown — it's just a filesystem call.
+    const finalDocFiles = await deps.scanDocFiles(absoluteDestination);
+    const totalPages = finalDocFiles.filter(
+      (f) => f !== "index.md",
+    ).length;
+
     const completedAt = Date.now();
     const failedResults = results.filter((r) => r.status === "failed");
     const warnings = failedResults.map(
@@ -590,6 +651,7 @@ export async function handleGenerate(
     updateState({
       phase: "complete",
       completedAt,
+      totalPages,
       completedSessions: results.length - failedResults.length,
       failedSessions: failedResults.length,
       warnings,

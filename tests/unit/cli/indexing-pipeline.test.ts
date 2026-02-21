@@ -1,15 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
-const { mockArchRun, mockOrgRun, mockXrefRun } = vi.hoisted(() => ({
+const { mockArchRun, mockOrgRun, mockXrefRun, mockIndexRun } = vi.hoisted(() => ({
   mockArchRun: vi.fn().mockResolvedValue(undefined),
   mockOrgRun: vi.fn().mockResolvedValue(undefined),
   mockXrefRun: vi.fn().mockResolvedValue(undefined),
+  mockIndexRun: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
   ArchitectureAgent: vi.fn().mockImplementation(function () {
     return { run: mockArchRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/index-agent.js", () => ({
+  IndexAgent: vi.fn().mockImplementation(function () {
+    return { run: mockIndexRun };
   }),
 }));
 
@@ -47,6 +54,7 @@ beforeEach(() => {
   mockArchRun.mockReset().mockResolvedValue(undefined);
   mockOrgRun.mockReset().mockResolvedValue(undefined);
   mockXrefRun.mockReset().mockResolvedValue(undefined);
+  mockIndexRun.mockReset().mockResolvedValue(undefined);
 });
 
 import { handleGenerate } from "../../../src/index.js";
@@ -141,6 +149,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
 
   describe("table of contents generation", () => {
     it("should call scanDocFiles and generateTableOfContents with projectName and docFiles", async () => {
+      // Force IndexAgent to fail so the fallback procedural TOC path is exercised
+      mockIndexRun.mockRejectedValueOnce(new Error("agent unavailable"));
+
       const mockResults = createMockResults();
       const deps = createMockDeps({
         generateDocumentation: vi.fn().mockResolvedValue({
@@ -156,9 +167,10 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      // scanDocFiles is called 5 times: once after generation, once after org,
-      // once after crossref, once after architecture, and once for the TOC.
-      expect(deps.scanDocFiles).toHaveBeenCalledTimes(5);
+      // scanDocFiles is called 6 times: once after generation, once after org,
+      // once after crossref, once after architecture, once for the TOC, and
+      // once for the final page count (totalPages fix).
+      expect(deps.scanDocFiles).toHaveBeenCalledTimes(6);
       expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
       const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
       // First arg should be the project name (basename of source)
@@ -168,6 +180,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     });
 
     it("should call writeTableOfContents with the absolute destination and generated content", async () => {
+      // Force IndexAgent to fail so the fallback procedural TOC path is exercised
+      mockIndexRun.mockRejectedValueOnce(new Error("agent unavailable"));
+
       const { resolve } = await import("node:path");
       const deps = createMockDeps({
         generateTableOfContents: vi.fn().mockReturnValue("# My TOC Content\n"),
@@ -478,6 +493,126 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       );
       expect(completeCall).toBeDefined();
       expect(process.exitCode).toBeUndefined();
+    });
+  });
+
+  // ── IndexAgent integration ────────────────────────────────────────
+
+  describe("IndexAgent integration", () => {
+    it("should call IndexAgent.run during indexing phase", async () => {
+      const mockOrchestrator = createMockOrchestrator();
+      const deps = createMockDeps({
+        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(mockIndexRun).toHaveBeenCalledTimes(1);
+      const args = mockIndexRun.mock.calls[0]!;
+      expect(args[0]).toHaveProperty("projectName");
+      expect(args[0]).toHaveProperty("destinationPath");
+      expect(args[0]).toHaveProperty("allDocFiles");
+      expect(args[0]).toHaveProperty("allFindings");
+      expect(args[0]).toHaveProperty("allGroupSummaries");
+    });
+
+    it("should fall back to procedural TOC when IndexAgent fails", async () => {
+      const mockDashboard = createMockDashboard();
+      mockIndexRun.mockRejectedValueOnce(new Error("Index agent crashed"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      // Should fall back to procedural TOC
+      expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
+      expect(deps.writeTableOfContents).toHaveBeenCalledTimes(1);
+
+      // Pipeline should still complete
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+    });
+
+    it("should include IndexAgent failure warning in progress state when agent fails", async () => {
+      const mockDashboard = createMockDashboard();
+      mockIndexRun.mockRejectedValueOnce(new Error("LLM unavailable"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const warningCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) =>
+          call[0].warnings &&
+          call[0].warnings.some((w: string) => w.includes("Index page agent failed")),
+      );
+      expect(warningCall).toBeDefined();
+      expect(warningCall![0].warnings[0]).toContain("LLM unavailable");
+    });
+
+    it("should not fail the pipeline when IndexAgent fails", async () => {
+      const mockDashboard = createMockDashboard();
+      mockIndexRun.mockRejectedValueOnce(new Error("agent failed"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+  });
+
+  // ── totalPages fix ────────────────────────────────────────────────
+
+  describe("totalPages accuracy", () => {
+    it("should update totalPages in complete phase based on final disk scan", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+        scanDocFiles: vi.fn().mockResolvedValue([
+          "features/auth.md",
+          "features/user.md",
+          "architecture.md",
+          "index.md",
+        ]),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      // totalPages should be 3 (excludes index.md)
+      expect(completeCall![0].totalPages).toBe(3);
     });
   });
 });

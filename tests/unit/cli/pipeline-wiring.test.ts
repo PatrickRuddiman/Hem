@@ -1,15 +1,22 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
-const { mockArchRun, mockOrgRun, mockXrefRun } = vi.hoisted(() => ({
+const { mockArchRun, mockOrgRun, mockXrefRun, mockIndexRun } = vi.hoisted(() => ({
   mockArchRun: vi.fn().mockResolvedValue(undefined),
   mockOrgRun: vi.fn().mockResolvedValue(undefined),
   mockXrefRun: vi.fn().mockResolvedValue(undefined),
+  mockIndexRun: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
   ArchitectureAgent: vi.fn().mockImplementation(function () {
     return { run: mockArchRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/index-agent.js", () => ({
+  IndexAgent: vi.fn().mockImplementation(function () {
+    return { run: mockIndexRun };
   }),
 }));
 
@@ -47,6 +54,7 @@ beforeEach(() => {
   mockArchRun.mockReset().mockResolvedValue(undefined);
   mockOrgRun.mockReset().mockResolvedValue(undefined);
   mockXrefRun.mockReset().mockResolvedValue(undefined);
+  mockIndexRun.mockReset().mockResolvedValue(undefined);
 });
 
 import { handleGenerate, getExitCode } from "../../../src/index.js";
@@ -182,6 +190,8 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         callOrder.push("architectureAgent.run");
         return undefined;
       });
+      // Force IndexAgent to fail so the fallback procedural TOC path is exercised
+      mockIndexRun.mockRejectedValue(new Error("agent unavailable"));
 
       await handleGenerate(
         { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
@@ -205,6 +215,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "generateTableOfContents",
         "writeTableOfContents",
         "removeEmptyDirs",
+        "scanDocFiles",            // final page count (totalPages fix)
       ]);
     });
 

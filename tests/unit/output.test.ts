@@ -7,6 +7,9 @@ import {
   resolveOutputPath,
   validateDestinationPath,
   generateTableOfContents,
+  generateTocLinkList,
+  replaceTocPlaceholder,
+  fileToTitle,
   writeTableOfContents,
   writeArchitectureOverview,
   scanDocFiles,
@@ -408,19 +411,19 @@ describe("output", () => {
       expect(toc).toContain("[Architecture Overview](./architecture.md)");
     });
 
-    it("should include a Quick Navigation section when architecture.md exists", () => {
+    it("should include a Quick navigation section when architecture.md exists", () => {
       const toc = generateTableOfContents("MyProject", [
         "architecture.md",
         "features/user.md",
       ]);
 
-      expect(toc).toContain("## Quick Navigation");
+      expect(toc).toContain("## Quick navigation");
     });
 
-    it("should not include Quick Navigation when architecture.md is absent", () => {
+    it("should not include Quick navigation when architecture.md is absent", () => {
       const toc = generateTableOfContents("MyProject", ["features/user.md"]);
 
-      expect(toc).not.toContain("## Quick Navigation");
+      expect(toc).not.toContain("## Quick navigation");
     });
 
     it("should render dynamic subdirectory sections with links", () => {
@@ -564,7 +567,7 @@ describe("output", () => {
         "index.md",
       ]);
 
-      expect(toc).toContain("## Quick Navigation");
+      expect(toc).toContain("## Quick navigation");
       expect(toc).toContain("## Auth");
       expect(toc).toContain("## Infra");
       expect(toc).toContain("## Troubleshooting Guides");
@@ -816,6 +819,213 @@ describe("output", () => {
 
       // Should not throw
       await expect(removeEmptyDirs(nonExistent)).resolves.toBeUndefined();
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // fileToTitle (acronym awareness)
+  // ────────────────────────────────────────────────────────────────────
+  describe("fileToTitle", () => {
+    it("should convert kebab-case filename to Title Case", () => {
+      expect(fileToTitle("user-authentication.md")).toBe("User Authentication");
+    });
+
+    it("should uppercase known acronyms like LLM", () => {
+      expect(fileToTitle("llm-grouping-agent.md")).toBe("LLM Grouping Agent");
+    });
+
+    it("should uppercase CLI", () => {
+      expect(fileToTitle("cli-entry-point.md")).toBe("CLI Entry Point");
+    });
+
+    it("should uppercase SDK", () => {
+      expect(fileToTitle("sdk-integration.md")).toBe("SDK Integration");
+    });
+
+    it("should uppercase SSE", () => {
+      expect(fileToTitle("sse-relay-lifecycle.md")).toBe("SSE Relay Lifecycle");
+    });
+
+    it("should uppercase MCP", () => {
+      expect(fileToTitle("mcp-server.md")).toBe("MCP Server");
+    });
+
+    it("should uppercase API", () => {
+      expect(fileToTitle("api-endpoints.md")).toBe("API Endpoints");
+    });
+
+    it("should handle OpenCode special casing", () => {
+      expect(fileToTitle("opencode-server.md")).toBe("OpenCode Server");
+    });
+
+    it("should handle TSG/TSGs special casing", () => {
+      expect(fileToTitle("tsgs/tsg-database.md")).toBe("TSG Database");
+    });
+
+    it("should strip directory prefix", () => {
+      expect(fileToTitle("features/user-authentication.md")).toBe("User Authentication");
+    });
+
+    it("should handle deeply nested paths", () => {
+      expect(fileToTitle("a/b/c/my-file.md")).toBe("My File");
+    });
+
+    it("should handle single word filenames", () => {
+      expect(fileToTitle("overview.md")).toBe("Overview");
+    });
+
+    it("should handle multiple acronyms in one filename", () => {
+      expect(fileToTitle("llm-api-sdk.md")).toBe("LLM API SDK");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // generateTocLinkList
+  // ────────────────────────────────────────────────────────────────────
+  describe("generateTocLinkList", () => {
+    it("should produce Quick navigation section when architecture.md is present", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "architecture.md",
+        "features/user.md",
+      ]);
+
+      expect(linkList).toContain("## Quick navigation");
+      expect(linkList).toContain("[Architecture Overview](./architecture.md)");
+    });
+
+    it("should not produce Quick navigation when architecture.md is absent", () => {
+      const linkList = generateTocLinkList("MyProject", ["features/user.md"]);
+
+      expect(linkList).not.toContain("## Quick navigation");
+    });
+
+    it("should group files by subdirectory", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "auth/login.md",
+        "auth/logout.md",
+        "infra/services.md",
+      ]);
+
+      expect(linkList).toContain("## Auth");
+      expect(linkList).toContain("## Infra");
+      expect(linkList).toContain("[Login](./auth/login.md)");
+      expect(linkList).toContain("[Services](./infra/services.md)");
+    });
+
+    it("should place TSG files in Troubleshooting Guides section", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "tsgs/db-issues.md",
+      ]);
+
+      expect(linkList).toContain("## Troubleshooting Guides");
+      expect(linkList).toContain("[Db Issues](./tsgs/db-issues.md)");
+    });
+
+    it("should place top-level files in Overview section", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "getting-started.md",
+      ]);
+
+      expect(linkList).toContain("## Overview");
+      expect(linkList).toContain("[Getting Started](./getting-started.md)");
+    });
+
+    it("should exclude index.md and architecture.md from link sections", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "index.md",
+        "architecture.md",
+      ]);
+
+      // Should not appear as links in any section
+      expect(linkList).not.toContain("## Overview");
+      // architecture.md should only appear in Quick navigation, not as a regular link
+      expect(linkList).toContain("## Quick navigation");
+    });
+
+    it("should return an empty string for an empty file list (no sections)", () => {
+      const linkList = generateTocLinkList("MyProject", []);
+
+      // No sections generated
+      expect(linkList.trim()).toBe("");
+    });
+
+    it("should sort files within each section", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "auth/zebra.md",
+        "auth/alpha.md",
+      ]);
+
+      const lines = linkList.split("\n");
+      const authLinks = lines.filter((l) => l.includes("](./auth/"));
+      expect(authLinks[0]).toContain("alpha");
+      expect(authLinks[1]).toContain("zebra");
+    });
+
+    it("should not include the H1 title or intro paragraph", () => {
+      const linkList = generateTocLinkList("MyProject", [
+        "features/user.md",
+      ]);
+
+      expect(linkList).not.toContain("# MyProject Documentation");
+      expect(linkList).not.toContain("pages");
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────
+  // replaceTocPlaceholder
+  // ────────────────────────────────────────────────────────────────────
+  describe("replaceTocPlaceholder", () => {
+    it("should replace <!-- TOC --> with the link list", () => {
+      const agentContent = "# My Project\n\nIntro.\n\n<!-- TOC -->\n\nClosing.";
+      const tocLinkList = "## Features\n\n- [Auth](./auth.md)";
+
+      const result = replaceTocPlaceholder(agentContent, tocLinkList);
+
+      expect(result).toContain("# My Project");
+      expect(result).toContain("## Features");
+      expect(result).toContain("[Auth](./auth.md)");
+      expect(result).toContain("Closing.");
+      expect(result).not.toContain("<!-- TOC -->");
+    });
+
+    it("should append link list when placeholder is missing", () => {
+      const agentContent = "# My Project\n\nIntro paragraph.";
+      const tocLinkList = "## Features\n\n- [Auth](./auth.md)";
+
+      const result = replaceTocPlaceholder(agentContent, tocLinkList);
+
+      expect(result).toContain("# My Project");
+      expect(result).toContain("Intro paragraph.");
+      expect(result).toContain("## Features");
+      expect(result).toContain("[Auth](./auth.md)");
+    });
+
+    it("should replace only the first occurrence of <!-- TOC -->", () => {
+      const agentContent = "<!-- TOC -->\n\n<!-- TOC -->";
+      const tocLinkList = "REPLACED";
+
+      const result = replaceTocPlaceholder(agentContent, tocLinkList);
+
+      expect(result).toBe("REPLACED\n\n<!-- TOC -->");
+    });
+
+    it("should handle empty agent content with fallback append", () => {
+      const agentContent = "";
+      const tocLinkList = "## Links";
+
+      const result = replaceTocPlaceholder(agentContent, tocLinkList);
+
+      expect(result).toContain("## Links");
+    });
+
+    it("should handle empty toc link list", () => {
+      const agentContent = "# Project\n\n<!-- TOC -->\n\nEnd.";
+      const tocLinkList = "";
+
+      const result = replaceTocPlaceholder(agentContent, tocLinkList);
+
+      expect(result).toBe("# Project\n\n\n\nEnd.");
+      expect(result).not.toContain("<!-- TOC -->");
     });
   });
 });
