@@ -1,9 +1,9 @@
 {
-  "name": "hemline",
+  "name": "hem",
   "version": "1.0.0",
   "type": "module",
   "bin": {
-    "hemline": "./dist/index.js"
+    "hem": "./dist/index.js"
   },
   "engines": {
     "node": ">=20.0.0"

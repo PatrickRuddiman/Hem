@@ -4,11 +4,11 @@ This phase generates the navigation and structural documents that make the docum
 
 ## Spec Kit Context
 
-- **Feature:** 001-hemline-cli
-- **Specification:** specs/001-hemline-cli/spec.md (User Story 6, lines 98-109)
-- **Plan:** specs/001-hemline-cli/plan.md (Pipeline Phases, lines 129-134)
-- **Data Model:** specs/001-hemline-cli/data-model.md (DocumentationPlan, HierarchyNode, PlannedTopic)
-- **CLI Contract:** specs/001-hemline-cli/contracts/cli-interface.md (Output Structure, lines 44-63)
+- **Feature:** 001-hem-cli
+- **Specification:** specs/001-hem-cli/spec.md (User Story 6, lines 98-109)
+- **Plan:** specs/001-hem-cli/plan.md (Pipeline Phases, lines 129-134)
+- **Data Model:** specs/001-hem-cli/data-model.md (DocumentationPlan, HierarchyNode, PlannedTopic)
+- **CLI Contract:** specs/001-hem-cli/contracts/cli-interface.md (Output Structure, lines 44-63)
 
 ## Tasks
 

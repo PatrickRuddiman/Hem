@@ -1,6 +1,6 @@
 # Phase 04: User Story 1 — Answer the Questions Code Asks
 
-This phase embeds quality standard #1 into all three agent prompts that produce content: ExplorationAgent, DocumentationAgent, and ArchitectureAgent. After this phase, hemline documentation will go beyond surface-level descriptions to answer the operational, conceptual, architectural, and troubleshooting questions that integrations, services, and dependencies naturally raise.
+This phase embeds quality standard #1 into all three agent prompts that produce content: ExplorationAgent, DocumentationAgent, and ArchitectureAgent. After this phase, Hem documentation will go beyond surface-level descriptions to answer the operational, conceptual, architectural, and troubleshooting questions that integrations, services, and dependencies naturally raise.
 
 ## Spec Kit Context
 

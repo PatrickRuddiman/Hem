@@ -253,11 +253,11 @@ describe("OrganizationAgent", () => {
 
   describe("OrganizationAgent.buildPrompt", () => {
     it("should contain the project name", () => {
-      const params = makeParams({ projectName: "hemline" });
+      const params = makeParams({ projectName: "Hem" });
 
       const prompt = OrganizationAgent.buildPrompt(params);
 
-      expect(prompt).toContain("hemline");
+      expect(prompt).toContain("Hem");
     });
 
     it("should contain the destination path", () => {
@@ -671,18 +671,18 @@ describe("OrganizationAgent", () => {
   // ── runSingle() ───────────────────────────────────────────────────────
 
   describe("runSingle()", () => {
-    it("should create a session with title 'hemline: organization'", async () => {
+    it("should create a session with title 'Hem: organization'", async () => {
       const params = makeParams();
       const client = makeClient();
 
       await new OrganizationAgent(client, mockTracker).runSingle(params);
 
       expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "hemline: organization" },
+        body: { title: "Hem: organization" },
       });
     });
 
-    it("should call promptAndWait with buildPrompt output and agent 'hemline-org'", async () => {
+    it("should call promptAndWait with buildPrompt output and agent 'hem-org'", async () => {
       const params = makeParams();
       const client = makeClient();
 
@@ -692,7 +692,7 @@ describe("OrganizationAgent", () => {
       const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
       expect(sessionId).toBe("session-123");
       expect(parts[0].text).toContain("My Project");
-      expect(options?.agent).toBe("hemline-org");
+      expect(options?.agent).toBe("hem-org");
     });
 
     it("should return void", async () => {
@@ -842,7 +842,7 @@ describe("OrganizationAgent", () => {
 
       // First session.create call should be for the arbiter
       const firstCall = vi.mocked(client.session.create).mock.calls[0]!;
-      expect(firstCall[0]).toEqual({ body: { title: "hemline: arbiter" } });
+      expect(firstCall[0]).toEqual({ body: { title: "Hem: arbiter" } });
     });
 
     it("should send arbiter initial prompt via promptAsync (fire-and-forget)", async () => {
@@ -860,7 +860,7 @@ describe("OrganizationAgent", () => {
         (c) => c[0]?.path?.id === "session-arbiter",
       );
       expect(arbiterCall).toBeDefined();
-      expect(arbiterCall![0]?.body?.agent).toBe("hemline-org");
+      expect(arbiterCall![0]?.body?.agent).toBe("hem-org");
     });
 
     it("should call promptAndWait for each worker + arbiter wrap-up", async () => {
@@ -1219,7 +1219,7 @@ describe("OrganizationAgent", () => {
     });
 
     it("should have BROADCAST_TOOL_NAME defined", () => {
-      expect(BROADCAST_TOOL_NAME).toBe("hemline-broadcast_broadcast");
+      expect(BROADCAST_TOOL_NAME).toBe("hem-broadcast_broadcast");
     });
   });
 });

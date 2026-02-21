@@ -5,7 +5,7 @@
 ## Prerequisites
 
 - Node.js 20+
-- Existing hemline codebase (from 001-hemline-cli)
+- Existing Hem codebase (from 001-hem-cli)
 - All 001 dependencies already installed
 
 No new dependencies are introduced by this feature. All changes use the existing `@opencode-ai/sdk` per-agent configuration capabilities.
@@ -70,7 +70,7 @@ npm test
 
 ```bash
 # After building, test against any Node.js project:
-npx hemline -s ./src -d ./test-docs
+npx hem -s ./src -d ./test-docs
 
 # Verify output structure:
 ls ./test-docs/
@@ -95,8 +95,8 @@ git diff
 # Should show no changes outside ./test-docs/
 
 # Test merge behavior:
-# Run hemline twice on the same project — second run should merge, not overwrite
-npx hemline -s ./src -d ./test-docs
+# Run Hem twice on the same project — second run should merge, not overwrite
+npx hem -s ./src -d ./test-docs
 # Check that existing accurate content is preserved
 ```
 

@@ -1,32 +1,32 @@
 # Phase 01: Project Setup
 
-This phase initializes the hemline project from scratch: creating the directory structure, npm package configuration, installing all production and development dependencies, and setting up the TypeScript compiler. Once complete, the project will compile with `tsc` and the binary entry point will be wired up for `npx hemline`. This is a prerequisite for all subsequent phases.
+This phase initializes the Hem project from scratch: creating the directory structure, npm package configuration, installing all production and development dependencies, and setting up the TypeScript compiler. Once complete, the project will compile with `tsc` and the binary entry point will be wired up for `npx hem`. This is a prerequisite for all subsequent phases.
 
 ## Spec Kit Context
 
-- **Feature:** 001-hemline-cli
-- **Specification:** specs/001-hemline-cli/spec.md
-- **Plan:** specs/001-hemline-cli/plan.md
-- **Data Model:** specs/001-hemline-cli/data-model.md
-- **CLI Contract:** specs/001-hemline-cli/contracts/cli-interface.md
-- **Quickstart:** specs/001-hemline-cli/quickstart.md
+- **Feature:** 001-hem-cli
+- **Specification:** specs/001-hem-cli/spec.md
+- **Plan:** specs/001-hem-cli/plan.md
+- **Data Model:** specs/001-hem-cli/data-model.md
+- **CLI Contract:** specs/001-hem-cli/contracts/cli-interface.md
+- **Quickstart:** specs/001-hem-cli/quickstart.md
 
 ## Tasks
 
 - [x] T001 Create the project directory structure: `src/`, `tests/unit/`, `tests/integration/` directories. Verify all three directories exist after creation.
   > Completed: Created `src/`, `tests/unit/`, `tests/integration/` with `.gitkeep` files. All three directories verified to exist.
 
-- [x] T002 Initialize the npm project by creating `package.json` with the following configuration: `name: "hemline"`, `version: "1.0.0"`, `type: "module"`, `bin: { "hemline": "./dist/index.js" }`, `engines: { "node": ">=20.0.0" }`, `files: ["dist"]`, `scripts: { "build": "tsc", "test": "vitest run", "lint": "tsc --noEmit" }`. Reference `specs/001-hemline-cli/contracts/cli-interface.md` lines 220-244 for the exact npm package configuration.
+- [x] T002 Initialize the npm project by creating `package.json` with the following configuration: `name: "Hem"`, `version: "1.0.0"`, `type: "module"`, `bin: { "Hem": "./dist/index.js" }`, `engines: { "node": ">=20.0.0" }`, `files: ["dist"]`, `scripts: { "build": "tsc", "test": "vitest run", "lint": "tsc --noEmit" }`. Reference `specs/001-hem-cli/contracts/cli-interface.md` lines 220-244 for the exact npm package configuration.
   > Completed: Created `package.json` with all specified fields (name, version, type, bin, engines, files, scripts). Verified valid JSON and all required fields present.
 
-- [x] T003 Install production dependencies by running: `npm install @opencode-ai/sdk opencode commander fast-glob vectra p-limit ink ink-spinner react`. Verify all packages appear in `package.json` under `dependencies`. These are the exact dependencies specified in `specs/001-hemline-cli/plan.md` line 13.
+- [x] T003 Install production dependencies by running: `npm install @opencode-ai/sdk opencode commander fast-glob vectra p-limit ink ink-spinner react`. Verify all packages appear in `package.json` under `dependencies`. These are the exact dependencies specified in `specs/001-hem-cli/plan.md` line 13.
   > Completed: Installed 8 of 9 packages — `@opencode-ai/sdk`, `commander`, `fast-glob`, `vectra`, `p-limit`, `ink`, `ink-spinner`, `react`. The `opencode` package does not exist on npm (404). Its functionality (`createOpencode`, `createOpencodeServer`, `createOpencodeClient`, `createOpencodeTui`) is bundled within `@opencode-ai/sdk` which re-exports everything from its `./server` and `./client` sub-paths. All 8 installed packages verified present in `package.json` under `dependencies`.
 
 - [x] T004 Install development dependencies by running: `npm install -D typescript vitest @types/node @types/react`. Verify all packages appear in `package.json` under `devDependencies`.
   > Completed: Installed all 4 dev dependencies — `typescript` (^5.9.3), `vitest` (^4.0.18), `@types/node` (^25.2.3), `@types/react` (^19.2.14). All packages verified present in `package.json` under `devDependencies`.
 
-- [x] T005 Create `tsconfig.json` with the following ESM-compatible configuration: `target: "ES2022"`, `module: "node16"`, `moduleResolution: "node16"`, `outDir: "./dist"`, `rootDir: "./src"`, `strict: true`, `declaration: true`, `esModuleInterop: true`, `skipLibCheck: true`, `forceConsistentCasingInFileNames: true`, `jsx: "react-jsx"`, `include: ["src/**/*"]`, `exclude: ["node_modules", "dist", "tests"]`. Reference `specs/001-hemline-cli/quickstart.md` lines 58-74 for the exact configuration. Also create a minimal `src/index.ts` with a shebang line (`#!/usr/bin/env node`) and a `console.log("hemline")` placeholder so that `tsc` compiles successfully. Verify compilation works by running `npx tsc`.
-  > Completed: Created `tsconfig.json` with all specified compiler options including `jsx: "react-jsx"` for Ink/React support. Created `src/index.ts` with shebang line and placeholder `console.log("hemline")`. Verified `npx tsc` compiles successfully producing `dist/index.js` and `dist/index.d.ts`. Verified `node dist/index.js` outputs "hemline".
+- [x] T005 Create `tsconfig.json` with the following ESM-compatible configuration: `target: "ES2022"`, `module: "node16"`, `moduleResolution: "node16"`, `outDir: "./dist"`, `rootDir: "./src"`, `strict: true`, `declaration: true`, `esModuleInterop: true`, `skipLibCheck: true`, `forceConsistentCasingInFileNames: true`, `jsx: "react-jsx"`, `include: ["src/**/*"]`, `exclude: ["node_modules", "dist", "tests"]`. Reference `specs/001-hem-cli/quickstart.md` lines 58-74 for the exact configuration. Also create a minimal `src/index.ts` with a shebang line (`#!/usr/bin/env node`) and a `console.log("Hem")` placeholder so that `tsc` compiles successfully. Verify compilation works by running `npx tsc`.
+  > Completed: Created `tsconfig.json` with all specified compiler options including `jsx: "react-jsx"` for Ink/React support. Created `src/index.ts` with shebang line and placeholder `console.log("Hem")`. Verified `npx tsc` compiles successfully producing `dist/index.js` and `dist/index.d.ts`. Verified `node dist/index.js` outputs "Hem".
 
 ## Completion
 

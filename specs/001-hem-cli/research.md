@@ -1,6 +1,6 @@
-# Research: hemline CLI
+# Research: Hem CLI
 
-**Branch**: `001-hemline-cli` | **Date**: 2026-02-16
+**Branch**: `001-hem-cli` | **Date**: 2026-02-16
 **Prerequisites**: [plan.md](./plan.md)
 
 ## Research 1: OpenCode SDK Session API
@@ -100,7 +100,7 @@
 - Node.js 20+ has mature ESM support
 - `"type": "module"` in `package.json` makes all `.js` files ESM by default
 - `tsconfig.json`: `"module": "node16"`, `"target": "ES2022"`, `"moduleResolution": "node16"`
-- `bin` field: `"hemline": "./dist/index.js"` with `#!/usr/bin/env node` shebang
+- `bin` field: `"Hem": "./dist/index.js"` with `#!/usr/bin/env node` shebang
 - All dependencies (`@opencode-ai/sdk`, `commander`, `vectra`, `fast-glob`, `p-limit`) support ESM imports
 
 **Alternatives considered**:

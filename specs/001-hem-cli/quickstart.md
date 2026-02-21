@@ -1,6 +1,6 @@
-# Quickstart: hemline CLI
+# Quickstart: Hem CLI
 
-**Branch**: `001-hemline-cli` | **Date**: 2026-02-16
+**Branch**: `001-hem-cli` | **Date**: 2026-02-16
 
 ## Prerequisites
 
@@ -13,7 +13,7 @@ No other tools need to be installed. OpenCode is bundled as an npm dependency an
 ```bash
 # Clone the repo
 git clone <repo-url>
-cd hemline
+cd Hem
 
 # Install dependencies
 npm install
@@ -78,7 +78,7 @@ npm install -D typescript vitest @types/node @types/react
 
 ```bash
 # After building, test against any Node.js project:
-npx hemline -s ./src -d ./test-docs -f "**/*.ts"
+npx hem -s ./src -d ./test-docs -f "**/*.ts"
 
 # First run will prompt for auth setup (no pre-configuration needed).
 # Choose "Use free models" for quick testing without an API key.
@@ -92,8 +92,8 @@ git diff
 # Should show no changes outside ./test-docs/
 
 # Test auth commands:
-npx hemline auth list
-npx hemline auth login
+npx hem auth list
+npx hem auth login
 ```
 
 ## Implementation Order

@@ -1,6 +1,6 @@
-# Data Model: hemline CLI
+# Data Model: Hem CLI
 
-**Branch**: `001-hemline-cli` | **Date**: 2026-02-16
+**Branch**: `001-hem-cli` | **Date**: 2026-02-16
 **Prerequisites**: [plan.md](./plan.md), [research.md](./research.md)
 
 ## Entities
@@ -43,7 +43,7 @@ The resolved model to use for documentation generation.
 
 ### UserPreferences
 
-Persisted user preferences stored in `~/.config/hemline/preferences.json`.
+Persisted user preferences stored in `~/.config/hem/preferences.json`.
 
 | Field | Type | Description |
 |-------|------|-------------|
@@ -51,7 +51,7 @@ Persisted user preferences stored in `~/.config/hemline/preferences.json`.
 | `agreedToFreeModelTerms` | `boolean` | Whether user acknowledged data security warnings for free models |
 | `lastUsedAt` | `string \| undefined` | ISO 8601 timestamp of last successful run |
 
-**Storage**: `~/.config/hemline/preferences.json`. Created on first successful auth. Directory created automatically if missing.
+**Storage**: `~/.config/hem/preferences.json`. Created on first successful auth. Directory created automatically if missing.
 
 ---
 
@@ -309,7 +309,7 @@ CLIOptions
   ├─→ Auth Check → AuthState
   │                 ├── ConnectedProvider[]
   │                 ├── ModelSelection
-  │                 └── UserPreferences (loaded from ~/.config/hemline/preferences.json)
+  │                 └── UserPreferences (loaded from ~/.config/hem/preferences.json)
   │                       └── FreeModelInfo[] (fetched from Zen catalog if needed)
   └─→ Discovery → FileInfo[]
                     └─→ Grouping → FileGroup[]

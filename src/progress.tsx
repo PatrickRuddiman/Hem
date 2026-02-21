@@ -566,7 +566,7 @@ export function Header({ modelLabel }: HeaderProps): React.ReactElement {
   return (
     <Box marginBottom={1}>
       <Text bold>
-        hemline v1.0.0 {"\u00B7"} {modelLabel}
+        Hem v1.0.0 {"\u00B7"} {modelLabel}
       </Text>
     </Box>
   );

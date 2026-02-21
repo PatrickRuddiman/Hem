@@ -1,22 +1,22 @@
-# CLI Interface Contract: hemline
+# CLI Interface Contract: Hem
 
-**Branch**: `001-hemline-cli` | **Date**: 2026-02-16
+**Branch**: `001-hem-cli` | **Date**: 2026-02-16
 
 ## Commands
 
 ### Generate Documentation (default)
 
 ```
-npx hemline [options]
+npx hem [options]
 ```
 
 ### Auth Management
 
 ```
-npx hemline auth login        # Interactive provider/method selection
-npx hemline auth list         # Show connected providers
-npx hemline auth logout       # Remove all credentials
-npx hemline auth logout <id>  # Remove credentials for a specific provider
+npx hem auth login        # Interactive provider/method selection
+npx hem auth list         # Show connected providers
+npx hem auth logout       # Remove all credentials
+npx hem auth logout <id>  # Remove credentials for a specific provider
 ```
 
 ## Options
@@ -93,7 +93,7 @@ In-depth explanation of the code, design decisions, and behavior.
 ### First-Run Prompt (no credentials detected)
 
 ```
-hemline v1.0.0
+Hem v1.0.0
 
   No LLM provider configured. Choose how to get started:
 
@@ -130,7 +130,7 @@ hemline v1.0.0
 ### Auth Commands Output
 
 ```
-$ npx hemline auth list
+$ npx hem auth list
 
   Connected providers:
     ✓ anthropic    Claude Pro/Max (OAuth)
@@ -138,7 +138,7 @@ $ npx hemline auth list
 
   Default model: anthropic/claude-sonnet-4
 
-$ npx hemline auth logout anthropic
+$ npx hem auth logout anthropic
 
   ✓ Removed credentials for anthropic.
 ```
@@ -148,7 +148,7 @@ $ npx hemline auth logout anthropic
 The progress display is rendered as an Ink (React for CLI) application with live-updating multi-line dashboard:
 
 ```
-hemline v1.0.0 · anthropic/claude-sonnet-4
+Hem v1.0.0 · anthropic/claude-sonnet-4
 
 [discovery]  Found 47 files (3 binary skipped)          ✓
 [grouping]   12 groups (8 feature, 4 layer)              ✓
@@ -173,7 +173,7 @@ hemline v1.0.0 · anthropic/claude-sonnet-4
 After completion:
 
 ```
-hemline v1.0.0 · anthropic/claude-sonnet-4
+Hem v1.0.0 · anthropic/claude-sonnet-4
 
 [discovery]  Found 47 files (3 binary skipped)          ✓
 [grouping]   12 groups (8 feature, 4 layer)              ✓
@@ -195,7 +195,7 @@ Each group row updates in real-time: spinner (⠋) while generating, checkmark (
   Check your --source and --files options.
 
 ✗ --api-key requires --model to specify which provider to use.
-  Example: npx hemline --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx
+  Example: npx hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx
 
 ✗ Source directory ./nonexistent does not exist.
 
@@ -204,25 +204,25 @@ Each group row updates in real-time: spinner (⠋) while generating, checkmark (
   Run with DEBUG=1 for detailed logs.
 
 ✗ Authentication expired for anthropic.
-  Run `npx hemline auth login` to re-authenticate.
+  Run `npx hem auth login` to re-authenticate.
 
 ✗ Model "opencode/some-removed-model" is no longer available.
-  Run `npx hemline` without --model to select a new model.
+  Run `npx hem` without --model to select a new model.
 
 ✗ Could not reach OpenCode Zen model catalog.
   Check your internet connection, or log in with an existing provider:
-  npx hemline auth login
+  npx hem auth login
 ```
 
 ## npm Package Configuration
 
 ```json
 {
-  "name": "hemline",
+  "name": "Hem",
   "version": "1.0.0",
   "type": "module",
   "bin": {
-    "hemline": "./dist/index.js"
+    "Hem": "./dist/index.js"
   },
   "engines": {
     "node": ">=20.0.0"

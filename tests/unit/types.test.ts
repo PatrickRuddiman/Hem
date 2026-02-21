@@ -517,18 +517,18 @@ describe("types", () => {
 
   it("should accept AgentPermissionConfig with simple permissions", () => {
     const config: AgentPermissionConfig = {
-      agentName: "hemline-explore",
+      agentName: "hem-explore",
       edit: "deny",
       bash: "deny",
       webfetch: "allow",
     };
-    expect(config.agentName).toBe("hemline-explore");
+    expect(config.agentName).toBe("hem-explore");
     expect(config.edit).toBe("deny");
   });
 
   it("should accept AgentPermissionConfig with glob-pattern bash permissions", () => {
     const config: AgentPermissionConfig = {
-      agentName: "hemline-generate",
+      agentName: "hem-generate",
       edit: "deny",
       bash: {
         "cat *": "allow",

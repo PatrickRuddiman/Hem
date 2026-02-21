@@ -21,7 +21,7 @@ import type { UserPreferences } from "../../../src/types.js";
  *   - savePreferences() writes formatted JSON with trailing newline
  *   - savePreferences() auto-creates the config directory
  *   - Round-trip: save then load returns identical data
- *   - CONFIG_DIR and PREFERENCES_PATH point to ~/.config/hemline
+ *   - CONFIG_DIR and PREFERENCES_PATH point to ~/.config/hem
  */
 
 describe("auth — preferences I/O", () => {
@@ -32,7 +32,7 @@ describe("auth — preferences I/O", () => {
     // Create a unique temp directory per test.
     tempDir = join(
       tmpdir(),
-      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hem-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -44,9 +44,9 @@ describe("auth — preferences I/O", () => {
   // ── Constants ────────────────────────────────────────────────────────
 
   describe("constants", () => {
-    it("should set CONFIG_DIR to ~/.config/hemline", () => {
+    it("should set CONFIG_DIR to ~/.config/hem", () => {
       expect(CONFIG_DIR).toContain(".config");
-      expect(CONFIG_DIR).toContain("hemline");
+      expect(CONFIG_DIR).toContain("hem");
     });
 
     it("should set PREFERENCES_PATH to preferences.json inside CONFIG_DIR", () => {

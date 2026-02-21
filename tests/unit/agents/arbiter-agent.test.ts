@@ -99,11 +99,11 @@ describe("ArbiterAgent", () => {
 
   describe("ArbiterAgent.buildPrompt", () => {
     it("should contain project name", () => {
-      const params = makeArbiterParams({ projectName: "hemline" });
+      const params = makeArbiterParams({ projectName: "Hem" });
 
       const prompt = ArbiterAgent.buildPrompt(params);
 
-      expect(prompt).toContain("hemline");
+      expect(prompt).toContain("Hem");
     });
 
     it("should identify itself as arbiter", () => {
@@ -330,18 +330,18 @@ describe("ArbiterAgent", () => {
   // ── run() ─────────────────────────────────────────────────────────────
 
   describe("run()", () => {
-    it("should create a session with title 'hemline: arbiter'", async () => {
+    it("should create a session with title 'Hem: arbiter'", async () => {
       const params = makeArbiterParams();
       const client = makeClient();
 
       await new ArbiterAgent(client, mockTracker).run(params);
 
       expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "hemline: arbiter" },
+        body: { title: "Hem: arbiter" },
       });
     });
 
-    it("should send initial prompt via promptAsync with agent 'hemline-org'", async () => {
+    it("should send initial prompt via promptAsync with agent 'hem-org'", async () => {
       const params = makeArbiterParams();
       const client = makeClient({ createResult: { data: { id: "session-abc" } } });
 
@@ -350,7 +350,7 @@ describe("ArbiterAgent", () => {
       expect(client.session.promptAsync).toHaveBeenCalledTimes(1);
       const call = vi.mocked(client.session.promptAsync).mock.calls[0]!;
       expect(call[0]?.path?.id).toBe("session-abc");
-      expect(call[0]?.body?.agent).toBe("hemline-org");
+      expect(call[0]?.body?.agent).toBe("hem-org");
       // The prompt text should include the arbiter role
       const promptText = (call[0]?.body?.parts as Array<{ text: string }>)?.[0]?.text;
       expect(promptText).toContain("arbiter");
@@ -436,7 +436,7 @@ describe("ArbiterAgent", () => {
       const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
       expect(sessionId).toBe("session-arbiter");
       expect(parts[0].text).toContain("All workers have completed");
-      expect(options?.agent).toBe("hemline-org");
+      expect(options?.agent).toBe("hem-org");
       expect(options?.label).toBe("arbiter-wrapup");
     });
 

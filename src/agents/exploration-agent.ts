@@ -1,5 +1,5 @@
 /**
- * LLM-assisted code exploration agent for hemline.
+ * LLM-assisted code exploration agent for Hem.
  *
  * Uses an OpenCode session to discover what questions the code asks.
  * Explores a file group using tools (read, glob, grep, bash) and
@@ -8,7 +8,7 @@
  *
  * The agent:
  *   1. Builds a structured prompt with file paths (NOT contents).
- *   2. Sends the prompt to an OpenCode session with `agent: "hemline-explore"`.
+ *   2. Sends the prompt to an OpenCode session with `agent: "hem-explore"`.
  *   3. Parses the JSON response into `ExplorationFindings`.
  *
  * This agent implements FR-002 (answer the questions code asks),
@@ -66,7 +66,7 @@ export class ExplorationAgent {
     >;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: explore — ${group.label}` },
+        body: { title: `Hem: explore — ${group.label}` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -97,7 +97,7 @@ export class ExplorationAgent {
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-explore", tracker: this.tracker, label: `explore:${group.id}` },
+      { verbose, agent: "hem-explore", tracker: this.tracker, label: `explore:${group.id}` },
     );
 
     // 4. Extract text from response

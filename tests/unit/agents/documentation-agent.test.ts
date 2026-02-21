@@ -730,7 +730,7 @@ describe("DocumentationAgent.run", () => {
     await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "hemline: doc — Authentication" },
+      body: { title: "Hem: doc — Authentication" },
     });
   });
 
@@ -746,14 +746,14 @@ describe("DocumentationAgent.run", () => {
     expect(parts[0].text).toContain("Authentication");
   });
 
-  it("should pass agent: 'hemline-doc' to promptAndWait", async () => {
+  it("should pass agent: 'hem-doc' to promptAndWait", async () => {
     const group = makeGroup();
     const client = makeClient();
 
     await new DocumentationAgent(client, mockTracker).run(group, makeContext());
 
     const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
-    expect(options?.agent).toBe("hemline-doc");
+    expect(options?.agent).toBe("hem-doc");
   });
 
   it("should NOT embed file contents in the prompt", async () => {

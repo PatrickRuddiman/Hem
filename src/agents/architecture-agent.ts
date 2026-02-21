@@ -1,5 +1,5 @@
 /**
- * LLM-assisted architecture overview generation agent for hemline.
+ * LLM-assisted architecture overview generation agent for Hem.
  *
  * Post-processing agent that runs AFTER cross-ref and organization agents.
  * Uses an OpenCode session to generate the top-level `architecture.md`
@@ -83,7 +83,7 @@ export class ArchitectureAgent {
     >;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: architecture overview` },
+        body: { title: `Hem: architecture overview` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -109,12 +109,12 @@ export class ArchitectureAgent {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }
 
-    // 3. Send prompt and wait for response — use hemline-arch agent
+    // 3. Send prompt and wait for response — use hem-arch agent
     await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-arch", tracker: this.tracker, label: "architecture" },
+      { verbose, agent: "hem-arch", tracker: this.tracker, label: "architecture" },
     );
 
     if (verbose) {

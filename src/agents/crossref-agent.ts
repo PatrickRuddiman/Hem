@@ -1,5 +1,5 @@
 /**
- * LLM-assisted cross-reference agent for hemline.
+ * LLM-assisted cross-reference agent for Hem.
  *
  * Post-processing agent that runs AFTER the organization agent.
  * Reads all generated documentation files and adds inter-document links
@@ -70,7 +70,7 @@ export class CrossRefAgent {
     >;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: cross-references` },
+        body: { title: `Hem: cross-references` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -96,12 +96,12 @@ export class CrossRefAgent {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }
 
-    // 3. Send prompt — use hemline-xref agent
+    // 3. Send prompt — use hem-xref agent
     await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-xref", tracker: this.tracker, label: "cross-references" },
+      { verbose, agent: "hem-xref", tracker: this.tracker, label: "cross-references" },
     );
 
     if (verbose) {

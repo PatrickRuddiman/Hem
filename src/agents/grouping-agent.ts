@@ -1,5 +1,5 @@
 /**
- * LLM-assisted file grouping agent for hemline.
+ * LLM-assisted file grouping agent for Hem.
  *
  * Uses an OpenCode session to analyze source files and produce semantically
  * meaningful documentation groups. Falls back gracefully — returns `null`
@@ -97,7 +97,7 @@ export class GroupingAgent {
       >;
       try {
         createResult = await this.client.session.create({
-          body: { title: `hemline: grouping — ${this.projectName}` },
+          body: { title: `Hem: grouping — ${this.projectName}` },
         });
       } catch (err: unknown) {
         if (isAuthExpired(err)) {
@@ -131,7 +131,7 @@ export class GroupingAgent {
         this.client,
         sessionId,
         [{ type: "text" as const, text: prompt }],
-        { verbose, agent: "hemline-group", tracker: this.tracker, label: "grouping" },
+        { verbose, agent: "hem-group", tracker: this.tracker, label: "grouping" },
       );
 
       // 6. Extract text from response

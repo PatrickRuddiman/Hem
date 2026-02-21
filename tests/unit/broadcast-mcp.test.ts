@@ -71,7 +71,7 @@ describe("broadcast-mcp", () => {
     it("should construct McpServer with correct name and version", () => {
       expect(MockMcpServer).toHaveBeenCalledOnce();
       expect(MockMcpServer).toHaveBeenCalledWith({
-        name: "hemline-broadcast",
+        name: "hem-broadcast",
         version: "1.0.0",
       });
     });

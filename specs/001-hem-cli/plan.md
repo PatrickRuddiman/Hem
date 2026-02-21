@@ -1,17 +1,17 @@
-# Implementation Plan: hemline CLI
+# Implementation Plan: Hem CLI
 
-**Branch**: `001-hemline-cli` | **Date**: 2026-02-16 | **Spec**: [spec.md](./spec.md)
-**Input**: Feature specification from `/specs/001-hemline-cli/spec.md`
+**Branch**: `001-hem-cli` | **Date**: 2026-02-16 | **Spec**: [spec.md](./spec.md)
+**Input**: Feature specification from `/specs/001-hem-cli/spec.md`
 
 ## Summary
 
-Build a Node.js CLI tool (`npx hemline`) that generates comprehensive documentation for codebases by orchestrating parallel OpenCode SDK sessions. The tool discovers source files, groups them by feature/layer, creates concurrent documentation sessions with safety-constrained write permissions, and performs embedding-based deduplication via Vectra before outputting a cross-referenced documentation tree.
+Build a Node.js CLI tool (`npx hem`) that generates comprehensive documentation for codebases by orchestrating parallel OpenCode SDK sessions. The tool discovers source files, groups them by feature/layer, creates concurrent documentation sessions with safety-constrained write permissions, and performs embedding-based deduplication via Vectra before outputting a cross-referenced documentation tree.
 
 ## Technical Context
 
 **Language/Version**: TypeScript 5.x, compiled to ESM, targeting Node.js 20+
 **Primary Dependencies**: `@opencode-ai/sdk` (AI backbone), `opencode` (server runtime, bundled as npm dependency), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI — interactive prompts, real-time multi-line dashboard), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control)
-**Storage**: Local filesystem (documentation output) + Vectra folder-based vector index (embedding store, ephemeral per run) + `~/.config/hemline/preferences.json` (user preferences)
+**Storage**: Local filesystem (documentation output) + Vectra folder-based vector index (embedding store, ephemeral per run) + `~/.config/hem/preferences.json` (user preferences)
 **Testing**: Vitest (unit + integration)
 **Target Platform**: Node.js 20+ (Linux, macOS, Windows via WSL)
 **Project Type**: Single CLI application published to npm
@@ -37,7 +37,7 @@ The project constitution is not yet configured (template placeholders only). No 
 ### Documentation (this feature)
 
 ```text
-specs/001-hemline-cli/
+specs/001-hem-cli/
 ├── plan.md              # This file
 ├── research.md          # Phase 0 output
 ├── data-model.md        # Phase 1 output
@@ -147,7 +147,7 @@ Startup Sequence:
   1. Parse CLI args (Commander.js)
   2. If subcommand is `auth login|list|logout`, handle and exit
   3. If --api-key provided without --model, exit with error
-  4. Load user preferences from ~/.config/hemline/preferences.json
+  4. Load user preferences from ~/.config/hem/preferences.json
   5. If --model flag provided (with or without --api-key), use it (skip auth detection)
   6. Start OpenCode server via createOpencode()
   7. If --api-key provided, inject it via client.auth.set() for the provider from --model
@@ -161,7 +161,7 @@ Startup Sequence:
 When no credentials are detected, the tool presents an interactive menu rendered via Ink React components:
 
 ```
-hemline v1.0.0
+Hem v1.0.0
 
   No LLM provider configured. Choose how to get started:
 
@@ -199,7 +199,7 @@ hemline v1.0.0
 
 The tool first attempts to use the selected free model without any auth. If that fails (e.g., Zen requires an API key even for free models), it guides the user to create a free account at `https://opencode.ai/auth` and paste the API key.
 
-**Preferences persistence**: After successful auth, the user's chosen model/provider is saved to `~/.config/hemline/preferences.json`:
+**Preferences persistence**: After successful auth, the user's chosen model/provider is saved to `~/.config/hem/preferences.json`:
 
 ```json
 {
@@ -211,11 +211,11 @@ The tool first attempts to use the selected free model without any auth. If that
 
 #### Auth Subcommands
 
-`hemline auth login|list|logout` commands provide standalone credential management:
+`hem auth login|list|logout` commands provide standalone credential management:
 
-- **`hemline auth login`**: Same interactive flow as the first-run prompt (OAuth or API key), but runs standalone without triggering documentation generation.
-- **`hemline auth list`**: Calls `client.config.providers()` and displays connected providers with their status.
-- **`hemline auth logout [provider]`**: Removes credentials. If no provider specified, removes all.
+- **`hem auth login`**: Same interactive flow as the first-run prompt (OAuth or API key), but runs standalone without triggering documentation generation.
+- **`hem auth list`**: Calls `client.config.providers()` and displays connected providers with their status.
+- **`hem auth logout [provider]`**: Removes credentials. If no provider specified, removes all.
 
 #### Dynamic Free Model Discovery
 
@@ -235,7 +235,7 @@ const freeModels = models.filter(m => m.pricing?.input === 0 && m.pricing?.outpu
 // - Unknown → show warning as a precaution
 ```
 
-This ensures hemline automatically picks up new free models or removes deprecated ones without code changes.
+This ensures Hem automatically picks up new free models or removes deprecated ones without code changes.
 
 ### OpenCode SDK Integration
 
@@ -322,7 +322,7 @@ The entire CLI output is rendered as an Ink (React for CLI) application. This pr
 - **TTY detection**: Falls back to simple log output when piped or in non-TTY environments
 
 ```
-hemline v1.0.0 · anthropic/claude-sonnet-4
+Hem v1.0.0 · anthropic/claude-sonnet-4
 
 [discovery]  Found 47 files (3 binary skipped)          ✓
 [grouping]   12 groups (8 feature, 4 layer)              ✓

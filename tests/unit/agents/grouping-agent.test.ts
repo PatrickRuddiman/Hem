@@ -781,7 +781,7 @@ describe("GroupingAgent.run", () => {
     vi.restoreAllMocks();
   });
 
-  it("should pass agent: 'hemline-group' to session.prompt", async () => {
+  it("should pass agent: 'hem-group' to session.prompt", async () => {
     const llmGroups: GroupingResult[] = [
       {
         id: "auth",
@@ -802,10 +802,10 @@ describe("GroupingAgent.run", () => {
 
     await agent.run(files);
 
-    // promptAndWait should have been called with agent: "hemline-group"
+    // promptAndWait should have been called with agent: "hem-group"
     expect(promptAndWait).toHaveBeenCalledTimes(1);
     const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
-    expect(options?.agent).toBe("hemline-group");
+    expect(options?.agent).toBe("hem-group");
 
     vi.restoreAllMocks();
   });
@@ -847,7 +847,7 @@ describe("GroupingAgent.run", () => {
 
     expect(client.session.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        body: { title: "hemline: grouping — my-app" },
+        body: { title: "Hem: grouping — my-app" },
       }),
     );
 

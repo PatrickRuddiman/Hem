@@ -1,5 +1,5 @@
 /**
- * File discovery module for hemline.
+ * File discovery module for Hem.
  *
  * Scans a source directory for files matching a glob pattern, classifies
  * each file as text or binary, and returns a `FileInfo[]` array.

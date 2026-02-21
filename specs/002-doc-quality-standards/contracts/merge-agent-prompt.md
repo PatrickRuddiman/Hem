@@ -1,7 +1,7 @@
 # Merge Agent Prompt Contract
 
 **Branch**: `002-doc-quality-standards` | **Date**: 2026-02-17
-**Agent Name**: `hemline-merge`
+**Agent Name**: `hem-merge`
 **Source File**: `src/agents/merge-agent.ts`
 
 ## Purpose
@@ -14,7 +14,7 @@ This agent implements FR-008 (read, assess, merge with existing docs) and FR-009
 
 | Permission | Value | Rationale |
 |------------|-------|-----------|
-| `edit` | `"deny"` | Never modifies files; hemline applies merge decisions via `fs.writeFile` |
+| `edit` | `"deny"` | Never modifies files; Hem applies merge decisions via `fs.writeFile` |
 | `bash` | Allowlist (read-only commands) | Must read existing doc files and compare content |
 | `webfetch` | `"deny"` | No external lookups needed for merging |
 

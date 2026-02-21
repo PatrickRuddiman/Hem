@@ -1,6 +1,6 @@
 /**
  * Destination directory management and structural document generation
- * for hemline.
+ * for Hem.
  *
  * Provides utilities for:
  *   - Creating and resolving output paths within the destination directory

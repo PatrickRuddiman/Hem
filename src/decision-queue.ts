@@ -1,5 +1,5 @@
 /**
- * Decision queue for hemline's parallel organization pass.
+ * Decision queue for Hem's parallel organization pass.
  *
  * Solves the race condition where the arbiter issues a MERGE and a DELETE
  * for the same source file simultaneously.  The MERGE must complete (worker

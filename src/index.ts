@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * CLI entry point for hemline.
+ * CLI entry point for Hem.
  *
  * Configures Commander.js with all options, the `auth` subcommand, and
  * dispatches to either auth handling or the main generation pipeline.
@@ -183,7 +183,7 @@ export async function handleGenerate(
   if (opts.apiKey && !opts.model) {
     process.stderr.write(
       "--api-key requires --model to specify which provider to use.\n" +
-        "  Example: npx hemline --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx\n",
+        "  Example: npx hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx\n",
     );
     process.exitCode = 2;
     return null;
@@ -706,7 +706,7 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
   const prog = new Command();
 
   prog
-    .name("hemline")
+    .name("hem")
     .description(
       "AI-powered documentation generator. Scans your source code and produces a complete, cross-referenced documentation site.",
     )

@@ -1,12 +1,12 @@
 # Documentation Agent Prompt Contract
 
 **Branch**: `002-doc-quality-standards` | **Date**: 2026-02-17
-**Agent Name**: `hemline-doc`
+**Agent Name**: `hem-doc`
 **Source File**: `src/agents/documentation-agent.ts`
 
 ## Purpose
 
-The DocumentationAgent generates documentation pages that answer the questions code asks, following the WHAT/WHY/HOW hierarchy, Google Markdown style guide, and hemline quality standards. It receives exploration findings from the ExplorationAgent and uses tools to read source files on demand.
+The DocumentationAgent generates documentation pages that answer the questions code asks, following the WHAT/WHY/HOW hierarchy, Google Markdown style guide, and Hem quality standards. It receives exploration findings from the ExplorationAgent and uses tools to read source files on demand.
 
 This agent implements FR-002 (answer questions), FR-003/FR-004 (WHAT/WHY/HOW structure), FR-006/FR-007 (no verbatim source code), FR-010 (Google style guide), FR-011 (Mermaid diagrams), FR-013 (tool-based exploration), FR-016 (revised template), FR-018 (document structure).
 
@@ -14,7 +14,7 @@ This agent implements FR-002 (answer questions), FR-003/FR-004 (WHAT/WHY/HOW str
 
 | Permission | Value | Rationale |
 |------------|-------|-----------|
-| `edit` | `"deny"` | Never modifies source files; hemline writes output via `fs.writeFile` |
+| `edit` | `"deny"` | Never modifies source files; Hem writes output via `fs.writeFile` |
 | `bash` | Allowlist (read-only commands) | Enables targeted file reading for context gathering |
 | `webfetch` | `"allow"` | Must fetch official docs to answer integration questions |
 

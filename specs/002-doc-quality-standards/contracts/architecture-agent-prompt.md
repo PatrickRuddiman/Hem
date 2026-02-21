@@ -1,7 +1,7 @@
 # Architecture Agent Prompt Contract
 
 **Branch**: `002-doc-quality-standards` | **Date**: 2026-02-17
-**Agent Name**: `hemline-arch`
+**Agent Name**: `hem-arch`
 **Source File**: `src/agents/architecture-agent.ts`
 
 ## Purpose

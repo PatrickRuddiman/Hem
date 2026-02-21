@@ -296,7 +296,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
     );
     expect(warningMsg).toBeDefined();
     expect(warningMsg![0]).toContain("old-provider/removed-model");
-    expect(warningMsg![0]).toContain("npx hemline");
+    expect(warningMsg![0]).toContain("npx hem");
   });
 
   it("should trigger first-run even when user has credentials", async () => {
@@ -400,7 +400,7 @@ describe("CLI entry point — T046: auth expired during generation", () => {
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Authentication expired for anthropic");
-    expect(stderrCall![0]).toContain("npx hemline auth login");
+    expect(stderrCall![0]).toContain("npx hem auth login");
   });
 
   it("should not continue the pipeline after AuthExpiredError", async () => {
@@ -793,7 +793,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Check your internet connection");
-    expect(stderrCall![0]).toContain("npx hemline auth login");
+    expect(stderrCall![0]).toContain("npx hem auth login");
   });
 
   it("should not proceed to discovery phase after ZenCatalogError", async () => {

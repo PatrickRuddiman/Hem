@@ -26,8 +26,8 @@ import {
 
 // ── Constants ──────────────────────────────────────────────────────────
 
-/** Directory where hemline stores user preferences. */
-export const CONFIG_DIR = join(homedir(), ".config", "hemline");
+/** Directory where Hem stores user preferences. */
+export const CONFIG_DIR = join(homedir(), ".config", "hem");
 
 /** Full path to the preferences file. */
 export const PREFERENCES_PATH = join(CONFIG_DIR, "preferences.json");
@@ -47,10 +47,10 @@ function resolvePreferencesPath(configDir?: string): {
 }
 
 /**
- * Load user preferences from `~/.config/hemline/preferences.json`.
+ * Load user preferences from `~/.config/hem/preferences.json`.
  *
  * - Returns `null` if the file does not exist.
- * - Auto-creates the `~/.config/hemline/` directory if missing.
+ * - Auto-creates the `~/.config/hem/` directory if missing.
  * - Handles JSON parse errors gracefully by returning `null`.
  *
  * @param configDir — Override for the config directory (used in tests).
@@ -76,10 +76,10 @@ export async function loadPreferences(
 }
 
 /**
- * Save user preferences to `~/.config/hemline/preferences.json`.
+ * Save user preferences to `~/.config/hem/preferences.json`.
  *
  * Writes formatted JSON (2-space indent) for human readability.
- * Auto-creates the `~/.config/hemline/` directory if missing.
+ * Auto-creates the `~/.config/hem/` directory if missing.
  *
  * @param prefs — The preferences object to persist.
  * @param configDir — Override for the config directory (used in tests).
@@ -107,7 +107,7 @@ export const ZEN_CATALOG_URL = "https://opencode.ai/zen/v1/models";
 export const ZEN_FETCH_ERROR =
   "Could not reach OpenCode Zen model catalog.\n" +
   "  Check your internet connection, or log in with an existing provider:\n" +
-  "  npx hemline auth login\n";
+  "  npx hem auth login\n";
 
 /**
  * Custom error class thrown when the OpenCode Zen model catalog cannot be
@@ -265,7 +265,7 @@ export async function fetchFreeModels(
  */
 export const INVALID_MODEL_WARNING =
   'Model "{providerID}/{modelID}" is no longer available.\n' +
-  "  Run `npx hemline` without --model to select a new model.\n";
+  "  Run `npx hem` without --model to select a new model.\n";
 
 /**
  * Validate that a stored model selection still corresponds to an available
@@ -335,7 +335,7 @@ export async function validateStoredModel(
  */
 export const AUTH_EXPIRED_ERROR =
   'Authentication expired for {providerName}.\n' +
-  "  Run `npx hemline auth login` to re-authenticate.\n";
+  "  Run `npx hem auth login` to re-authenticate.\n";
 
 /**
  * Custom error class thrown when an auth expiry is detected during
@@ -892,7 +892,7 @@ export async function handleFirstRun(
 // ── Auth Subcommands ───────────────────────────────────────────────────
 
 /**
- * Handle `hemline auth login` — interactive auth, standalone (no generation).
+ * Handle `hem auth login` — interactive auth, standalone (no generation).
  *
  * Runs the same interactive flow as `handleFirstRun` but standalone:
  * the user picks a method (OAuth, API key, free, or exit), authenticates,
@@ -938,7 +938,7 @@ function formatAuthMethod(authMethod: ConnectedProvider["authMethod"]): string {
 }
 
 /**
- * Handle `hemline auth list` — show connected providers with status.
+ * Handle `hem auth list` — show connected providers with status.
  *
  * Calls `client.config.providers()`, formats and prints connected providers
  * with status (checkmark + name + auth method) per `contracts/cli-interface.md`
@@ -989,7 +989,7 @@ export async function handleAuthList(
 
   if (connectedProviders.length === 0) {
     writeFn("  No providers connected.\n");
-    writeFn("  Run `npx hemline auth login` to set up authentication.\n");
+    writeFn("  Run `npx hem auth login` to set up authentication.\n");
   } else {
     writeFn("  Connected providers:\n");
 
@@ -1021,7 +1021,7 @@ export async function handleAuthList(
 }
 
 /**
- * Handle `hemline auth logout` — remove credentials.
+ * Handle `hem auth logout` — remove credentials.
  *
  * If `target` is provided, removes credentials for that specific provider.
  * If no `target`, removes all credentials by iterating over connected providers.

@@ -1,6 +1,6 @@
-# Tasks: hemline CLI - AI-Powered Codebase Documentation Generator
+# Tasks: Hem CLI - AI-Powered Codebase Documentation Generator
 
-**Input**: Design documents from `/specs/001-hemline-cli/`
+**Input**: Design documents from `/specs/001-hem-cli/`
 **Prerequisites**: plan.md (required), spec.md (required), data-model.md, contracts/cli-interface.md, quickstart.md
 
 **Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
@@ -18,12 +18,12 @@
 **Purpose**: Project initialization, dependency installation, TypeScript configuration
 
 - [ ] T001 Create project structure: `src/`, `tests/unit/`, `tests/integration/` directories
-- [ ] T002 Initialize npm project with `package.json` (name: `hemline`, type: `module`, bin field, engines: node >=20, files: dist) per `contracts/cli-interface.md`
+- [ ] T002 Initialize npm project with `package.json` (name: `Hem`, type: `module`, bin field, engines: node >=20, files: dist) per `contracts/cli-interface.md`
 - [ ] T003 Install production dependencies: `@opencode-ai/sdk`, `opencode`, `commander`, `fast-glob`, `vectra`, `p-limit`, `ink`, `ink-spinner`, `react`
 - [ ] T004 Install dev dependencies: `typescript`, `vitest`, `@types/node`, `@types/react`
 - [ ] T005 Create `tsconfig.json` with ESM config (target: ES2022, module: node16, jsx: react-jsx) per `quickstart.md`
 
-**Checkpoint**: Project compiles with `tsc` and `npx hemline --help` shows help text (after T010)
+**Checkpoint**: Project compiles with `tsc` and `npx hem --help` shows help text (after T010)
 
 ---
 
@@ -44,11 +44,11 @@
 
 **Goal**: Users can authenticate via OAuth, API key (including `--api-key` flag), or free models on first run. Auth subcommands (`login`, `list`, `logout`) work standalone. Preferences persist across runs.
 
-**Independent Test**: Run `npx hemline` with no credentials → interactive prompt appears. Run with `--model provider/model --api-key sk-xxx` → skips prompts and injects key. Run `npx hemline auth list` → shows providers.
+**Independent Test**: Run `npx hem` with no credentials → interactive prompt appears. Run with `--model provider/model --api-key sk-xxx` → skips prompts and injects key. Run `npx hem auth list` → shows providers.
 
 ### Implementation for User Story 3
 
-- [ ] T008 [US3] Implement preferences I/O in `src/auth.ts`: `loadPreferences()` reads from `~/.config/hemline/preferences.json` (auto-creates dir), `savePreferences()` writes UserPreferences — per FR-023
+- [ ] T008 [US3] Implement preferences I/O in `src/auth.ts`: `loadPreferences()` reads from `~/.config/hem/preferences.json` (auto-creates dir), `savePreferences()` writes UserPreferences — per FR-023
 - [ ] T009 [US3] Implement auth detection in `src/auth.ts`: `detectAuthState()` starts OpenCode server via `createOpencode()`, calls `client.config.providers()`, returns AuthState — per FR-020
 - [ ] T010 [US3] Implement CLI entry point in `src/index.ts`: Commander.js setup with all flags (`-s`, `-d`, `-f`, `-c`, `-m`, `-k`), `auth` subcommand with `login|list|logout` actions, `--api-key` without `--model` validation — per FR-001, FR-022a
 - [ ] T011 [US3] Implement `--api-key` injection in `src/auth.ts`: parse `provider/model` from `--model` flag, extract provider ID, call `client.auth.set()` to inject key, skip interactive prompts — per FR-022a
@@ -59,13 +59,13 @@
 - [ ] T016 [US3] Implement auth subcommands in `src/auth.ts`: `handleAuthLogin()` (interactive), `handleAuthList()` (display providers), `handleAuthLogout(target?)` (remove credentials) — per FR-021
 - [ ] T017 [US3] Wire auth flow into main pipeline in `src/index.ts`: startup sequence (parse args → validate --api-key → load prefs → --model override → start server → inject key → detect auth → first-run prompt → proceed) — per plan.md Startup Sequence
 
-**Checkpoint**: `npx hemline` shows first-run prompt when no creds exist. `--model x/y --api-key sk-z` injects key and skips prompts. `auth list/login/logout` work standalone.
+**Checkpoint**: `npx hem` shows first-run prompt when no creds exist. `--model x/y --api-key sk-z` injects key and skips prompts. `auth list/login/logout` work standalone.
 
 ---
 
 ## Phase 4: User Story 1 - Generate Documentation for a Codebase (Priority: P1)
 
-**Goal**: Running `npx hemline` scans source files, groups them, generates documentation pages via OpenCode sessions, and writes output to the destination directory.
+**Goal**: Running `npx hem` scans source files, groups them, generates documentation pages via OpenCode sessions, and writes output to the destination directory.
 
 **Independent Test**: Run against a sample project with 10+ TS files → docs/ contains feature and layer pages, each with all template sections filled.
 
@@ -81,7 +81,7 @@
 - [ ] T025 [US1] Wire the full pipeline in `src/index.ts`: auth → discovery → grouping → planning → generation → summary, with progress state updates flowing to Ink components — per plan.md Pipeline Phases
 - [ ] T026 [US1] Implement error handling and reporting in `src/orchestrator.ts`: retry failed sessions once, track failures, report summary with warnings, set exit codes (0/1/2) — per FR-013, contracts/cli-interface.md Exit Codes
 
-**Checkpoint**: `npx hemline -s ./sample-project/src -d ./sample-project/docs` generates documentation pages with real-time dashboard.
+**Checkpoint**: `npx hem -s ./sample-project/src -d ./sample-project/docs` generates documentation pages with real-time dashboard.
 
 ---
 

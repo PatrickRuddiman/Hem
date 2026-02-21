@@ -6,7 +6,7 @@
  * Exposes a single tool: `broadcast({ message: string })`
  *
  * This server is intentionally minimal. The real broadcast relay logic lives
- * in the hemline orchestrator, which intercepts broadcast tool calls via SSE
+ * in the Hem orchestrator, which intercepts broadcast tool calls via SSE
  * events and relays messages to peer agent sessions using `promptAsync()`.
  *
  * The server simply returns `{ status: "sent" }` to satisfy the agent's tool
@@ -25,7 +25,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod/v4";
 
 const server = new McpServer({
-  name: "hemline-broadcast",
+  name: "hem-broadcast",
   version: "1.0.0",
 });
 
@@ -59,10 +59,10 @@ async function main(): Promise<void> {
   const transport = new StdioServerTransport();
   await server.connect(transport);
   // stdout is the MCP transport — use stderr for logging
-  console.error("[hemline-broadcast] MCP server running on stdio");
+  console.error("[hem-broadcast] MCP server running on stdio");
 }
 
 main().catch((err) => {
-  console.error("[hemline-broadcast] Fatal:", err);
+  console.error("[hem-broadcast] Fatal:", err);
   process.exit(1);
 });

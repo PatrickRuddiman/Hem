@@ -1,4 +1,4 @@
-# Specification Quality Checklist: hemline CLI
+# Specification Quality Checklist: Hem CLI
 
 **Purpose**: Validate specification completeness and quality before proceeding to planning
 **Created**: 2026-02-16
@@ -33,5 +33,5 @@
 
 - All checklist items pass validation.
 - The spec references `@opencode-ai/sdk` and `createOpencode()` in functional requirements (FR-005). This is intentional and acceptable - the feature description explicitly specifies OpenCode SDK as the integration point, making it a dependency constraint rather than an implementation detail. The spec describes *what* the system uses (OpenCode as AI backbone) not *how* it implements internal logic.
-- FR-001 references `npx hemline` which is the product name/distribution method, not an implementation detail.
+- FR-001 references `npx hem` which is the product name/distribution method, not an implementation detail.
 - The spec is ready for `/speckit.plan` to create a technical plan.

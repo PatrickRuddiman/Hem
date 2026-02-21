@@ -4,7 +4,7 @@
  * OpenCode runs as a single server process with multiple sessions sharing
  * memory (~512 MB per session). Sessions are CPU-intensive.
  * This module inspects system resources at runtime to compute a safe upper
- * bound on the number of concurrent sessions hemline should run.
+ * bound on the number of concurrent sessions Hem should run.
  *
  * Rules:
  *   - Memory: 1 session per 512 MB of **free** system memory.

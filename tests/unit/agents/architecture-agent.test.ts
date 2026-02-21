@@ -291,11 +291,11 @@ describe("ArchitectureAgent.formatGroupSummaries", () => {
 
 describe("ArchitectureAgent.buildPrompt", () => {
   it("should include the project name", () => {
-    const params = makeParams({ projectName: "hemline" });
+    const params = makeParams({ projectName: "Hem" });
 
     const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("hemline");
+    expect(prompt).toContain("Hem");
   });
 
   it("should include sourceRoot", () => {
@@ -367,12 +367,12 @@ describe("ArchitectureAgent.buildPrompt", () => {
   });
 
   it("should include document structure template", () => {
-    const params = makeParams({ projectName: "hemline" });
+    const params = makeParams({ projectName: "Hem" });
 
     const prompt = ArchitectureAgent.buildPrompt(params);
 
     expect(prompt).toContain("## Document structure");
-    expect(prompt).toContain("# hemline — Architecture Overview");
+    expect(prompt).toContain("# Hem — Architecture Overview");
     expect(prompt).toContain("System Architecture");
     expect(prompt).toContain("Data Flow");
     expect(prompt).toContain("Infrastructure");
@@ -508,11 +508,11 @@ describe("ArchitectureAgent.run", () => {
     await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "hemline: architecture overview" },
+      body: { title: "Hem: architecture overview" },
     });
   });
 
-  it("should send a prompt to the session with agent: hemline-arch", async () => {
+  it("should send a prompt to the session with agent: hem-arch", async () => {
     const params = makeParams();
     const client = makeClient();
 
@@ -522,7 +522,7 @@ describe("ArchitectureAgent.run", () => {
     const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
     expect(sessionId).toBe("session-123");
     expect(parts[0].text).toContain("My Project");
-    expect(options?.agent).toBe("hemline-arch");
+    expect(options?.agent).toBe("hem-arch");
   });
 
   it("should resolve successfully (void) with a text response", async () => {

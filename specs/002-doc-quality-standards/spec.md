@@ -3,39 +3,39 @@
 **Feature Branch**: `002-doc-quality-standards`  
 **Created**: 2026-02-17  
 **Status**: Draft  
-**Input**: User description: "Define documentation quality standards that inform hemline's agent prompts to OpenCode. Agents should produce documentation that answers the questions code asks, follows a structured hierarchy, avoids inline source code, merges with existing docs, follows Google's style guide, includes rich diagrams for complex relationships, documents style/brand guidelines, and prioritizes readable structure."
+**Input**: User description: "Define documentation quality standards that inform Hem's agent prompts to OpenCode. Agents should produce documentation that answers the questions code asks, follows a structured hierarchy, avoids inline source code, merges with existing docs, follows Google's style guide, includes rich diagrams for complex relationships, documents style/brand guidelines, and prioritizes readable structure."
 
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Agent generates documentation that answers questions the code asks (Priority: P1)
 
-When hemline generates documentation for a codebase, the agent prompts must instruct the LLM to go beyond surface-level descriptions of what code does. For each service, dependency, or integration found in the source, the documentation must anticipate and answer the operational and conceptual questions a reader would naturally ask. For example, if the code registers an Application Insights integration, the resulting documentation should not just note its existence — it should address where the data is stored, how to query it, how to access the dashboard, and what common queries are useful for the application's data output.
+When Hem generates documentation for a codebase, the agent prompts must instruct the LLM to go beyond surface-level descriptions of what code does. For each service, dependency, or integration found in the source, the documentation must anticipate and answer the operational and conceptual questions a reader would naturally ask. For example, if the code registers an Application Insights integration, the resulting documentation should not just note its existence — it should address where the data is stored, how to query it, how to access the dashboard, and what common queries are useful for the application's data output.
 
 **Why this priority**: This is the core differentiator — documentation that merely restates what the code already says is redundant. Documentation that answers the *next* questions a reader would ask is genuinely valuable.
 
-**Independent Test**: Can be tested by running hemline against a project with known integrations (e.g., a project that uses a secrets manager and a telemetry service) and verifying the output documentation addresses operational questions beyond basic "this is configured here."
+**Independent Test**: Can be tested by running Hem against a project with known integrations (e.g., a project that uses a secrets manager and a telemetry service) and verifying the output documentation addresses operational questions beyond basic "this is configured here."
 
 **Acceptance Scenarios**:
 
-1. **Given** source code that calls `AddApplicationInsights()`, **When** hemline generates documentation for that module, **Then** the output addresses how to access the telemetry dashboard, how to query data, and common useful queries specific to the application — not just "Application Insights is configured."
-2. **Given** source code that integrates a secrets management service, **When** hemline generates documentation, **Then** the output addresses how to access the secrets dashboard, how to rotate SPECIFIC /secrets, and the operational lifecycle — not just "secrets are managed by X."
-3. **Given** source code with a database connection, **When** hemline generates documentation, **Then** the output addresses how to access the database, how backups work, and how to troubleshoot connectivity — not just the connection string location.
+1. **Given** source code that calls `AddApplicationInsights()`, **When** Hem generates documentation for that module, **Then** the output addresses how to access the telemetry dashboard, how to query data, and common useful queries specific to the application — not just "Application Insights is configured."
+2. **Given** source code that integrates a secrets management service, **When** Hem generates documentation, **Then** the output addresses how to access the secrets dashboard, how to rotate SPECIFIC /secrets, and the operational lifecycle — not just "secrets are managed by X."
+3. **Given** source code with a database connection, **When** Hem generates documentation, **Then** the output addresses how to access the database, how backups work, and how to troubleshoot connectivity — not just the connection string location.
 
 ---
 
 ### User Story 2 - Agent produces well-structured documentation hierarchy (Priority: P1)
 
-Hemline must produce documentation with a deliberate, human-readable structure. There must always be a general overview page that conveys the WHAT and WHY of the application. Sub-sections (features, layers, modules) must convey the WHAT, WHY, and HOW for their specific scope. Troubleshooting guides (TSGs) must be organized in their own folder with links from their related feature pages.
+Hem must produce documentation with a deliberate, human-readable structure. There must always be a general overview page that conveys the WHAT and WHY of the application. Sub-sections (features, layers, modules) must convey the WHAT, WHY, and HOW for their specific scope. Troubleshooting guides (TSGs) must be organized in their own folder with links from their related feature pages.
 
 **Why this priority**: Without structure, documentation becomes a wall of text that no one navigates. Structure is what makes docs usable for human readers scanning for answers.
 
-**Independent Test**: Can be tested by running hemline on any project and verifying the output directory contains an overview page, organized sub-folders, and a TSGs folder with bidirectional links to feature docs.
+**Independent Test**: Can be tested by running Hem on any project and verifying the output directory contains an overview page, organized sub-folders, and a TSGs folder with bidirectional links to feature docs.
 
 **Acceptance Scenarios**:
 
-1. **Given** a codebase with multiple features, **When** hemline generates documentation, **Then** the output includes a top-level overview page that explains WHAT the application is and WHY it exists.
+1. **Given** a codebase with multiple features, **When** Hem generates documentation, **Then** the output includes a top-level overview page that explains WHAT the application is and WHY it exists.
 2. **Given** a generated documentation set, **When** a reader navigates to a feature sub-section, **Then** the page covers WHAT the feature does, WHY it exists, and HOW it works.
-3. **Given** a feature that could benefit from troubleshooting guidance, **When** hemline generates documentation, **Then** TSGs are placed in a dedicated `tsgs/` folder and linked from the relevant feature page.
+3. **Given** a feature that could benefit from troubleshooting guidance, **When** Hem generates documentation, **Then** TSGs are placed in a dedicated `tsgs/` folder and linked from the relevant feature page.
 
 ---
 
@@ -45,11 +45,11 @@ Documentation must never contain verbatim copies of source code from the project
 
 **Why this priority**: Stale code in docs is worse than no docs — it actively misleads. This rule prevents the most common documentation rot vector.
 
-**Independent Test**: Can be tested by scanning hemline's output for fenced code blocks and verifying none contain verbatim copies of project source files. TSG pages may contain command/query code blocks.
+**Independent Test**: Can be tested by scanning Hem's output for fenced code blocks and verifying none contain verbatim copies of project source files. TSG pages may contain command/query code blocks.
 
 **Acceptance Scenarios**:
 
-1. **Given** a project with TypeScript source files, **When** hemline generates feature documentation, **Then** no fenced code block contains a verbatim copy of any source file's contents.
+1. **Given** a project with TypeScript source files, **When** Hem generates feature documentation, **Then** no fenced code block contains a verbatim copy of any source file's contents.
 2. **Given** documentation references a source file, **When** the reference appears in generated output, **Then** it is a file path link (e.g., `src/orchestrator.ts`) rather than an inline code listing.
 3. **Given** a TSG document, **When** it includes commands, queries, or diagnostic scripts, **Then** those operational code blocks are permitted.
 
@@ -57,17 +57,17 @@ Documentation must never contain verbatim copies of source code from the project
 
 ### User Story 4 - Agent merges with and updates existing documentation (Priority: P2)
 
-When documentation already exists in the destination directory, hemline must not blindly overwrite it. The agent must read existing docs, assess their accuracy and completeness against the current codebase, and merge new information in. Deprecated features should be marked or removed, partial human-written docs should be revised or left as-is if adequate, and new content should be woven into the existing structure cohesively.
+When documentation already exists in the destination directory, Hem must not blindly overwrite it. The agent must read existing docs, assess their accuracy and completeness against the current codebase, and merge new information in. Deprecated features should be marked or removed, partial human-written docs should be revised or left as-is if adequate, and new content should be woven into the existing structure cohesively.
 
-**Why this priority**: Users who already have partial or human-written documentation need hemline to enhance, not replace. Overwriting existing docs destroys institutional knowledge.
+**Why this priority**: Users who already have partial or human-written documentation need Hem to enhance, not replace. Overwriting existing docs destroys institutional knowledge.
 
-**Independent Test**: Can be tested by running hemline against a project with pre-existing documentation and verifying the output preserves accurate existing content, updates stale content, and adds new sections without duplication.
+**Independent Test**: Can be tested by running Hem against a project with pre-existing documentation and verifying the output preserves accurate existing content, updates stale content, and adds new sections without duplication.
 
 **Acceptance Scenarios**:
 
-1. **Given** existing documentation that accurately describes a feature, **When** hemline runs, **Then** the existing content is preserved (possibly reformatted to match the style guide) rather than replaced with LLM-generated content.
-2. **Given** existing documentation that describes a deprecated feature, **When** hemline runs and the feature no longer exists in code, **Then** the documentation is updated to reflect the deprecation or removed.
-3. **Given** a human-written doc with partial coverage, **When** hemline runs, **Then** new sections are added to fill gaps while preserving the human-written portions that are still accurate.
+1. **Given** existing documentation that accurately describes a feature, **When** Hem runs, **Then** the existing content is preserved (possibly reformatted to match the style guide) rather than replaced with LLM-generated content.
+2. **Given** existing documentation that describes a deprecated feature, **When** Hem runs and the feature no longer exists in code, **Then** the documentation is updated to reflect the deprecation or removed.
+3. **Given** a human-written doc with partial coverage, **When** Hem runs, **Then** new sections are added to fill gaps while preserving the human-written portions that are still accurate.
 
 ---
 
@@ -77,13 +77,13 @@ All generated documentation must follow the [Google Markdown style guide](https:
 
 **Why this priority**: Consistency in style makes docs readable and maintainable. The Google style guide is a well-known, comprehensive standard that eliminates style debates.
 
-**Independent Test**: Can be tested by linting hemline's output against the Google style guide rules (ATX headings, single H1, informative links, no HTML, proper list nesting).
+**Independent Test**: Can be tested by linting Hem's output against the Google style guide rules (ATX headings, single H1, informative links, no HTML, proper list nesting).
 
 **Acceptance Scenarios**:
 
-1. **Given** hemline generates documentation, **When** the output is inspected, **Then** all headings use ATX style (`#` syntax), there is exactly one H1 per page, and subsequent headings are H2 or deeper.
-2. **Given** hemline generates documentation with links, **When** the links are inspected, **Then** they use informative titles (not "click here" or "link") and short paths where possible.
-3. **Given** hemline generates documentation, **When** the formatting is inspected, **Then** lists use consistent 4-space indentation for nesting and no HTML tags are used where Markdown suffices.
+1. **Given** Hem generates documentation, **When** the output is inspected, **Then** all headings use ATX style (`#` syntax), there is exactly one H1 per page, and subsequent headings are H2 or deeper.
+2. **Given** Hem generates documentation with links, **When** the links are inspected, **Then** they use informative titles (not "click here" or "link") and short paths where possible.
+3. **Given** Hem generates documentation, **When** the formatting is inspected, **Then** lists use consistent 4-space indentation for nesting and no HTML tags are used where Markdown suffices.
 
 ---
 
@@ -93,13 +93,13 @@ When the codebase involves complex relationships — cloud infrastructure, datab
 
 **Why this priority**: Complex systems cannot be understood from prose alone. Diagrams dramatically improve comprehension of infrastructure, data flows, and system interactions.
 
-**Independent Test**: Can be tested by running hemline against a project with database models and multi-service architecture, then verifying the output contains Mermaid diagrams with accompanying descriptions.
+**Independent Test**: Can be tested by running Hem against a project with database models and multi-service architecture, then verifying the output contains Mermaid diagrams with accompanying descriptions.
 
 **Acceptance Scenarios**:
 
-1. **Given** a codebase with database entity definitions, **When** hemline generates documentation, **Then** the output includes an entity-relationship diagram showing tables and their relationships.
-2. **Given** a multi-service architecture, **When** hemline generates an architecture overview, **Then** the output includes a system flow diagram showing service interactions.
-3. **Given** cloud infrastructure configuration in the codebase, **When** hemline generates documentation, **Then** the output includes an infrastructure diagram showing resource topology.
+1. **Given** a codebase with database entity definitions, **When** Hem generates documentation, **Then** the output includes an entity-relationship diagram showing tables and their relationships.
+2. **Given** a multi-service architecture, **When** Hem generates an architecture overview, **Then** the output includes a system flow diagram showing service interactions.
+3. **Given** cloud infrastructure configuration in the codebase, **When** Hem generates documentation, **Then** the output includes an infrastructure diagram showing resource topology.
 4. **Given** any diagram in the documentation, **When** a reader encounters it, **Then** the diagram is accompanied by a prose description explaining what it depicts.
 
 ---
@@ -110,12 +110,12 @@ If the codebase contains style guides, brand guidelines, design tokens, or simil
 
 **Why this priority**: Style and brand guidelines are often scattered or undocumented. Surfacing them in the documentation set makes them discoverable and enforceable.
 
-**Independent Test**: Can be tested by running hemline against a project that contains a `.editorconfig`, `stylelint` config, brand assets folder, or design tokens file, and verifying the output documents their existence and purpose.
+**Independent Test**: Can be tested by running Hem against a project that contains a `.editorconfig`, `stylelint` config, brand assets folder, or design tokens file, and verifying the output documents their existence and purpose.
 
 **Acceptance Scenarios**:
 
-1. **Given** a codebase with a coding style configuration (e.g., linter configs, `.editorconfig`), **When** hemline generates documentation, **Then** the output includes a section documenting the coding standards and how to comply with them.
-2. **Given** a codebase with brand/design assets, **When** hemline generates documentation, **Then** the output documents the brand guidelines, color palettes, typography, or design tokens found.
+1. **Given** a codebase with a coding style configuration (e.g., linter configs, `.editorconfig`), **When** Hem generates documentation, **Then** the output includes a section documenting the coding standards and how to comply with them.
+2. **Given** a codebase with brand/design assets, **When** Hem generates documentation, **Then** the output documents the brand guidelines, color palettes, typography, or design tokens found.
 
 ---
 
@@ -169,7 +169,7 @@ Since OpenCode is a code agent with tool access (file reading, globbing, greppin
 
 ### Key Entities
 
-- **Quality Standard**: The codified set of 8 documentation principles that all agent prompts reference. Defines what "good documentation" means for hemline.
+- **Quality Standard**: The codified set of 8 documentation principles that all agent prompts reference. Defines what "good documentation" means for Hem.
 - **Agent Prompt**: The instruction text sent to an OpenCode session that guides the LLM's documentation generation behavior. Each agent class (Documentation, Architecture, Grouping, Deduplication) has its own prompt.
 - **Documentation Page**: A single Markdown file in the output documentation set, generated by an agent according to the quality standard and page template.
 - **Troubleshooting Guide (TSG)**: A specialized documentation page focused on diagnosing and resolving issues, permitted to contain operational code (commands, queries), organized in a dedicated folder.
@@ -180,7 +180,7 @@ Since OpenCode is a code agent with tool access (file reading, globbing, greppin
 - OpenCode's tool system supports file read, glob, and grep operations that agents can invoke during a session.
 - OpenCode supports a "plan mode" for read-only sessions that prevents file modifications.
 - Mermaid diagram syntax is supported by the Markdown rendering environments where the output documentation will be consumed.
-- The Google Markdown style guide at https://google.github.io/styleguide/docguide/style.html represents a stable, well-understood standard that does not require hemline to implement automated linting — agent prompt instructions are sufficient to enforce it.
+- The Google Markdown style guide at https://google.github.io/styleguide/docguide/style.html represents a stable, well-understood standard that does not require Hem to implement automated linting — agent prompt instructions are sufficient to enforce it.
 - The existing 4-agent architecture (Grouping, Documentation, Architecture, Deduplication) may be expanded with new agents (e.g., an Exploration agent) or have existing agents significantly modified.
 
 ## Success Criteria *(mandatory)*

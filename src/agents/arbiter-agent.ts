@@ -1,5 +1,5 @@
 /**
- * Arbiter agent for hemline's parallel organization pass.
+ * Arbiter agent for Hem's parallel organization pass.
  *
  * The arbiter is a lightweight coordinator that runs alongside N parallel
  * org workers.  It receives all broadcast messages, evaluates SUGGESTION
@@ -77,7 +77,7 @@ export class ArbiterAgent {
     let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
     try {
       createResult = await this.client.session.create({
-        body: { title: "hemline: arbiter" },
+        body: { title: "Hem: arbiter" },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -109,7 +109,7 @@ export class ArbiterAgent {
         path: { id: sessionId },
         body: {
           parts: [{ type: "text" as const, text: prompt }],
-          agent: "hemline-org",
+          agent: "hem-org",
         },
       });
     } catch (err: unknown) {
@@ -157,7 +157,7 @@ export class ArbiterAgent {
         }],
         {
           verbose,
-          agent: "hemline-org",
+          agent: "hem-org",
           tracker: this.tracker,
           label: "arbiter-wrapup",
         },

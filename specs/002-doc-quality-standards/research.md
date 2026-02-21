@@ -11,8 +11,8 @@
 - The SDK's `Config.agent` field accepts a record of agent names → `AgentConfig` objects
 - Each `AgentConfig` supports: `model`, `temperature`, `prompt`, `tools`, `maxSteps`, and `permission`
 - The `permission` field on `AgentConfig` uses the same `PermissionRuleset` as the global config, allowing granular per-agent overrides
-- This means `hemline-explore` can have `bash: { "cat *": "allow", ... }` while `hemline-dedup` has `bash: "deny"` — no shared global permission needed
-- Agent selection happens at prompt time via `session.prompt({ body: { agent: "hemline-explore" } })`, not at session creation
+- This means `hem-explore` can have `bash: { "cat *": "allow", ... }` while `hem-dedup` has `bash: "deny"` — no shared global permission needed
+- Agent selection happens at prompt time via `session.prompt({ body: { agent: "hem-explore" } })`, not at session creation
 - Session creation (`session.create()`) only accepts `title` and `parentID` in v1; the agent is specified per-prompt
 
 **Alternatives considered**:
@@ -97,25 +97,25 @@ Phase B: All DocumentationAgents run in parallel
 **Decision**: Six-agent taxonomy with two new agents (ExplorationAgent, MergeAgent) and four revised agents.
 
 **Rationale**:
-- **ExplorationAgent (NEW, `hemline-explore`)**: Read-only agent that discovers what questions the code asks. Uses bash allowlist for code exploration, webfetch for official docs lookup. Outputs structured findings (questions, integrations, complexity signals). Implements FR-002, FR-013, FR-014.
-- **DocumentationAgent (REVISED, `hemline-doc`)**: Generates doc pages using exploration findings and tool-based file reading. No longer receives full file contents in prompt (FR-013). Webfetch allowed for official doc lookup. Template revised per FR-016.
-- **ArchitectureAgent (REVISED, `hemline-arch`)**: Generates architecture overview + Mermaid diagrams (FR-011, FR-017). Bash allowlist for exploring project structure.
-- **GroupingAgent (KEEP, `hemline-group`)**: Analyzes files for semantic grouping. Minimal changes — only permission model updated.
-- **DeduplicationAgent (REVISED, `hemline-dedup`)**: Consolidates duplicates across pages. No bash, no webfetch.
-- **MergeAgent (NEW, `hemline-merge`)**: Reads existing documentation, compares with generated content, merges cohesively (FR-008, FR-009). Bash allowlist for reading existing docs.
+- **ExplorationAgent (NEW, `hem-explore`)**: Read-only agent that discovers what questions the code asks. Uses bash allowlist for code exploration, webfetch for official docs lookup. Outputs structured findings (questions, integrations, complexity signals). Implements FR-002, FR-013, FR-014.
+- **DocumentationAgent (REVISED, `hem-doc`)**: Generates doc pages using exploration findings and tool-based file reading. No longer receives full file contents in prompt (FR-013). Webfetch allowed for official doc lookup. Template revised per FR-016.
+- **ArchitectureAgent (REVISED, `hem-arch`)**: Generates architecture overview + Mermaid diagrams (FR-011, FR-017). Bash allowlist for exploring project structure.
+- **GroupingAgent (KEEP, `hem-group`)**: Analyzes files for semantic grouping. Minimal changes — only permission model updated.
+- **DeduplicationAgent (REVISED, `hem-dedup`)**: Consolidates duplicates across pages. No bash, no webfetch.
+- **MergeAgent (NEW, `hem-merge`)**: Reads existing documentation, compares with generated content, merges cohesively (FR-008, FR-009). Bash allowlist for reading existing docs.
 
 **Permission matrix**:
 
 | Agent | edit | bash | webfetch |
 |-------|------|------|----------|
-| `hemline-explore` | deny | allowlist (read-only) | allow |
-| `hemline-doc` | deny | allowlist (read-only) | allow |
-| `hemline-arch` | deny | allowlist (read-only) | allow |
-| `hemline-group` | deny | allowlist (read-only) | deny |
-| `hemline-dedup` | deny | deny | deny |
-| `hemline-merge` | deny | allowlist (read-only) | deny |
+| `hem-explore` | deny | allowlist (read-only) | allow |
+| `hem-doc` | deny | allowlist (read-only) | allow |
+| `hem-arch` | deny | allowlist (read-only) | allow |
+| `hem-group` | deny | allowlist (read-only) | deny |
+| `hem-dedup` | deny | deny | deny |
+| `hem-merge` | deny | allowlist (read-only) | deny |
 
-All agents have `edit: "deny"` — hemline writes output files via `fs.writeFile`, not through OpenCode edit tools.
+All agents have `edit: "deny"` — Hem writes output files via `fs.writeFile`, not through OpenCode edit tools.
 
 **Alternatives considered**:
 - **Single agent with different prompt templates**: Rejected. Different agents need different permissions (exploration needs webfetch + bash, dedup needs neither). Per-agent permissions require separate agent configs.

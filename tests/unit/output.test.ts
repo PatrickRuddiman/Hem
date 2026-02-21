@@ -718,7 +718,7 @@ describe("output", () => {
     let tmpRoot: string;
 
     beforeAll(async () => {
-      tmpRoot = await mkdtemp(join(tmpdir(), "hemline-removeEmptyDirs-"));
+      tmpRoot = await mkdtemp(join(tmpdir(), "hem-removeEmptyDirs-"));
     });
 
     afterAll(async () => {

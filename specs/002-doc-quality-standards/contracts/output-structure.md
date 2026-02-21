@@ -5,13 +5,13 @@
 
 ## Purpose
 
-Defines the documentation output directory structure produced by hemline, including the new TSG folder, revised hierarchy, and file naming conventions.
+Defines the documentation output directory structure produced by Hem, including the new TSG folder, revised hierarchy, and file naming conventions.
 
 This contract implements FR-003 (overview page), FR-005 (TSG folder with bidirectional links), FR-016 (revised template structure), and FR-018 (document structure as first-class concern).
 
 ## Output Directory Structure
 
-Given `--destination ./docs`, hemline produces:
+Given `--destination ./docs`, Hem produces:
 
 ```
 docs/
@@ -36,7 +36,7 @@ The exact files vary based on the source codebase. The structure above is illust
 
 ## Required Files
 
-Every hemline run MUST produce these files:
+Every Hem run MUST produce these files:
 
 | File | Description | Agent |
 |------|-------------|-------|

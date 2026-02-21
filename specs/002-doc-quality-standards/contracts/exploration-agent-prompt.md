@@ -1,7 +1,7 @@
 # Exploration Agent Prompt Contract
 
 **Branch**: `002-doc-quality-standards` | **Date**: 2026-02-17
-**Agent Name**: `hemline-explore`
+**Agent Name**: `hem-explore`
 **Source File**: `src/agents/exploration-agent.ts`
 
 ## Purpose
@@ -73,7 +73,7 @@ JSON conforming to `ExplorationFindings` (see [data-model.md](../data-model.md))
 
 ## Prompt Template
 
-The prompt sent to OpenCode when using the `hemline-explore` agent:
+The prompt sent to OpenCode when using the `hem-explore` agent:
 
 ```
 You are a code exploration agent. Your job is to discover what questions the code

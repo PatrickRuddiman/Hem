@@ -9,12 +9,12 @@ import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helper
  *   - createOrchestrator configures per-agent permission overrides
  *   - The global baseline remains deny-all (edit, bash, webfetch)
  *   - Each of the 6 agents has the correct permission profile:
- *     hemline-explore: edit deny,  bash READ_ONLY_BASH,  webfetch allow
- *     hemline-doc:     edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
- *     hemline-arch:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
- *     hemline-org:     edit allow, bash ORG_AGENT_BASH,  webfetch allow,  external_directory allow
- *     hemline-xref:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
- *     hemline-group:   edit deny,  bash READ_ONLY_BASH,  webfetch deny
+ *     hem-explore: edit deny,  bash READ_ONLY_BASH,  webfetch allow
+ *     hem-doc:     edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
+ *     hem-arch:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
+ *     hem-org:     edit allow, bash ORG_AGENT_BASH,  webfetch allow,  external_directory allow
+ *     hem-xref:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
+ *     hem-group:   edit deny,  bash READ_ONLY_BASH,  webfetch deny
  *   - Exactly 6 agent profiles are configured
  *
  * Reference: plan.md lines 172-251.
@@ -63,12 +63,12 @@ describe("orchestrator", () => {
       const config = getFactoryConfig(factory);
       const agentNames = Object.keys(config.agent).sort();
       expect(agentNames).toEqual([
-        "hemline-arch",
-        "hemline-doc",
-        "hemline-explore",
-        "hemline-group",
-        "hemline-org",
-        "hemline-xref",
+        "hem-arch",
+        "hem-doc",
+        "hem-explore",
+        "hem-group",
+        "hem-org",
+        "hem-xref",
       ]);
     });
 
@@ -98,176 +98,176 @@ describe("orchestrator", () => {
       expect(config.permission.webfetch).toBe("deny");
     });
 
-    // ── hemline-explore ──────────────────────────────────────────────
+    // ── hem-explore ──────────────────────────────────────────────
 
-    it("hemline-explore: edit is deny", async () => {
+    it("hem-explore: edit is deny", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-explore"].permission.edit).toBe("deny");
+      expect(config.agent["hem-explore"].permission.edit).toBe("deny");
     });
 
-    it("hemline-explore: bash is READ_ONLY_BASH", async () => {
+    it("hem-explore: bash is READ_ONLY_BASH", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-explore"].permission.bash).toEqual(READ_ONLY_BASH);
+      expect(config.agent["hem-explore"].permission.bash).toEqual(READ_ONLY_BASH);
     });
 
-    it("hemline-explore: webfetch is allow", async () => {
+    it("hem-explore: webfetch is allow", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-explore"].permission.webfetch).toBe("allow");
+      expect(config.agent["hem-explore"].permission.webfetch).toBe("allow");
     });
 
-    // ── hemline-doc ──────────────────────────────────────────────────
+    // ── hem-doc ──────────────────────────────────────────────────
 
-    it("hemline-doc: edit is allow (writing agent)", async () => {
+    it("hem-doc: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-doc"].permission.edit).toBe("allow");
+      expect(config.agent["hem-doc"].permission.edit).toBe("allow");
     });
 
-    it("hemline-doc: bash is READ_ONLY_BASH", async () => {
+    it("hem-doc: bash is READ_ONLY_BASH", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-doc"].permission.bash).toEqual(READ_ONLY_BASH);
+      expect(config.agent["hem-doc"].permission.bash).toEqual(READ_ONLY_BASH);
     });
 
-    it("hemline-doc: webfetch is allow", async () => {
+    it("hem-doc: webfetch is allow", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-doc"].permission.webfetch).toBe("allow");
+      expect(config.agent["hem-doc"].permission.webfetch).toBe("allow");
     });
 
-    it("hemline-doc: external_directory is allow (flat string)", async () => {
+    it("hem-doc: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-doc"].permission.external_directory).toBe("allow");
+      expect(config.agent["hem-doc"].permission.external_directory).toBe("allow");
     });
 
-    // ── hemline-arch ─────────────────────────────────────────────────
+    // ── hem-arch ─────────────────────────────────────────────────
 
-    it("hemline-arch: edit is allow (writing agent)", async () => {
+    it("hem-arch: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-arch"].permission.edit).toBe("allow");
+      expect(config.agent["hem-arch"].permission.edit).toBe("allow");
     });
 
-    it("hemline-arch: bash is READ_ONLY_BASH", async () => {
+    it("hem-arch: bash is READ_ONLY_BASH", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-arch"].permission.bash).toEqual(READ_ONLY_BASH);
+      expect(config.agent["hem-arch"].permission.bash).toEqual(READ_ONLY_BASH);
     });
 
-    it("hemline-arch: webfetch is allow", async () => {
+    it("hem-arch: webfetch is allow", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-arch"].permission.webfetch).toBe("allow");
+      expect(config.agent["hem-arch"].permission.webfetch).toBe("allow");
     });
 
-    it("hemline-arch: external_directory is allow (flat string)", async () => {
+    it("hem-arch: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-arch"].permission.external_directory).toBe("allow");
+      expect(config.agent["hem-arch"].permission.external_directory).toBe("allow");
     });
 
-    // ── hemline-org ──────────────────────────────────────────────────
+    // ── hem-org ──────────────────────────────────────────────────
 
-    it("hemline-org: edit is allow (writing agent)", async () => {
+    it("hem-org: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-org"].permission.edit).toBe("allow");
+      expect(config.agent["hem-org"].permission.edit).toBe("allow");
     });
 
-    it("hemline-org: bash is ORG_AGENT_BASH (READ_ONLY_BASH + rm)", async () => {
+    it("hem-org: bash is ORG_AGENT_BASH (READ_ONLY_BASH + rm)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-org"].permission.bash).toEqual(ORG_AGENT_BASH);
+      expect(config.agent["hem-org"].permission.bash).toEqual(ORG_AGENT_BASH);
     });
 
-    it("hemline-org: webfetch is allow", async () => {
+    it("hem-org: webfetch is allow", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-org"].permission.webfetch).toBe("allow");
+      expect(config.agent["hem-org"].permission.webfetch).toBe("allow");
     });
 
-    it("hemline-org: external_directory is allow (flat string)", async () => {
+    it("hem-org: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-org"].permission.external_directory).toBe("allow");
+      expect(config.agent["hem-org"].permission.external_directory).toBe("allow");
     });
 
-    // ── hemline-xref ─────────────────────────────────────────────────
+    // ── hem-xref ─────────────────────────────────────────────────
 
-    it("hemline-xref: edit is allow (writing agent)", async () => {
+    it("hem-xref: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-xref"].permission.edit).toBe("allow");
+      expect(config.agent["hem-xref"].permission.edit).toBe("allow");
     });
 
-    it("hemline-xref: external_directory is allow (flat string)", async () => {
+    it("hem-xref: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-xref"].permission.external_directory).toBe("allow");
+      expect(config.agent["hem-xref"].permission.external_directory).toBe("allow");
     });
 
-    // ── hemline-group ────────────────────────────────────────────────
+    // ── hem-group ────────────────────────────────────────────────
 
-    it("hemline-group: edit is deny", async () => {
+    it("hem-group: edit is deny", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-group"].permission.edit).toBe("deny");
+      expect(config.agent["hem-group"].permission.edit).toBe("deny");
     });
 
-    it("hemline-group: bash is READ_ONLY_BASH", async () => {
+    it("hem-group: bash is READ_ONLY_BASH", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-group"].permission.bash).toEqual(READ_ONLY_BASH);
+      expect(config.agent["hem-group"].permission.bash).toEqual(READ_ONLY_BASH);
     });
 
-    it("hemline-group: webfetch is deny", async () => {
+    it("hem-group: webfetch is deny", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hemline-group"].permission.webfetch).toBe("deny");
+      expect(config.agent["hem-group"].permission.webfetch).toBe("deny");
     });
 
     // ── Cross-cutting checks ─────────────────────────────────────────
@@ -277,7 +277,7 @@ describe("orchestrator", () => {
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      const writingAgents = ["hemline-doc", "hemline-arch", "hemline-org", "hemline-xref"];
+      const writingAgents = ["hem-doc", "hem-arch", "hem-org", "hem-xref"];
       for (const name of writingAgents) {
         expect(
           config.agent[name].permission.edit,
@@ -291,7 +291,7 @@ describe("orchestrator", () => {
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      const readOnlyAgents = ["hemline-explore", "hemline-group"];
+      const readOnlyAgents = ["hem-explore", "hem-group"];
       for (const name of readOnlyAgents) {
         expect(
           config.agent[name].permission.edit,
@@ -314,32 +314,32 @@ describe("orchestrator", () => {
         .sort();
 
       expect(webfetchAllowed).toEqual([
-        "hemline-arch",
-        "hemline-doc",
-        "hemline-explore",
-        "hemline-org",
-        "hemline-xref",
+        "hem-arch",
+        "hem-doc",
+        "hem-explore",
+        "hem-org",
+        "hem-xref",
       ]);
     });
 
-    it("all agents except hemline-org have READ_ONLY_BASH for bash", async () => {
+    it("all agents except hem-org have READ_ONLY_BASH for bash", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       for (const [name, agentConfig] of Object.entries(config.agent)) {
-        if (name === "hemline-org") continue;
+        if (name === "hem-org") continue;
         const bash = (agentConfig as { permission: { bash: unknown } }).permission.bash;
         expect(bash, `${name} should have READ_ONLY_BASH`).toEqual(READ_ONLY_BASH);
       }
     });
 
-    it("hemline-org has ORG_AGENT_BASH for bash (READ_ONLY_BASH + rm)", async () => {
+    it("hem-org has ORG_AGENT_BASH for bash (READ_ONLY_BASH + rm)", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      const orgBash = config.agent["hemline-org"].permission.bash;
+      const orgBash = config.agent["hem-org"].permission.bash;
       expect(orgBash).toEqual(ORG_AGENT_BASH);
       // ORG_AGENT_BASH extends READ_ONLY_BASH with rm
       expect(orgBash["rm *"]).toBe("allow");
@@ -353,7 +353,7 @@ describe("orchestrator", () => {
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      const writingAgents = ["hemline-doc", "hemline-arch", "hemline-org", "hemline-xref"];
+      const writingAgents = ["hem-doc", "hem-arch", "hem-org", "hem-xref"];
       for (const name of writingAgents) {
         expect(
           config.agent[name].permission.external_directory,

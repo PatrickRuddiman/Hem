@@ -50,13 +50,13 @@
 
 ### Implementation for User Story 8
 
-- [ ] T006 [P] [US8] Create `src/agents/exploration-agent.ts`: implement `ExplorationAgent` class following the established pattern (constructor takes `SessionClient`, static `buildPrompt()` pure function, `run()` creates session → sends prompt with `agent: "hemline-explore"` → parses JSON response to `ExplorationFindings`). Prompt must follow the exploration-agent-prompt contract
-- [ ] T007 [P] [US8] Configure per-agent permission profiles in `src/orchestrator.ts`: replace the global `permission` object in `createOpencode()` config with per-agent `agent` configs for all 6 agents (`hemline-explore`, `hemline-doc`, `hemline-arch`, `hemline-group`, `hemline-dedup`, `hemline-merge`) using the permission matrix from research.md (exploration/doc/arch get bash allowlist + webfetch allow; group gets bash allowlist + webfetch deny; dedup gets bash deny + webfetch deny; merge gets bash allowlist + webfetch deny)
+- [ ] T006 [P] [US8] Create `src/agents/exploration-agent.ts`: implement `ExplorationAgent` class following the established pattern (constructor takes `SessionClient`, static `buildPrompt()` pure function, `run()` creates session → sends prompt with `agent: "hem-explore"` → parses JSON response to `ExplorationFindings`). Prompt must follow the exploration-agent-prompt contract
+- [ ] T007 [P] [US8] Configure per-agent permission profiles in `src/orchestrator.ts`: replace the global `permission` object in `createOpencode()` config with per-agent `agent` configs for all 6 agents (`hem-explore`, `hem-doc`, `hem-arch`, `hem-group`, `hem-dedup`, `hem-merge`) using the permission matrix from research.md (exploration/doc/arch get bash allowlist + webfetch allow; group gets bash allowlist + webfetch deny; dedup gets bash deny + webfetch deny; merge gets bash allowlist + webfetch deny)
 - [ ] T008 [US8] Refactor `src/orchestrator.ts` to implement two-phase pipeline: split the current single-phase generation into Phase A (all ExplorationAgents in parallel via `Promise.allSettled` + `p-limit`) and Phase B (all DocumentationAgents in parallel), passing all collected `ExplorationFindings[]` from Phase A as context to Phase B. Architecture agent runs after Phase B using all findings
-- [ ] T009 [US8] Update `src/agents/documentation-agent.ts` to remove file content embedding: remove the lines that embed full file contents in the prompt (current lines ~204-207), replace with file path list only, and add instructions for the agent to use tools to read files on demand. Update `buildPrompt()` to accept `ExplorationFindings` context and pass `agent: "hemline-doc"` in `run()`
-- [ ] T010 [US8] Update `src/agents/architecture-agent.ts` to use tool-based exploration: modify `buildPrompt()` to accept `ExplorationFindings[]` as input, remove any file content embedding, add instructions to use tools, and pass `agent: "hemline-arch"` in `run()`
-- [ ] T011 [P] [US8] Update `src/agents/grouping-agent.ts` to use per-agent permission: modify `run()` to pass `agent: "hemline-group"` in `sendPrompt()` call
-- [ ] T012 [P] [US8] Update `src/agents/deduplication-agent.ts` to use per-agent permission: modify `run()` to pass `agent: "hemline-dedup"` in `sendPrompt()` call
+- [ ] T009 [US8] Update `src/agents/documentation-agent.ts` to remove file content embedding: remove the lines that embed full file contents in the prompt (current lines ~204-207), replace with file path list only, and add instructions for the agent to use tools to read files on demand. Update `buildPrompt()` to accept `ExplorationFindings` context and pass `agent: "hem-doc"` in `run()`
+- [ ] T010 [US8] Update `src/agents/architecture-agent.ts` to use tool-based exploration: modify `buildPrompt()` to accept `ExplorationFindings[]` as input, remove any file content embedding, add instructions to use tools, and pass `agent: "hem-arch"` in `run()`
+- [ ] T011 [P] [US8] Update `src/agents/grouping-agent.ts` to use per-agent permission: modify `run()` to pass `agent: "hem-group"` in `sendPrompt()` call
+- [ ] T012 [P] [US8] Update `src/agents/deduplication-agent.ts` to use per-agent permission: modify `run()` to pass `agent: "hem-dedup"` in `sendPrompt()` call
 
 **Checkpoint**: At this point, US8 should be fully functional — agents use tools for exploration, per-agent permissions are enforced, and the two-phase pipeline is operational
 
@@ -66,7 +66,7 @@
 
 **Goal**: Agent prompts instruct the LLM to go beyond surface-level descriptions and answer the operational and conceptual questions that integrations, services, and dependencies naturally raise.
 
-**Independent Test**: Run hemline against a project with known integrations (e.g., a project that uses a secrets manager and a telemetry service) and verify the output documentation addresses operational questions beyond basic "this is configured here."
+**Independent Test**: Run Hem against a project with known integrations (e.g., a project that uses a secrets manager and a telemetry service) and verify the output documentation addresses operational questions beyond basic "this is configured here."
 
 ### Implementation for User Story 1
 
@@ -82,7 +82,7 @@
 
 **Goal**: Documentation never contains verbatim copies of project source code. References use file paths. TSGs may include operational commands.
 
-**Independent Test**: Scan hemline's output for fenced code blocks and verify none contain verbatim copies of project source files. TSG pages may contain command/query code blocks.
+**Independent Test**: Scan Hem's output for fenced code blocks and verify none contain verbatim copies of project source files. TSG pages may contain command/query code blocks.
 
 ### Implementation for User Story 3
 
@@ -97,9 +97,9 @@
 
 ## Phase 6: User Story 2 — Structured Documentation Hierarchy (Priority: P1)
 
-**Goal**: Hemline produces documentation with a WHAT/WHY/HOW hierarchy, a general overview page, organized sub-sections, and a dedicated TSG folder with bidirectional links.
+**Goal**: Hem produces documentation with a WHAT/WHY/HOW hierarchy, a general overview page, organized sub-sections, and a dedicated TSG folder with bidirectional links.
 
-**Independent Test**: Run hemline on any project and verify the output contains an overview page, organized sub-folders, and a TSGs folder with bidirectional links.
+**Independent Test**: Run Hem on any project and verify the output contains an overview page, organized sub-folders, and a TSGs folder with bidirectional links.
 
 ### Implementation for User Story 2
 
@@ -117,7 +117,7 @@
 
 **Goal**: All generated documentation follows the Google Markdown style guide rules.
 
-**Independent Test**: Lint hemline's output against Google style guide core rules (ATX headings, single H1, informative links, no HTML, proper list nesting).
+**Independent Test**: Lint Hem's output against Google style guide core rules (ATX headings, single H1, informative links, no HTML, proper list nesting).
 
 ### Implementation for User Story 5
 
@@ -134,7 +134,7 @@
 
 **Goal**: Documentation includes Mermaid diagrams for complex relationships, accompanied by prose descriptions.
 
-**Independent Test**: Run hemline against a project with database models and multi-service architecture, verify output contains Mermaid diagrams with descriptions.
+**Independent Test**: Run Hem against a project with database models and multi-service architecture, verify output contains Mermaid diagrams with descriptions.
 
 ### Implementation for User Story 6
 
@@ -148,26 +148,26 @@
 
 ## Phase 9: User Story 4 — Merge with Existing Documentation (Priority: P2)
 
-**Goal**: When documentation already exists in the destination, hemline reads, assesses, and merges rather than overwriting.
+**Goal**: When documentation already exists in the destination, Hem reads, assesses, and merges rather than overwriting.
 
-**Independent Test**: Run hemline against a project with pre-existing documentation and verify accurate existing content is preserved, stale content is updated, and new sections are added without duplication.
+**Independent Test**: Run Hem against a project with pre-existing documentation and verify accurate existing content is preserved, stale content is updated, and new sections are added without duplication.
 
 ### Implementation for User Story 4
 
-- [ ] T032 [US4] Create `src/agents/merge-agent.ts`: implement `MergeAgent` class following the established pattern (constructor takes `SessionClient`, static `buildPrompt()` pure function, `run()` creates session → sends prompt with `agent: "hemline-merge"` → parses JSON response to `MergeDecision`). Prompt must follow the merge-agent-prompt contract including the 5 merge principles and decision matrix
+- [ ] T032 [US4] Create `src/agents/merge-agent.ts`: implement `MergeAgent` class following the established pattern (constructor takes `SessionClient`, static `buildPrompt()` pure function, `run()` creates session → sends prompt with `agent: "hem-merge"` → parses JSON response to `MergeDecision`). Prompt must follow the merge-agent-prompt contract including the 5 merge principles and decision matrix
 - [ ] T033 [US4] Add existing docs detection to `src/orchestrator.ts`: before the merge phase, scan the destination directory for existing `.md` files, read their contents, and build the `existingDocs` array for `GenerationContext`
 - [ ] T034 [US4] Implement merge phase in `src/orchestrator.ts`: add Phase 6 (merge with existing docs) that runs conditionally when existing docs are detected. For each generated page with a corresponding existing file, create a MergeAgent session. Apply merge decisions: `use-generated` writes generated content, `preserve-existing` keeps existing, `merge` writes `mergedContent`, `mark-deprecated` adds deprecation notice, `remove` deletes the file
 - [ ] T035 [US4] Update `src/progress.ts` to display merge phase: add merge phase status to the Ink dashboard showing preserved/updated/added counts from `ProgressState.mergeResult`
 
-**Checkpoint**: US4 operational — hemline merges with existing docs instead of overwriting
+**Checkpoint**: US4 operational — Hem merges with existing docs instead of overwriting
 
 ---
 
 ## Phase 10: User Story 7 — Style/Brand Guidelines Documentation (Priority: P3)
 
-**Goal**: When the codebase contains style guides, brand guidelines, or design system artifacts, hemline documents them.
+**Goal**: When the codebase contains style guides, brand guidelines, or design system artifacts, Hem documents them.
 
-**Independent Test**: Run hemline against a project with `.editorconfig`, linter configs, brand assets, or design tokens and verify the output documents their existence and purpose.
+**Independent Test**: Run Hem against a project with `.editorconfig`, linter configs, brand assets, or design tokens and verify the output documents their existence and purpose.
 
 ### Implementation for User Story 7
 
@@ -186,7 +186,7 @@
 - [ ] T039 Verify end-to-end pipeline integration in `src/orchestrator.ts`: ensure the full pipeline runs correctly — discovery → grouping → planning → exploration (Phase A) → generation (Phase B) → architecture → merge (conditional) → dedup → indexing. Verify `Promise.allSettled` error handling for failed explorations
 - [ ] T040 Run `npm run build` and fix any TypeScript compilation errors across all modified files
 - [ ] T041 Run `npm test` and fix any test failures caused by changed interfaces or agent signatures
-- [ ] T042 Run quickstart.md smoke test: execute `npx hemline -s ./src -d ./test-docs` and verify output structure contains `index.md`, `architecture.md`, `topic-index.md`, `features/`, `layers/`, `tsgs/` with bidirectional links and Mermaid diagrams
+- [ ] T042 Run quickstart.md smoke test: execute `npx hem -s ./src -d ./test-docs` and verify output structure contains `index.md`, `architecture.md`, `topic-index.md`, `features/`, `layers/`, `tsgs/` with bidirectional links and Mermaid diagrams
 
 ---
 

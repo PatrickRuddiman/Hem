@@ -1,6 +1,6 @@
 /**
- * Shared type definitions for hemline.
- * All interfaces mirror the data model in specs/001-hemline-cli/data-model.md.
+ * Shared type definitions for Hem.
+ * All interfaces mirror the data model in specs/001-hem-cli/data-model.md.
  */
 
 // ── Auth ────────────────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ export interface ModelSelection {
   modelID: string;
 }
 
-/** Persisted user preferences stored in `~/.config/hemline/preferences.json`. */
+/** Persisted user preferences stored in `~/.config/hem/preferences.json`. */
 export interface UserPreferences {
   /** Preferred model selection. */
   model: ModelSelection | undefined;
@@ -349,7 +349,7 @@ export interface ExplorationFindings {
  * Permission configuration for a single agent class.
  */
 export interface AgentPermissionConfig {
-  /** OpenCode agent name (e.g., `"hemline-explore"`). */
+  /** OpenCode agent name (e.g., `"hem-explore"`). */
   agentName: string;
   /** Edit permission. */
   edit: "allow" | "deny";

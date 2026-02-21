@@ -52,7 +52,7 @@ describe("progress — Header", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("hemline v1.0.0");
+    expect(frame).toContain("Hem v1.0.0");
   });
 
   it("renders the model label", () => {
@@ -80,7 +80,7 @@ describe("progress — Header", () => {
     const frame = lastFrame()!;
 
     expect(frame).toContain("opencode/gpt-5-nano");
-    expect(frame).toContain("hemline v1.0.0");
+    expect(frame).toContain("Hem v1.0.0");
   });
 });
 
@@ -424,7 +424,7 @@ describe("progress — App", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("hemline v1.0.0");
+    expect(frame).toContain("Hem v1.0.0");
     expect(frame).toContain("anthropic/claude-sonnet-4");
   });
 

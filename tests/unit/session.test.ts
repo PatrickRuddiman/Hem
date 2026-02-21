@@ -457,11 +457,11 @@ describe("promptAndWait", () => {
       client,
       "session-1",
       [{ type: "text", text: "test" }],
-      { agent: "hemline-doc", tracker },
+      { agent: "hem-doc", tracker },
     );
 
     const promptCall = (client.session.promptAsync as ReturnType<typeof vi.fn>).mock.calls[0]![0];
-    expect(promptCall.body.agent).toBe("hemline-doc");
+    expect(promptCall.body.agent).toBe("hem-doc");
   });
 
   it("should throw when promptAsync returns an error", async () => {

@@ -1,5 +1,5 @@
 /**
- * LLM-assisted documentation generation agent for hemline.
+ * LLM-assisted documentation generation agent for Hem.
  *
  * Uses an OpenCode session to generate documentation for a single file
  * group. The agent writes documentation files directly via the edit tool.
@@ -8,7 +8,7 @@
  * Architecture (v2):
  *   - The agent has full autonomy over file naming, structure, and how
  *     many files to create per group.
- *   - The agent writes files directly — hemline does NOT write files.
+ *   - The agent writes files directly — Hem does NOT write files.
  *   - If existing docs are provided, the agent merges inline.
  *   - If troubleshooting-worthy patterns are found, the agent writes
  *     TSG files inline.
@@ -66,7 +66,7 @@ export class DocumentationAgent {
     >;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: doc — ${group.label}` },
+        body: { title: `Hem: doc — ${group.label}` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -92,12 +92,12 @@ export class DocumentationAgent {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }
 
-    // 3. Send prompt and wait for response — use hemline-doc agent
+    // 3. Send prompt and wait for response — use hem-doc agent
     await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-doc", tracker: this.tracker, label: `doc:${group.id}` },
+      { verbose, agent: "hem-doc", tracker: this.tracker, label: `doc:${group.id}` },
     );
 
     if (verbose) {

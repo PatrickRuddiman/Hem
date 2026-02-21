@@ -768,11 +768,11 @@ describe("ExplorationAgent.run", () => {
     await new ExplorationAgent(client, mockTracker).run(group, "/project/src", makeAllGroups());
 
     expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "hemline: explore — User Feature" },
+      body: { title: "Hem: explore — User Feature" },
     });
   });
 
-  it("should send a prompt with agent: 'hemline-explore'", async () => {
+  it("should send a prompt with agent: 'hem-explore'", async () => {
     const group = makeGroup();
     const client = makeClient();
 
@@ -781,7 +781,7 @@ describe("ExplorationAgent.run", () => {
     expect(promptAndWait).toHaveBeenCalledTimes(1);
     const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
     expect(sessionId).toBe("session-123");
-    expect(options?.agent).toBe("hemline-explore");
+    expect(options?.agent).toBe("hem-explore");
     expect(parts[0].text).toContain("User Feature");
   });
 

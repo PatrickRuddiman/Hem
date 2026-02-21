@@ -1,5 +1,5 @@
 /**
- * LLM-assisted organization agent for hemline.
+ * LLM-assisted organization agent for Hem.
  *
  * Post-processing agent that runs AFTER all doc agents complete.
  * Reviews all written documentation files, restructures/renames/deduplicates
@@ -44,7 +44,7 @@ export const MAX_WORKERS = 4;
  * MCP tool name as it appears in SSE events.
  * Format: "{mcp-server-name}_{tool-name}"
  */
-export const BROADCAST_TOOL_NAME = "hemline-broadcast_broadcast";
+export const BROADCAST_TOOL_NAME = "hem-broadcast_broadcast";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -135,7 +135,7 @@ export class OrganizationAgent {
     >;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: organization` },
+        body: { title: `Hem: organization` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -161,12 +161,12 @@ export class OrganizationAgent {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }
 
-    // 3. Send prompt — use hemline-org agent
+    // 3. Send prompt — use hem-org agent
     await promptAndWait(
       this.client,
       sessionId,
       [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hemline-org", tracker: this.tracker, label: "organization" },
+      { verbose, agent: "hem-org", tracker: this.tracker, label: "organization" },
     );
 
     if (verbose) {
@@ -243,7 +243,7 @@ export class OrganizationAgent {
             path: { id: target.id },
             body: {
               parts: [{ type: "text" as const, text }],
-              agent: "hemline-org",
+              agent: "hem-org",
             },
           });
           if (verbose) {
@@ -414,7 +414,7 @@ export class OrganizationAgent {
                           path: { id: target.id },
                           body: {
                             parts: [{ type: "text" as const, text: relayText }],
-                            agent: "hemline-org",
+                            agent: "hem-org",
                           },
                         });
                         if (verbose) {
@@ -511,7 +511,7 @@ export class OrganizationAgent {
         let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
         try {
           createResult = await this.client.session.create({
-            body: { title: `hemline: ${assignment.label}` },
+            body: { title: `Hem: ${assignment.label}` },
           });
         } catch (err: unknown) {
           if (isAuthExpired(err)) {
@@ -547,7 +547,7 @@ export class OrganizationAgent {
           [{ type: "text" as const, text: prompt }],
           {
             verbose,
-            agent: "hemline-org",
+            agent: "hem-org",
             tracker: this.tracker,
             label: assignment.label,
           },
@@ -700,7 +700,7 @@ export class OrganizationAgent {
     let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
     try {
       createResult = await this.client.session.create({
-        body: { title: `hemline: ${tag}` },
+        body: { title: `Hem: ${tag}` },
       });
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
@@ -727,7 +727,7 @@ export class OrganizationAgent {
         [{ type: "text" as const, text: prompt }],
         {
           verbose,
-          agent: "hemline-org",
+          agent: "hem-org",
           tracker: this.tracker,
           label: tag,
         },

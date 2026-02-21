@@ -1,5 +1,5 @@
 /**
- * OpenCode session utilities for hemline.
+ * OpenCode session utilities for Hem.
  *
  * Provides the `SessionClient` interface, the centralized `SessionTracker`
  * for monitoring session completion, the shared `promptAndWait()` helper

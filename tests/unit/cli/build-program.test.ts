@@ -27,8 +27,8 @@ describe("CLI entry point — buildProgram", () => {
   // ── Program metadata ───────────────────────────────────────────────
 
   describe("program metadata", () => {
-    it("should have the name 'hemline'", () => {
-      expect(prog.name()).toBe("hemline");
+    it("should have the name 'Hem'", () => {
+      expect(prog.name()).toBe("hem");
     });
 
     it("should have a description", () => {

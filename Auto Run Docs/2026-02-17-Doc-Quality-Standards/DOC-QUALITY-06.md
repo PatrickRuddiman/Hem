@@ -1,6 +1,6 @@
 # Phase 06: User Story 2 — Structured Documentation Hierarchy
 
-This phase implements the full documentation hierarchy: TSG templates, TSG planning in the planner, TSG folder output structure, and bidirectional linking between feature/layer pages and TSGs. After this phase, hemline produces documentation with overview pages (WHAT/WHY), organized sub-sections (features, layers), and a dedicated `tsgs/` folder with bidirectional links.
+This phase implements the full documentation hierarchy: TSG templates, TSG planning in the planner, TSG folder output structure, and bidirectional linking between feature/layer pages and TSGs. After this phase, Hem produces documentation with overview pages (WHAT/WHY), organized sub-sections (features, layers), and a dedicated `tsgs/` folder with bidirectional links.
 
 ## Spec Kit Context
 

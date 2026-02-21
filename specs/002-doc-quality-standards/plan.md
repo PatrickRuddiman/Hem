@@ -5,13 +5,13 @@
 
 ## Summary
 
-Redesign hemline's agent prompt system to produce documentation that answers the questions code asks, rather than restating what code does. This involves: splitting the current single-phase generation into a two-phase pipeline (explore → document), introducing per-agent SDK permissions with read-only bash allowlists, creating two new agents (ExplorationAgent, MergeAgent), revising all existing agent prompts to enforce 8 documentation quality principles, replacing the page template with a WHAT/WHY/HOW hierarchy, and adding TSG generation and Mermaid diagram support.
+Redesign Hem's agent prompt system to produce documentation that answers the questions code asks, rather than restating what code does. This involves: splitting the current single-phase generation into a two-phase pipeline (explore → document), introducing per-agent SDK permissions with read-only bash allowlists, creating two new agents (ExplorationAgent, MergeAgent), revising all existing agent prompts to enforce 8 documentation quality principles, replacing the page template with a WHAT/WHY/HOW hierarchy, and adding TSG generation and Mermaid diagram support.
 
 ## Technical Context
 
 **Language/Version**: TypeScript 5.x, compiled to ESM, targeting Node.js 20+
 **Primary Dependencies**: `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control)
-**Storage**: Local filesystem (documentation output) + Vectra folder-based vector index (ephemeral per run) + `~/.config/hemline/preferences.json` (user preferences)
+**Storage**: Local filesystem (documentation output) + Vectra folder-based vector index (ephemeral per run) + `~/.config/hem/preferences.json` (user preferences)
 **Testing**: Vitest (unit + integration)
 **Target Platform**: Node.js 20+ (Linux, macOS, Windows via WSL)
 **Project Type**: Single CLI application published to npm
@@ -197,7 +197,7 @@ const { client } = await createOpencode({
     },
     // Per-agent permission overrides
     agent: {
-      "hemline-explore": {
+      "hem-explore": {
         prompt: explorationPrompt,
         permission: {
           edit: "deny",
@@ -205,7 +205,7 @@ const { client } = await createOpencode({
           webfetch: "allow",
         },
       },
-      "hemline-doc": {
+      "hem-doc": {
         prompt: documentationPrompt,
         permission: {
           edit: "deny",
@@ -213,7 +213,7 @@ const { client } = await createOpencode({
           webfetch: "allow",
         },
       },
-      "hemline-arch": {
+      "hem-arch": {
         prompt: architecturePrompt,
         permission: {
           edit: "deny",
@@ -221,7 +221,7 @@ const { client } = await createOpencode({
           webfetch: "allow",
         },
       },
-      "hemline-group": {
+      "hem-group": {
         prompt: groupingPrompt,
         permission: {
           edit: "deny",
@@ -229,7 +229,7 @@ const { client } = await createOpencode({
           webfetch: "deny",
         },
       },
-      "hemline-dedup": {
+      "hem-dedup": {
         prompt: dedupPrompt,
         permission: {
           edit: "deny",
@@ -237,7 +237,7 @@ const { client } = await createOpencode({
           webfetch: "deny",
         },
       },
-      "hemline-merge": {
+      "hem-merge": {
         prompt: mergePrompt,
         permission: {
           edit: "deny",
@@ -258,7 +258,7 @@ const response = await this.client.session.prompt({
   path: { id: sessionId },
   body: {
     parts: [{ type: "text", text: prompt }],
-    agent: agentName, // e.g., "hemline-explore"
+    agent: agentName, // e.g., "hem-explore"
   },
 })
 ```

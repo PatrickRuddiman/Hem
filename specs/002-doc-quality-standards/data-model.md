@@ -97,8 +97,8 @@ Permission configuration for a single agent class.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `agentName` | `string` | OpenCode agent name (e.g., `"hemline-explore"`) |
-| `edit` | `"allow" \| "deny"` | Edit permission (always `"deny"` for all hemline agents) |
+| `agentName` | `string` | OpenCode agent name (e.g., `"hem-explore"`) |
+| `edit` | `"allow" \| "deny"` | Edit permission (always `"deny"` for all Hem agents) |
 | `bash` | `Record<string, "allow" \| "deny"> \| "allow" \| "deny"` | Bash permission — glob-pattern allowlist or simple allow/deny |
 | `webfetch` | `"allow" \| "deny"` | Webfetch permission |
 

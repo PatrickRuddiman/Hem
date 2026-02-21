@@ -1,5 +1,5 @@
 /**
- * Server lifecycle utilities for hemline.
+ * Server lifecycle utilities for Hem.
  *
  * Provides:
  *   - `findFreePort()` — discovers an available TCP port to avoid conflicts

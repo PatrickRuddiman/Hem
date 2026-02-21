@@ -1,5 +1,5 @@
 /**
- * OpenCode server lifecycle management and documentation generation for hemline.
+ * OpenCode server lifecycle management and documentation generation for Hem.
  *
  * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
  * configures model and permission settings, provides a clean shutdown
@@ -175,7 +175,7 @@ export async function createOrchestrator(
          * The orchestrator intercepts these calls via SSE and routes them.
          */
         mcp: {
-          "hemline-broadcast": {
+          "hem-broadcast": {
             type: "local" as const,
             command: ["node", broadcastMcpPath],
             enabled: true,
@@ -209,26 +209,26 @@ export async function createOrchestrator(
          *   - bash: READ_ONLY_BASH or "deny"
          */
         agent: {
-          "hemline-explore": {
+          "hem-explore": {
             permission: {
               edit: "deny",
               bash: READ_ONLY_BASH,
               webfetch: "allow",
             },
           },
-          "hemline-doc": {
+          "hem-doc": {
             permission: writingAgentPermission,
           },
-          "hemline-arch": {
+          "hem-arch": {
             permission: writingAgentPermission,
           },
-          "hemline-org": {
+          "hem-org": {
             permission: orgAgentPermission,
           },
-          "hemline-xref": {
+          "hem-xref": {
             permission: writingAgentPermission,
           },
-          "hemline-group": {
+          "hem-group": {
             permission: {
               edit: "deny",
               bash: READ_ONLY_BASH,
