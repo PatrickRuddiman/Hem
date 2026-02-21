@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { discoverFiles, isPathWithin } from "../../src/discovery.js";
+import { discoverFiles, isPathWithin, detectProjectName } from "../../src/discovery.js";
 
 /*
  * Tests for src/discovery.ts
@@ -419,6 +419,264 @@ describe("discovery", () => {
 
     it("should return true when child is direct child of parent", () => {
       expect(isPathWithin("/foo/bar/file.txt", "/foo/bar")).toBe(true);
+    });
+  });
+
+  // ── detectProjectName ──────────────────────────────────────────────
+
+  describe("detectProjectName", () => {
+    const NAME_FIXTURES = resolve("tests/fixtures/discovery/project-name");
+
+    afterAll(async () => {
+      await rm(NAME_FIXTURES, { recursive: true, force: true });
+    });
+
+    // ── package.json detection ─────────────────────────────────────
+
+    it("detects name from package.json in parent directory", async () => {
+      const root = join(NAME_FIXTURES, "pkg-basic");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "my-awesome-lib" }));
+
+      expect(await detectProjectName(src)).toBe("my-awesome-lib");
+    });
+
+    it("strips scope from scoped package names", async () => {
+      const root = join(NAME_FIXTURES, "pkg-scoped");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "@acme/widget" }));
+
+      expect(await detectProjectName(src)).toBe("widget");
+    });
+
+    it("ignores package.json with empty name field", async () => {
+      const root = join(NAME_FIXTURES, "pkg-empty-name");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "" }));
+      // No other manifest — should fall back to directory basename
+      expect(await detectProjectName(src)).toBe("pkg-empty-name");
+    });
+
+    it("ignores malformed package.json", async () => {
+      const root = join(NAME_FIXTURES, "pkg-malformed");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), "{ not valid json !!!");
+
+      expect(await detectProjectName(src)).toBe("pkg-malformed");
+    });
+
+    it("ignores package.json without name field", async () => {
+      const root = join(NAME_FIXTURES, "pkg-no-name");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ version: "1.0.0" }));
+
+      expect(await detectProjectName(src)).toBe("pkg-no-name");
+    });
+
+    // ── Cargo.toml detection ───────────────────────────────────────
+
+    it("detects name from Cargo.toml", async () => {
+      const root = join(NAME_FIXTURES, "cargo-basic");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(
+        join(root, "Cargo.toml"),
+        '[package]\nname = "rust-cli"\nversion = "0.1.0"\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("rust-cli");
+    });
+
+    it("ignores Cargo.toml without [package] section", async () => {
+      const root = join(NAME_FIXTURES, "cargo-no-pkg");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(
+        join(root, "Cargo.toml"),
+        '[workspace]\nmembers = ["crate-a"]\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("cargo-no-pkg");
+    });
+
+    // ── pyproject.toml detection ───────────────────────────────────
+
+    it("detects name from pyproject.toml [project] section", async () => {
+      const root = join(NAME_FIXTURES, "py-project");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(
+        join(root, "pyproject.toml"),
+        '[project]\nname = "flask-api"\nversion = "2.0"\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("flask-api");
+    });
+
+    it("detects name from pyproject.toml [tool.poetry] section", async () => {
+      const root = join(NAME_FIXTURES, "py-poetry");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(
+        join(root, "pyproject.toml"),
+        '[tool.poetry]\nname = "my-django-app"\nversion = "1.0"\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("my-django-app");
+    });
+
+    it("prefers [project] over [tool.poetry] in pyproject.toml", async () => {
+      const root = join(NAME_FIXTURES, "py-both");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(
+        join(root, "pyproject.toml"),
+        '[project]\nname = "project-name"\n\n[tool.poetry]\nname = "poetry-name"\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("project-name");
+    });
+
+    // ── go.mod detection ───────────────────────────────────────────
+
+    it("detects name from go.mod module path", async () => {
+      const root = join(NAME_FIXTURES, "go-basic");
+      const cmd = join(root, "cmd");
+      await mkdir(cmd, { recursive: true });
+      await writeFile(
+        join(root, "go.mod"),
+        "module github.com/user/myservice\n\ngo 1.21\n",
+      );
+
+      expect(await detectProjectName(cmd)).toBe("myservice");
+    });
+
+    // ── Priority order ─────────────────────────────────────────────
+
+    it("prefers package.json over Cargo.toml", async () => {
+      const root = join(NAME_FIXTURES, "priority-pkg-cargo");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "from-npm" }));
+      await writeFile(
+        join(root, "Cargo.toml"),
+        '[package]\nname = "from-cargo"\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("from-npm");
+    });
+
+    it("prefers Cargo.toml over pyproject.toml", async () => {
+      const root = join(NAME_FIXTURES, "priority-cargo-py");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(
+        join(root, "Cargo.toml"),
+        '[package]\nname = "from-cargo"\n',
+      );
+      await writeFile(
+        join(root, "pyproject.toml"),
+        '[project]\nname = "from-py"\n',
+      );
+
+      expect(await detectProjectName(src)).toBe("from-cargo");
+    });
+
+    // ── Walk-up behavior ───────────────────────────────────────────
+
+    it("finds manifest two levels up from source", async () => {
+      const root = join(NAME_FIXTURES, "walk-up");
+      const nested = join(root, "packages", "core", "src");
+      await mkdir(nested, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "monorepo-root" }));
+
+      expect(await detectProjectName(nested)).toBe("monorepo-root");
+    });
+
+    it("prefers closer manifest over farther one", async () => {
+      const root = join(NAME_FIXTURES, "walk-closer");
+      const sub = join(root, "sub");
+      const src = join(sub, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: "root-pkg" }));
+      await writeFile(join(sub, "package.json"), JSON.stringify({ name: "sub-pkg" }));
+
+      expect(await detectProjectName(src)).toBe("sub-pkg");
+    });
+
+    // ── .git root boundary ─────────────────────────────────────────
+
+    it("stops walking at .git root and uses repo directory name", async () => {
+      const root = join(NAME_FIXTURES, "git-root");
+      const gitDir = join(root, ".git");
+      const src = join(root, "src");
+      await mkdir(gitDir, { recursive: true });
+      await mkdir(src, { recursive: true });
+      // No manifest files — should use directory name containing .git
+
+      expect(await detectProjectName(src)).toBe("git-root");
+    });
+
+    // ── Fallback behavior ──────────────────────────────────────────
+
+    it("falls back to parent directory basename for generic source names", async () => {
+      const root = join(NAME_FIXTURES, "fallback-parent");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      // No manifests, no .git → parent basename "fallback-parent" is non-generic
+
+      expect(await detectProjectName(src)).toBe("fallback-parent");
+    });
+
+    it("falls back to source basename when parent is also generic", async () => {
+      // This is a tricky case: source = "src" and parent = "lib"
+      // Both are generic, so it falls through to basename(sourcePath)
+      const root = join(NAME_FIXTURES, "fallback-generic");
+      const lib = join(root, "lib");
+      const src = join(lib, "src");
+      await mkdir(src, { recursive: true });
+      // No manifests. Parent of src is "lib" (generic).
+      // Walk-up will find: lib (generic dir in GENERIC_DIR_NAMES), then
+      // "fallback-generic" (with manifest check), then up further.
+      // Eventually falls back: parent basename = "lib" → generic → basename(source) = "src"
+      const result = await detectProjectName(src);
+      // The walk goes: lib → fallback-generic → ... no manifests, no .git
+      // Fallback: parent basename of src = "lib" → generic → basename(src) = "src"
+      expect(result).toBe("src");
+    });
+
+    it("returns source basename as ultimate fallback", async () => {
+      const root = join(NAME_FIXTURES, "fallback-ultimate");
+      const mycode = join(root, "mycode");
+      await mkdir(mycode, { recursive: true });
+      // No manifests, no .git → parent "fallback-ultimate" is non-generic
+      // But mycode is the source, parent basename is "fallback-ultimate"
+
+      expect(await detectProjectName(mycode)).toBe("fallback-ultimate");
+    });
+
+    // ── Edge cases ─────────────────────────────────────────────────
+
+    it("handles source path at filesystem root gracefully", async () => {
+      // detectProjectName should not throw even for root-like paths
+      const result = await detectProjectName("/tmp");
+      expect(typeof result).toBe("string");
+      expect(result.length).toBeGreaterThan(0);
+    });
+
+    it("handles package.json with numeric name field", async () => {
+      const root = join(NAME_FIXTURES, "pkg-numeric");
+      const src = join(root, "src");
+      await mkdir(src, { recursive: true });
+      await writeFile(join(root, "package.json"), JSON.stringify({ name: 42 }));
+
+      // Numeric name is not a string → should skip and fall back
+      expect(await detectProjectName(src)).toBe("pkg-numeric");
     });
   });
 });

@@ -152,6 +152,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     validateStoredModel: vi.fn().mockResolvedValue(true),
     checkSourceExists: vi.fn().mockResolvedValue(undefined),
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
+    detectProjectName: vi.fn().mockResolvedValue("mock-project"),
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
     createOrchestrator: vi.fn().mockResolvedValue(createMockOrchestrator()),
     generateDocumentation: vi.fn().mockResolvedValue({

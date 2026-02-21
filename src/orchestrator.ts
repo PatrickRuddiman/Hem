@@ -333,6 +333,173 @@ export async function scanExistingDocs(
   return existingDocs;
 }
 
+// ── Per-group doc relevance filtering ─────────────────────────────────
+
+/** Maximum number of existing docs to include with full content per group. */
+const MAX_RELEVANT_DOCS = 10;
+
+/**
+ * Extracts keywords from a string by splitting on non-alphanumeric characters,
+ * lowercasing, and filtering out short/common words.
+ */
+function extractKeywords(text: string): Set<string> {
+  const STOP_WORDS = new Set([
+    "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
+    "of", "with", "by", "from", "is", "are", "was", "were", "be", "been",
+    "has", "have", "had", "do", "does", "did", "this", "that", "it", "its",
+    "not", "no", "so", "if", "as", "we", "our", "can", "will", "may",
+    "should", "would", "could", "each", "all", "any", "both",
+  ]);
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+  return new Set(words);
+}
+
+/**
+ * Scores a single existing doc's relevance to a file group.
+ *
+ * Signals (additive):
+ *  1. **Path overlap**: shared directory segments between the doc path and
+ *     the group's file paths / common directory.
+ *  2. **Label match**: words from the group label appearing in the doc's
+ *     first 300 characters (headings/title area).
+ *  3. **Topic match**: keywords from the group's exploration findings
+ *     (summary, question texts, integration names) appearing in doc content.
+ */
+function scoreDoc(
+  doc: { path: string; content: string },
+  group: FileGroup,
+  topicKeywords: Set<string>,
+): number {
+  let score = 0;
+
+  // 1. Path overlap — shared directory segments
+  const docSegments = doc.path.toLowerCase().replace(/\.md$/, "").split(/[/\\]+/);
+  const groupDir = group.directory.toLowerCase();
+  const groupDirSegments = groupDir.split(/[/\\]+/).filter(Boolean);
+  const groupFileSegments = group.files
+    .flatMap((f) => f.path.toLowerCase().split(/[/\\]+/))
+    .filter(Boolean);
+
+  const pathPool = new Set([...groupDirSegments, ...groupFileSegments]);
+  for (const seg of docSegments) {
+    if (seg.length > 1 && pathPool.has(seg)) {
+      score += 3;
+    }
+  }
+
+  // 2. Label match — group label words in doc heading area
+  const headingArea = doc.content.slice(0, 300).toLowerCase();
+  const labelWords = group.label
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2);
+  for (const word of labelWords) {
+    if (headingArea.includes(word)) {
+      score += 2;
+    }
+  }
+
+  // Group ID segments (e.g., "user-auth" → ["user", "auth"])
+  const idSegments = group.id
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2);
+  for (const seg of idSegments) {
+    if (headingArea.includes(seg)) {
+      score += 2;
+    }
+  }
+
+  // 3. Topic match — exploration keywords in doc content
+  if (topicKeywords.size > 0) {
+    const docKeywords = extractKeywords(doc.content);
+    let topicHits = 0;
+    for (const kw of topicKeywords) {
+      if (docKeywords.has(kw)) {
+        topicHits++;
+      }
+    }
+    // Diminishing returns: first 5 hits are worth more
+    score += Math.min(topicHits, 5) * 1 + Math.max(0, topicHits - 5) * 0.3;
+  }
+
+  return score;
+}
+
+/**
+ * Builds topic keywords from a group's exploration findings for relevance scoring.
+ */
+function buildTopicKeywords(findings: ExplorationFindings | undefined): Set<string> {
+  if (!findings) return new Set();
+
+  const parts: string[] = [];
+
+  if (findings.summary) {
+    parts.push(findings.summary);
+  }
+  for (const q of findings.questions) {
+    parts.push(q.question);
+    if (q.context) parts.push(q.context);
+  }
+  for (const i of findings.integrations) {
+    parts.push(i.name);
+    for (const oq of i.operationalQuestions) {
+      parts.push(oq);
+    }
+  }
+  for (const cs of findings.complexitySignals) {
+    parts.push(cs.description);
+  }
+
+  return extractKeywords(parts.join(" "));
+}
+
+/**
+ * Filters the full set of existing docs down to the most relevant subset
+ * for a specific file group.
+ *
+ * Returns:
+ *  - `relevantDocs`: up to `MAX_RELEVANT_DOCS` docs with full content,
+ *     sorted by relevance score (highest first).
+ *  - `mentionedPaths`: paths of remaining docs (no content) so the agent
+ *     knows they exist.
+ *
+ * Relevance is scored by path overlap with the group's files/directory,
+ * label/ID keyword matches in the doc heading, and topic keyword overlap
+ * from the group's exploration findings.
+ */
+export function filterRelevantDocs(
+  allDocs: Array<{ path: string; content: string }>,
+  group: FileGroup,
+  groupFindings: ExplorationFindings | undefined,
+): {
+  relevantDocs: Array<{ path: string; content: string }>;
+  mentionedPaths: string[];
+} {
+  if (allDocs.length <= MAX_RELEVANT_DOCS) {
+    return { relevantDocs: allDocs, mentionedPaths: [] };
+  }
+
+  const topicKeywords = buildTopicKeywords(groupFindings);
+
+  // Score each doc
+  const scored = allDocs.map((doc) => ({
+    doc,
+    score: scoreDoc(doc, group, topicKeywords),
+  }));
+
+  // Sort by score descending, stable on original order for ties
+  scored.sort((a, b) => b.score - a.score);
+
+  const relevantDocs = scored.slice(0, MAX_RELEVANT_DOCS).map((s) => s.doc);
+  const mentionedPaths = scored.slice(MAX_RELEVANT_DOCS).map((s) => s.doc.path);
+
+  return { relevantDocs, mentionedPaths };
+}
+
 // ── Exploration Phase ─────────────────────────────────────────────────
 
 /**
@@ -556,7 +723,7 @@ export async function generateDocumentation(
   existingDocs: Array<{ path: string; content: string }>;
 }> {
   const destinationPath = resolve(options.destination);
-  const projectName = resolve(options.source).split("/").pop() ?? "project";
+  const projectName = options.name ?? resolve(options.source).split("/").pop() ?? "project";
 
   const verbose = options.verbose
     ? (msg: string) => {
@@ -711,6 +878,13 @@ export async function generateDocumentation(
         });
 
         // Build per-group context with accumulated findings at this point
+        // Filter existing docs to the most relevant subset for this group
+        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+          existingDocs,
+          group,
+          groupFindings,
+        );
+
         const groupContext: GenerationContext = {
           projectName,
           sourceRoot: resolve(options.source),
@@ -721,7 +895,8 @@ export async function generateDocumentation(
             files: g.files.map((f) => f.path),
           })),
           explorationFindings: [...allFindings],
-          existingDocs,
+          existingDocs: relevantDocs,
+          mentionedDocPaths: mentionedPaths,
           groupFindings,
         };
 

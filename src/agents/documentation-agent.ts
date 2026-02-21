@@ -350,33 +350,81 @@ export class DocumentationAgent {
     );
     parts.push("");
 
-    // 7. Existing docs (for inline merge)
-    if (context.existingDocs.length > 0) {
-      parts.push("## Existing documentation (merge context)", "");
+    // 7. Existing docs — search-before-write with skip/update/create decisions
+    if (context.existingDocs.length > 0 || (context.mentionedDocPaths && context.mentionedDocPaths.length > 0)) {
+      parts.push("## Existing documentation in destination", "");
       parts.push(
-        "The destination directory already contains these documentation files.",
-        "**Merge strategy**: If an existing doc covers the same topic as what you're",
-        "generating, update/enhance it in place rather than creating a duplicate.",
-        "Preserve accurate existing content; update stale content; add new sections.",
+        "The destination directory already contains documentation files.",
+        "**Before writing ANY file, you MUST search for related existing docs.**",
+        "",
+        "### Decision criteria for each topic you plan to document:",
+        "",
+        "1. **SKIP** — if an existing doc already covers the topic accurately and",
+        "   completely. Do NOT rewrite content that is already correct.",
+        "2. **UPDATE** — if an existing doc covers the topic but is stale, incomplete,",
+        "   or missing sections. Update it **in place** using the edit tool. Preserve",
+        "   accurate content; fix or expand what is stale or missing.",
+        "3. **CREATE** — if no existing doc covers the topic. Write a new file.",
+        "",
+        "**Content-only changes**: Do NOT rename, move, or delete existing files.",
+        "Only modify file content.",
         "",
       );
-      for (const doc of context.existingDocs) {
-        parts.push(`### \`${doc.path}\``);
-        // Include first 500 chars of content as context
-        const preview = doc.content.slice(0, 500);
-        parts.push("```markdown");
-        parts.push(preview);
-        if (doc.content.length > 500) {
-          parts.push("... (truncated)");
+
+      // Full content for the most relevant docs
+      if (context.existingDocs.length > 0) {
+        parts.push(
+          `### Most relevant existing docs (${context.existingDocs.length} file${context.existingDocs.length === 1 ? "" : "s"}, full content)`,
+          "",
+        );
+        for (const doc of context.existingDocs) {
+          parts.push(`#### \`${doc.path}\``);
+          parts.push("```markdown");
+          parts.push(doc.content);
+          parts.push("```");
+          parts.push("");
         }
-        parts.push("```");
+      }
+
+      // Path-only mentions for the rest
+      if (context.mentionedDocPaths && context.mentionedDocPaths.length > 0) {
+        parts.push(
+          `### Other existing docs (${context.mentionedDocPaths.length} file${context.mentionedDocPaths.length === 1 ? "" : "s"}, paths only)`,
+          "",
+          "These files also exist in the destination directory. Use `cat` or `grep`",
+          "to read them if they might overlap with your topic:",
+          "",
+        );
+        for (const p of context.mentionedDocPaths) {
+          parts.push(`- \`${p}\``);
+        }
         parts.push("");
       }
+
+      parts.push(
+        "### How to search before writing",
+        "",
+        "Before creating or updating documentation for a topic, search the",
+        "destination directory for existing coverage:",
+        "",
+        `1. Run \`find ${context.destinationPath} -name '*.md' | xargs grep -li '<keyword>'\``,
+        "   where `<keyword>` is a key term from the topic you're about to write.",
+        "2. Read any matching files with `cat` to assess their current content.",
+        "3. Apply the SKIP / UPDATE / CREATE decision above.",
+        "",
+        "You may delegate this search to a subagent if you prefer — spawn a",
+        "subagent to search and summarize existing coverage, then use its report",
+        "to decide what to write or update.",
+        "",
+      );
     }
 
     // 8. How to work
     parts.push("## How to work", "");
     parts.push(
+      `0. **Search before writing**: Before creating or updating any documentation`,
+      `   file, search the destination directory for existing docs that cover the`,
+      `   same topic. Apply the SKIP / UPDATE / CREATE decision criteria above.`,
       `1. **Read files using tools**: Use the file read tool, grep, or bash commands to`,
       `   read the source files. Do NOT ask me to provide file contents.`,
       `2. **Answer EVERY question**: Go through the exploration findings systematically.`,

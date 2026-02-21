@@ -100,7 +100,7 @@ describe("orchestrator", () => {
 
     // ── GenerationContext construction ──────────────────────────────────
 
-    it("derives projectName from the source path basename", async () => {
+    it("derives projectName from the source path basename when name is not set", async () => {
       const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
       const groups = [group];
       const opts = makeCLIOptions({ source: "/home/dev/my-project/src" });
@@ -110,6 +110,18 @@ describe("orchestrator", () => {
 
       const context = mockAgent.run.mock.calls[0]![1];
       expect(context.projectName).toBe("src");
+    });
+
+    it("uses options.name as projectName when provided", async () => {
+      const group = makeGroup("user-feature", "User", "vertical", ["user.ts"]);
+      const groups = [group];
+      const opts = makeCLIOptions({ source: "/home/dev/my-project/src", name: "my-project" });
+      const mockAgent = makeMockAgent();
+
+      await generateDocumentation(mockAgent, groups, opts, onProgress);
+
+      const context = mockAgent.run.mock.calls[0]![1];
+      expect(context.projectName).toBe("my-project");
     });
 
     it("populates allGroups from the groups array", async () => {

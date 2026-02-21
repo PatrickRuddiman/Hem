@@ -136,6 +136,8 @@ interface TrackedSession {
   deadline: number;
   resolve: (result: "done" | "timeout") => void;
   reject: (error: Error) => void;
+  /** Child session IDs spawned by this parent (or its descendants). */
+  children: Set<string>;
 }
 
 /**
@@ -148,6 +150,11 @@ interface TrackedSession {
  * The OpenCode server only reports actively-processing sessions in the
  * status map — completed sessions are removed entirely. The tracker
  * exploits this: "present in map" = busy, "absent from map" = done.
+ *
+ * **Subagent awareness**: subscribes to SSE `session.created` events to
+ * detect child sessions spawned by any tracked parent. A parent session
+ * is not resolved as "done" until the parent itself AND all its
+ * descendants have disappeared from the status map.
  *
  * The poll loop is lazy: it starts on the first `track()` call and
  * pauses when the tracked set becomes empty.
@@ -164,7 +171,7 @@ export interface SessionTracker {
    */
   track(sessionId: string, label?: string): Promise<"done" | "timeout">;
 
-  /** Stop the poll loop and clean up. */
+  /** Stop the poll loop, SSE subscription, and clean up. */
   stop(): void;
 }
 
@@ -181,9 +188,16 @@ function formatElapsedCompact(ms: number): string {
 }
 
 /**
- * Creates a centralized session tracker.
+ * Creates a centralized session tracker with subagent awareness.
  *
- * @param client  - The OpenCode SDK client (for `session.status()`).
+ * The tracker subscribes to SSE `session.created` events to detect child
+ * sessions spawned by tracked parents. A parent is only resolved as "done"
+ * when both the parent and all its descendants have completed.
+ *
+ * If the SSE subscription fails, the tracker gracefully degrades to the
+ * original poll-only behavior (no child tracking).
+ *
+ * @param client  - The OpenCode SDK client (for `session.status()` and `event.subscribe()`).
  * @param options - Configuration: verbose logger, poll interval, per-session timeout.
  * @returns A `SessionTracker` instance.
  */
@@ -200,7 +214,72 @@ export function createSessionTracker(
   const ceiling = options?.maxTimeoutMs ?? MAX_PROMPT_TIMEOUT_MS;
 
   const tracked = new Map<string, TrackedSession>();
+  /**
+   * Maps a child session ID to the root tracked parent session ID.
+   * This covers both direct children and nested descendants.
+   */
+  const childToRoot = new Map<string, string>();
   let intervalHandle: ReturnType<typeof setInterval> | null = null;
+  let sseStopped = false;
+  /** Resolves when the SSE loop exits (for clean shutdown). */
+  let sseLoopDone: (() => void) | null = null;
+
+  // ── SSE subscription for session.created events ──────────────────
+
+  function startSseSubscription(): void {
+    // Fire-and-forget — errors are non-fatal
+    void (async () => {
+      try {
+        const { stream } = await client.event.subscribe();
+        for await (const event of stream) {
+          if (sseStopped) break;
+
+          if (event.type === "session.created") {
+            const props = event.properties as {
+              session?: { id?: string; parentID?: string };
+            };
+            const childId = props.session?.id;
+            const parentId = props.session?.parentID;
+            if (!childId || !parentId) continue;
+
+            // Case 1: Parent is a directly tracked session
+            if (tracked.has(parentId)) {
+              childToRoot.set(childId, parentId);
+              tracked.get(parentId)!.children.add(childId);
+              if (verbose) {
+                const parentLabel = tracked.get(parentId)!.label;
+                verbose(`[tracker] · Subagent ${childId.slice(0, 8)}… spawned by "${parentLabel}"`);
+              }
+              continue;
+            }
+
+            // Case 2: Parent is a known child — trace to root
+            if (childToRoot.has(parentId)) {
+              const rootId = childToRoot.get(parentId)!;
+              const rootEntry = tracked.get(rootId);
+              if (rootEntry) {
+                childToRoot.set(childId, rootId);
+                rootEntry.children.add(childId);
+                if (verbose) {
+                  verbose(`[tracker] · Nested subagent ${childId.slice(0, 8)}… (root: "${rootEntry.label}")`);
+                }
+              }
+            }
+          }
+        }
+      } catch (err: unknown) {
+        // SSE subscription failure is non-fatal — degrade to poll-only
+        if (!sseStopped && verbose) {
+          verbose(`[tracker] ⚠ SSE subscription error (degrading to poll-only): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } finally {
+        sseLoopDone?.();
+      }
+    })();
+  }
+
+  // Start SSE immediately so we catch child sessions from the very first prompt
+  startSseSubscription();
 
   function startLoop(): void {
     if (intervalHandle !== null) return;
@@ -212,6 +291,19 @@ export function createSessionTracker(
       clearInterval(intervalHandle);
       intervalHandle = null;
     }
+  }
+
+  /**
+   * Check whether all descendants of a tracked parent have completed
+   * (i.e., are absent from the status map).
+   */
+  function allChildrenDone(entry: TrackedSession, statusMap: Record<string, SessionStatus>): boolean {
+    for (const childId of entry.children) {
+      if (statusMap[childId] !== undefined) {
+        return false;
+      }
+    }
+    return true;
   }
 
   async function pollOnce(): Promise<void> {
@@ -264,28 +356,40 @@ export function createSessionTracker(
       if (now >= entry.deadline) {
         const elapsed = formatElapsedCompact(now - entry.startedAt);
         if (verbose) {
+          const childCount = entry.children.size;
+          const childSuffix = childCount > 0 ? `, ${childCount} subagent(s)` : "";
           verbose(
-            `[tracker] \u2717 "${entry.label}" timed out (${tracked.size - 1} active, ${elapsed})`,
+            `[tracker] \u2717 "${entry.label}" timed out (${tracked.size - 1} active, ${elapsed}${childSuffix})`,
           );
+        }
+        // Clean up child mappings
+        for (const childId of entry.children) {
+          childToRoot.delete(childId);
         }
         entry.resolve("timeout");
         tracked.delete(sessionId);
         continue;
       }
 
-      // If session is NOT in the status map, it has completed
-      const status = statusMap[sessionId];
-      if (!status) {
+      // Parent is done when it's absent from status map AND all children are too
+      const parentDone = statusMap[sessionId] === undefined;
+      if (parentDone && allChildrenDone(entry, statusMap)) {
         const elapsed = formatElapsedCompact(now - entry.startedAt);
         if (verbose) {
+          const childCount = entry.children.size;
+          const childSuffix = childCount > 0 ? ` (${childCount} subagent(s) completed)` : "";
           verbose(
-            `[tracker] \u2713 "${entry.label}" done (${tracked.size - 1} active, ${elapsed})`,
+            `[tracker] \u2713 "${entry.label}" done (${tracked.size - 1} active, ${elapsed})${childSuffix}`,
           );
+        }
+        // Clean up child mappings
+        for (const childId of entry.children) {
+          childToRoot.delete(childId);
         }
         entry.resolve("done");
         tracked.delete(sessionId);
       }
-      // If present as "busy" or "retry", still working — do nothing
+      // If parent or any child is still busy — do nothing
     }
 
     // Pause poll loop if no sessions remain
@@ -305,6 +409,7 @@ export function createSessionTracker(
           deadline: Date.now() + ceiling,
           resolve,
           reject,
+          children: new Set(),
         });
 
         if (verbose) {
@@ -318,9 +423,14 @@ export function createSessionTracker(
     },
 
     stop(): void {
+      sseStopped = true;
       stopLoop();
       // Resolve any remaining tracked sessions as timeout
       for (const [id, entry] of tracked) {
+        // Clean up child mappings
+        for (const childId of entry.children) {
+          childToRoot.delete(childId);
+        }
         entry.resolve("timeout");
         tracked.delete(id);
       }

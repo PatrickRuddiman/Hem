@@ -148,6 +148,12 @@ export interface GenerationContext {
   groupFindings?: ExplorationFindings;
   /** Existing documentation files found in destination (for merge-in-place). */
   existingDocs: Array<{ path: string; content: string }>;
+  /**
+   * Paths of existing docs that were not selected as highly relevant but
+   * still exist in the destination directory. Provided for awareness only
+   * (agents know these paths exist but do NOT receive their content).
+   */
+  mentionedDocPaths?: string[];
 }
 
 // ── Progress / UI ───────────────────────────────────────────────────────
@@ -224,6 +230,11 @@ export interface CLIOptions {
   model: string | undefined;
   /** API key for the provider in `model`. Requires `model` to be set. */
   apiKey: string | undefined;
+  /**
+   * Explicit project name override (`--name` flag).
+   * When set, skips auto-detection from manifest files.
+   */
+  name: string | undefined;
   /** Which subcommand was invoked. Default: `"generate"`. */
   command: "generate" | "auth";
   /** Auth subcommand action. */

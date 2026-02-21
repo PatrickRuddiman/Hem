@@ -66,6 +66,8 @@ function makeClient(overrides?: {
               error: undefined,
             },
           ),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
       subscribe: vi.fn().mockResolvedValue({
@@ -414,6 +416,302 @@ describe("createSessionTracker", () => {
     expect(client.session.status).toHaveBeenCalledTimes(3);
 
     tracker.stop();
+  });
+
+  // ── Subagent awareness (SSE session.created tracking) ──────────────
+
+  it("should wait for child session to complete before resolving parent", async () => {
+    vi.useFakeTimers();
+
+    // SSE stream that emits a session.created event linking child to parent
+    let emitSseEvent: ((event: { type: string; properties: Record<string, unknown> }) => void) | null = null;
+    const sseStream = (async function* () {
+      // Yield a session.created event when triggered
+      const event = await new Promise<{ type: string; properties: Record<string, unknown> }>((resolve) => {
+        emitSseEvent = resolve;
+      });
+      yield event;
+      // Keep stream alive
+      await new Promise(() => {}); // never resolves
+    })();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "parent-1": { type: "busy" } } },        // poll 1: parent busy
+        { data: { "child-1": { type: "busy" } } },          // poll 2: parent gone, child busy
+        { data: { "child-1": { type: "busy" } } },          // poll 3: still waiting for child
+        { data: {} },                                         // poll 4: child gone → parent done
+      ],
+    });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("parent-1", "parent-session");
+
+    // Poll 1: parent is busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Emit SSE: child-1 spawned by parent-1
+    emitSseEvent!({
+      type: "session.created",
+      properties: { session: { id: "child-1", parentID: "parent-1" } },
+    });
+    // Allow microtask to process SSE event
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Poll 2: parent gone but child still busy → parent should NOT resolve
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Verify promise has not resolved yet
+    let resolved = false;
+    void promise.then(() => { resolved = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 3: child still busy
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 4: child gone → parent resolves
+    await vi.advanceTimersByTimeAsync(10);
+    const result = await promise;
+    expect(result).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should track nested subagents (child of child) back to root parent", async () => {
+    vi.useFakeTimers();
+
+    // SSE stream that emits two events: child of parent, then grandchild of child
+    const events: Array<{ type: string; properties: Record<string, unknown> }> = [];
+    const gate: { resolveNext: (() => void) | null } = { resolveNext: null };
+    const sseStream = (async function* () {
+      // Emit events as they are pushed
+      while (true) {
+        if (events.length === 0) {
+          await new Promise<void>((r) => { gate.resolveNext = r; });
+        }
+        while (events.length > 0) {
+          yield events.shift()!;
+        }
+      }
+    })();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "root-1": { type: "busy" } } },
+        { data: { "child-1": { type: "busy" } } },                    // root gone, child busy
+        { data: { "grandchild-1": { type: "busy" } } },               // child gone, grandchild busy
+        { data: {} },                                                    // all gone
+      ],
+    });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("root-1", "root-session");
+
+    // Poll 1: root busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Emit SSE: child-1 spawned by root-1
+    events.push({
+      type: "session.created",
+      properties: { session: { id: "child-1", parentID: "root-1" } },
+    });
+    gate.resolveNext?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Emit SSE: grandchild-1 spawned by child-1 (nested)
+    events.push({
+      type: "session.created",
+      properties: { session: { id: "grandchild-1", parentID: "child-1" } },
+    });
+    gate.resolveNext?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Poll 2: root gone, child busy → not resolved
+    await vi.advanceTimersByTimeAsync(10);
+    let resolved = false;
+    void promise.then(() => { resolved = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 3: child gone, grandchild busy → still not resolved
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 4: all gone → resolved
+    await vi.advanceTimersByTimeAsync(10);
+    const result = await promise;
+    expect(result).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should timeout parent even if children are still running", async () => {
+    vi.useFakeTimers();
+
+    let emitSseEvent: ((event: { type: string; properties: Record<string, unknown> }) => void) | null = null;
+    const sseStream = (async function* () {
+      const event = await new Promise<{ type: string; properties: Record<string, unknown> }>((resolve) => {
+        emitSseEvent = resolve;
+      });
+      yield event;
+      await new Promise(() => {});
+    })();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "parent-1": { type: "busy" } } },
+        { data: { "child-1": { type: "busy" } } },       // parent gone, child busy
+        { data: { "child-1": { type: "busy" } } },       // child still busy
+        { data: { "child-1": { type: "busy" } } },       // child still busy — timeout
+      ],
+    });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
+
+    const tracker = createSessionTracker(client, {
+      pollIntervalMs: 10,
+      maxTimeoutMs: 35, // timeout after ~3 polls
+    });
+    const promise = tracker.track("parent-1", "slow-parent");
+
+    // Poll 1: parent busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Emit SSE: child spawned
+    emitSseEvent!({
+      type: "session.created",
+      properties: { session: { id: "child-1", parentID: "parent-1" } },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Polls 2-4: child still busy but deadline exceeded
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("timeout");
+
+    tracker.stop();
+  });
+
+  it("should degrade gracefully when SSE subscription fails", async () => {
+    vi.useFakeTimers();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } },
+        { data: {} },
+      ],
+    });
+    // Make SSE subscription reject
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("SSE not available"),
+    );
+
+    const verbose = vi.fn();
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10, verbose });
+    const promise = tracker.track("ses-1", "graceful-session");
+
+    // Allow SSE rejection to propagate
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Should log warning about SSE failure
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("SSE subscription error"))).toBe(true);
+
+    // Should still work via poll-only (degraded mode)
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should ignore session.created events for unrelated parents", async () => {
+    vi.useFakeTimers();
+
+    const events: Array<{ type: string; properties: Record<string, unknown> }> = [];
+    const gate2: { resolveNext: (() => void) | null } = { resolveNext: null };
+    const sseStream = (async function* () {
+      while (true) {
+        if (events.length === 0) {
+          await new Promise<void>((r) => { gate2.resolveNext = r; });
+        }
+        while (events.length > 0) {
+          yield events.shift()!;
+        }
+      }
+    })();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } },
+        { data: {} }, // ses-1 gone → done (unrelated-child should NOT block)
+      ],
+    });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1", "my-session");
+
+    // Poll 1: busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Emit SSE: child spawned by unrelated parent
+    events.push({
+      type: "session.created",
+      properties: { session: { id: "unrelated-child", parentID: "unrelated-parent" } },
+    });
+    gate2.resolveNext?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Poll 2: ses-1 gone → should resolve even though unrelated-child exists
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should stop SSE subscription on stop()", async () => {
+    vi.useFakeTimers();
+
+    let streamIterations = 0;
+    const sseStream = (async function* () {
+      while (true) {
+        streamIterations++;
+        await new Promise<void>((r) => setTimeout(r, 100));
+        yield { type: "ping", properties: {} };
+      }
+    })();
+
+    const client = makeClient({ statusResults: [{ data: {} }] });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    // Stop should set sseStopped flag
+    tracker.stop();
+
+    // The stream should stop iterating after sseStopped is set
+    // (next iteration checks the flag and breaks)
+    const itersBefore = streamIterations;
+    await vi.advanceTimersByTimeAsync(200);
+    // Stream might do one more iteration before noticing the flag
+    expect(streamIterations).toBeLessThanOrEqual(itersBefore + 1);
   });
 });
 

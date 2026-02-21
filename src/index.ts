@@ -24,7 +24,7 @@
 
 import { Command } from "commander";
 import { createRequire } from "node:module";
-import { resolve, basename, join } from "node:path";
+import { resolve, join } from "node:path";
 import { access, readFile } from "node:fs/promises";
 import type {
   CLIOptions,
@@ -50,7 +50,7 @@ import {
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
-import { discoverFiles } from "./discovery.js";
+import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
 import { GroupingAgent } from "./agents/grouping-agent.js";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
@@ -101,6 +101,7 @@ export interface Dependencies {
   validateStoredModel: typeof validateStoredModel;
   checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
+  detectProjectName: typeof detectProjectName;
   groupFiles: typeof groupFiles;
   createOrchestrator: typeof createOrchestrator;
   generateDocumentation: typeof generateDocumentation;
@@ -127,6 +128,7 @@ export const defaultDeps: Dependencies = {
   validateStoredModel,
   checkSourceExists: (path: string) => access(path),
   discoverFiles,
+  detectProjectName,
   groupFiles,
   createOrchestrator,
   generateDocumentation,
@@ -178,6 +180,7 @@ export async function handleGenerate(
     concurrency: number;
     model?: string;
     apiKey?: string;
+    name?: string;
     verbose?: boolean;
   },
   deps: Dependencies = defaultDeps,
@@ -199,6 +202,7 @@ export async function handleGenerate(
     concurrency: opts.concurrency,
     model: opts.model,
     apiKey: opts.apiKey,
+    name: opts.name,
     verbose: opts.verbose ?? false,
     command: "generate",
     authAction: undefined,
@@ -306,7 +310,9 @@ export async function handleGenerate(
   // ── Step 8: Resolve absolute paths ─────────────────────────────────
   const absoluteSource = resolve(cliOptions.source);
   const absoluteDestination = resolve(cliOptions.destination);
-  const projectName = basename(absoluteSource);
+  const projectName = cliOptions.name ?? await deps.detectProjectName(absoluteSource);
+  // Propagate resolved name so downstream code (orchestrator) never re-derives it.
+  cliOptions.name = projectName;
 
   // ── T043: Edge case — source directory doesn't exist ─────────────
   try {
@@ -727,6 +733,7 @@ export async function handleAuth(
     concurrency: computeMaxConcurrency(),
     model: undefined,
     apiKey: undefined,
+    name: undefined,
     verbose: false,
     command: "auth",
     authAction: (action as CLIOptions["authAction"]) ?? undefined,
@@ -814,6 +821,10 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     .option(
       "-k, --api-key <key>",
       "API key for the provider specified in --model. Bypasses OAuth and interactive prompts.",
+    )
+    .option(
+      "-n, --name <name>",
+      "Project name (used in page titles and headings). Auto-detected from package.json / Cargo.toml / etc. if omitted.",
     )
     .option(
       "-v, --verbose",

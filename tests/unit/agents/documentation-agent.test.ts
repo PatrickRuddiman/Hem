@@ -83,6 +83,7 @@ function makeContext(overrides?: Partial<GenerationContext>): GenerationContext 
     explorationFindings: overrides?.explorationFindings ?? [],
     groupFindings: overrides?.groupFindings,
     existingDocs: overrides?.existingDocs ?? [],
+    mentionedDocPaths: overrides?.mentionedDocPaths,
   };
 }
 
@@ -125,6 +126,8 @@ function makeClient(overrides?: {
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
       subscribe: vi.fn().mockResolvedValue({
@@ -542,9 +545,12 @@ describe("DocumentationAgent.buildPrompt", () => {
 
     const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("Existing documentation (merge context)");
+    expect(prompt).toContain("Existing documentation in destination");
     expect(prompt).toContain("features/user.md");
     expect(prompt).toContain("# User Management");
+    expect(prompt).toContain("SKIP");
+    expect(prompt).toContain("UPDATE");
+    expect(prompt).toContain("CREATE");
   });
 
   it("should omit existing docs section when none exist", () => {
@@ -553,7 +559,128 @@ describe("DocumentationAgent.buildPrompt", () => {
 
     const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).not.toContain("Existing documentation (merge context)");
+    expect(prompt).not.toContain("Existing documentation in destination");
+  });
+
+  it("should include full content for existing docs (no truncation)", () => {
+    const group = makeGroup();
+    const longContent = "# User Management\n\n" + "A".repeat(1000);
+    const context = makeContext({
+      existingDocs: [
+        { path: "features/user.md", content: longContent },
+      ],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    // Full content should be present, not truncated at 500 chars
+    expect(prompt).toContain("A".repeat(1000));
+    expect(prompt).not.toContain("(truncated)");
+  });
+
+  it("should include search-before-write instructions when existing docs present", () => {
+    const group = makeGroup();
+    const context = makeContext({
+      existingDocs: [
+        { path: "overview.md", content: "# Overview" },
+      ],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("Before writing ANY file, you MUST search");
+    expect(prompt).toContain("How to search before writing");
+    expect(prompt).toContain("find");
+    expect(prompt).toContain("xargs grep");
+  });
+
+  it("should include skip/update/create decision criteria", () => {
+    const group = makeGroup();
+    const context = makeContext({
+      existingDocs: [
+        { path: "overview.md", content: "# Overview" },
+      ],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("**SKIP**");
+    expect(prompt).toContain("**UPDATE**");
+    expect(prompt).toContain("**CREATE**");
+    expect(prompt).toContain("Content-only changes");
+    expect(prompt).toContain("Do NOT rename, move, or delete");
+  });
+
+  it("should include subagent search delegation suggestion", () => {
+    const group = makeGroup();
+    const context = makeContext({
+      existingDocs: [
+        { path: "overview.md", content: "# Overview" },
+      ],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("subagent");
+    expect(prompt).toContain("delegate this search");
+  });
+
+  it("should include mentionedDocPaths as path-only section", () => {
+    const group = makeGroup();
+    const context = makeContext({
+      existingDocs: [
+        { path: "relevant.md", content: "# Relevant Content" },
+      ],
+      mentionedDocPaths: [
+        "other/unrelated-a.md",
+        "other/unrelated-b.md",
+      ],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("Other existing docs (2 files, paths only)");
+    expect(prompt).toContain("other/unrelated-a.md");
+    expect(prompt).toContain("other/unrelated-b.md");
+    // Should NOT contain content from these files
+    expect(prompt).toContain("Use `cat` or `grep`");
+  });
+
+  it("should omit mentioned paths section when mentionedDocPaths is empty", () => {
+    const group = makeGroup();
+    const context = makeContext({
+      existingDocs: [
+        { path: "relevant.md", content: "# Relevant Content" },
+      ],
+      mentionedDocPaths: [],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).not.toContain("Other existing docs");
+  });
+
+  it("should show existing docs section when only mentionedDocPaths are present", () => {
+    const group = makeGroup();
+    const context = makeContext({
+      existingDocs: [],
+      mentionedDocPaths: ["some-doc.md"],
+    });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("Existing documentation in destination");
+    expect(prompt).toContain("some-doc.md");
+  });
+
+  it("should include step 0 (search before writing) in How to work section", () => {
+    const group = makeGroup();
+    const context = makeContext();
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("0. **Search before writing**");
+    expect(prompt).toContain("SKIP / UPDATE / CREATE");
   });
 
   it("should include destination directory instructions", () => {
