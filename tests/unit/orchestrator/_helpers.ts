@@ -30,7 +30,8 @@ export function makeMockFactory(overrides?: {
   const mockClient = overrides?.client ?? {
     session: {
       create: vi.fn(),
-      prompt: vi.fn(),
+      promptAsync: vi.fn(),
+      status: vi.fn(),
       messages: vi.fn(),
     },
   };

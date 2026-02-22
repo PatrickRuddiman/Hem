@@ -41,7 +41,7 @@ describe("auth — validateStoredModel", () => {
     });
 
     it("should contain the fallback suggestion", () => {
-      expect(INVALID_MODEL_WARNING).toContain("npx hemline");
+      expect(INVALID_MODEL_WARNING).toContain("npx hem");
       expect(INVALID_MODEL_WARNING).toContain("without --model");
     });
 

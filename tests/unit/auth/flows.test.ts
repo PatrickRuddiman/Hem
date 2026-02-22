@@ -829,7 +829,7 @@ describe("auth — handleFirstRun", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hem-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 

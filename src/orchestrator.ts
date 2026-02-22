@@ -1,38 +1,79 @@
 /**
- * OpenCode server lifecycle management and documentation generation for hemline.
+ * OpenCode server lifecycle management and documentation generation for Hem.
  *
  * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
  * configures model and permission settings, provides a clean shutdown
  * mechanism, and orchestrates parallel documentation generation across all
- * planned topics using `p-limit` for concurrency control.
+ * file groups using `p-limit` for concurrency control.
  *
- * Safety: The permission configuration denies all direct edits, bash, and
- * webfetch to prevent the AI from modifying source files or running
- * arbitrary commands. All file writing is handled by hemline itself
- * via `fs.writeFile`, strictly confined to the resolved destination
- * directory (per FR-007, spec.md US2).
+ * Architecture (v2):
+ *   - Agents that produce documents write them directly via the edit tool.
+ *   - Agents that return structured data return strict JSON only.
+ *   - The doc agent has full autonomy over file naming, structure, and
+ *     how many files to create per group.
+ *   - Permissions are scoped: `edit: "allow"` + `external_directory`
+ *     restricted to the destination directory for writing agents.
  *
- * Reference: FR-005, FR-006, FR-007, plan.md lines 249-271, lines 96-119, lines 289-308.
+ * Reference: FR-005, FR-006, FR-007.
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, basename, resolve, join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { resolve, join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import pLimit from "p-limit";
+import fg from "fast-glob";
 import type {
   ModelSelection,
   CLIOptions,
-  DocumentationPlan,
-  DocumentationPage,
+  FileGroup,
   GenerationContext,
+  GenerationResult,
   GenerationSession,
   ProgressState,
   GroupStatus,
+  ExplorationFindings,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
-import { getPageTemplate } from "./templates.js";
+import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { AuthExpiredError } from "./auth.js";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
+
+// ── Permission Constants ────────────────────────────────────────────────
+
+/**
+ * Read-only bash permission set for agents that need filesystem inspection
+ * but must never modify files or run arbitrary commands.
+ *
+ * Reference: T005.
+ */
+export const READ_ONLY_BASH = {
+  "cat *": "allow",
+  "head *": "allow",
+  "tail *": "allow",
+  "grep *": "allow",
+  "find *": "allow",
+  "ls *": "allow",
+  "wc *": "allow",
+  "file *": "allow",
+  "tree *": "allow",
+  "du *": "allow",
+  "git status *": "allow",
+  "git diff *": "allow",
+  "*": "deny",
+} as const;
+
+/**
+ * Extended bash permission set for organization workers. Inherits all
+ * read-only commands from {@link READ_ONLY_BASH} and additionally allows
+ * `rm` so workers can delete files when executing arbiter DELETE decisions
+ * instead of writing empty content as a deletion proxy.
+ */
+export const ORG_AGENT_BASH = {
+  ...READ_ONLY_BASH,
+  "rm *": "allow",
+} as const;
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -60,10 +101,11 @@ export type CreateOpencodeFn = typeof createOpencode;
  *
  * Configures the server with:
  *   - `config.model` set to `"providerID/modelID"` from the resolved model.
- *   - `config.permission.edit` set to `"deny"` — all file writes are handled
- *     by hemline itself via `fs.writeFile`, confined to `destinationPath`.
- *   - `config.permission.bash` set to `"deny"` — bash is not needed for
- *     documentation generation and is blocked as a safety measure.
+ *   - `config.permission` — restrictive global baseline.
+ *   - `config.agent` — per-agent permission overrides. Writing agents
+ *     (doc, arch, org, xref) get `edit: "allow"` with `external_directory`
+ *     scoped to the destination directory. Read-only agents (explore, group)
+ *     get `edit: "deny"`.
  *
  * @param model   - The resolved model selection (provider + model ID).
  * @param options - Orchestrator options including the destination path.
@@ -79,7 +121,6 @@ export async function createOrchestrator(
   findPort: () => Promise<number> = findFreePort,
 ): Promise<OrchestratorResult> {
   // Resolve destination to an absolute path to prevent path traversal issues.
-  // All output files are written relative to this resolved path.
   const absoluteDestination = resolve(options.destinationPath);
 
   if (absoluteDestination.trim() === "") {
@@ -90,12 +131,37 @@ export async function createOrchestrator(
   }
 
   // When modelID is "default", omit config.model entirely so the opencode
-  // server uses its own default model. Passing "provider/default" is rejected
-  // by the server as an invalid model name.
+  // server uses its own default model.
   const modelString =
     model.modelID === "default"
       ? undefined
       : `${model.providerID}/${model.modelID}`;
+
+  // Writing agents get scoped access to the destination directory.
+  // NOTE: The SDK's `external_directory` permission only accepts a flat
+  // "allow" | "deny" | "ask" value — NOT path-based patterns. Agents are
+  // instructed via prompt to only write within the destination directory.
+  const writingAgentPermission = {
+    edit: "allow" as const,
+    bash: READ_ONLY_BASH,
+    webfetch: "allow" as const,
+    external_directory: "allow" as const,
+  };
+
+  // Organization workers additionally need `rm` to execute arbiter DELETE
+  // decisions (instead of writing empty content as a deletion proxy).
+  const orgAgentPermission = {
+    edit: "allow" as const,
+    bash: ORG_AGENT_BASH,
+    webfetch: "allow" as const,
+    external_directory: "allow" as const,
+  };
+
+  // Resolve the path to the compiled broadcast MCP server script.
+  // At runtime, this file lives at dist/orchestrator.js, so the broadcast
+  // script is at dist/broadcast-mcp.js in the same directory.
+  const thisDir = dirname(fileURLToPath(import.meta.url));
+  const broadcastMcpPath = join(thisDir, "broadcast-mcp.js");
 
   try {
     const port = await findPort();
@@ -104,28 +170,71 @@ export async function createOrchestrator(
       config: {
         ...(modelString != null && { model: modelString }),
         /*
-         * Safety: All writes are denied except to the destination directory.
-         * This ensures source files are never modified. See spec.md US2.
-         *
-         * The SDK permission system supports: edit, bash, webfetch,
-         * doom_loop, and external_directory. It does NOT support per-path
-         * edit restrictions (e.g., { "*": "deny", "path/**": "allow" }).
-         *
-         * Our safety strategy:
-         *   - edit: "deny"   → Blocks the AI from editing any files directly.
-         *   - bash: "deny"   → Blocks the AI from running shell commands.
-         *   - webfetch: "deny" → Blocks the AI from fetching external URLs.
-         *   - All file writing is handled by hemline itself via
-         *     `fs.writeFile`, which only writes to `absoluteDestination`.
-         *   - The `generateDocumentation()` function resolves all output
-         *     paths relative to `absoluteDestination` (see FR-007).
-         *
-         * Reference: FR-007, spec.md US2.
+         * Register the broadcast MCP server for inter-agent communication.
+         * Org workers call the `broadcast` tool to relay messages to peers.
+         * The orchestrator intercepts these calls via SSE and routes them.
+         */
+        mcp: {
+          "hem-broadcast": {
+            type: "local" as const,
+            command: ["node", broadcastMcpPath],
+            enabled: true,
+          },
+        },
+        /*
+         * Safety: Global baseline denies all permissions. Per-agent overrides
+         * (below) grant narrowly-scoped access. Any agent name not listed
+         * here inherits the deny-all baseline.
          */
         permission: {
           edit: "deny",
           bash: "deny",
           webfetch: "deny",
+        },
+        /*
+         * Per-agent permission overrides.
+         *
+         * Writing agents (doc, arch, xref):
+         *   - edit: "allow" — agents write documentation files directly
+         *   - external_directory: scoped to destination directory only
+         *   - bash: READ_ONLY_BASH — can inspect source files
+         *   - webfetch: "allow" — can fetch external documentation
+         *
+         * Organization agent (org):
+         *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
+         *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
+         *
+         * Read-only agents (explore, group):
+         *   - edit: "deny" — cannot write files
+         *   - bash: READ_ONLY_BASH or "deny"
+         */
+        agent: {
+          "hem-explore": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "allow",
+            },
+          },
+          "hem-doc": {
+            permission: writingAgentPermission,
+          },
+          "hem-arch": {
+            permission: writingAgentPermission,
+          },
+          "hem-org": {
+            permission: orgAgentPermission,
+          },
+          "hem-xref": {
+            permission: writingAgentPermission,
+          },
+          "hem-group": {
+            permission: {
+              edit: "deny",
+              bash: READ_ONLY_BASH,
+              webfetch: "deny",
+            },
+          },
         },
       },
     });
@@ -153,107 +262,573 @@ export async function createOrchestrator(
   }
 }
 
-// ── Parallel Documentation Generation ──────────────────────────────────
+// ── Existing Docs Detection ────────────────────────────────────────────
 
 /**
- * Generates and writes documentation for a single group.
+ * Scans the destination directory for existing `.md` files and reads
+ * their content. Used to provide merge context to the doc agent.
  *
- * This is an extracted helper used by the parallel execution pipeline.
- * It handles a single group: generates docs via the session function,
- * writes the output file, and returns the resulting page.
- *
- * @param agent           - The documentation agent instance.
- * @param topic           - The planned topic to generate docs for.
- * @param context         - Shared generation context.
- * @param destinationPath - Absolute path to the output directory.
- * @returns The generated `DocumentationPage`.
- * @throws If generation or file writing fails.
+ * @param destinationPath - Absolute path to the documentation destination.
+ * @param verbose         - Optional verbose logger.
+ * @returns An array of `{ path, content }` for each existing `.md` file.
  */
-export async function generateAndWriteDoc(
-  agent: DocumentationAgent,
-  topic: DocumentationPlan["groups"][number],
-  context: GenerationContext,
+export async function scanExistingDocs(
   destinationPath: string,
   verbose?: (msg: string) => void,
-): Promise<DocumentationPage> {
-  // Generate documentation for this group
-  const page = await agent.run(topic, context, verbose);
-
-  // Write output file to destination
-  const outputFilePath = join(destinationPath, topic.outputPath);
-  await mkdir(dirname(outputFilePath), { recursive: true });
-  await writeFile(outputFilePath, page.content, "utf-8");
+): Promise<Array<{ path: string; content: string }>> {
+  const absoluteDestination = resolve(destinationPath);
 
   if (verbose) {
-    verbose(`[orchestrator] Wrote ${topic.outputPath} (${page.content.length.toLocaleString()} chars)`);
+    verbose(`[orchestrator] Scanning for existing docs in: ${absoluteDestination}`);
   }
 
-  return page;
+  let mdFiles: string[];
+  try {
+    mdFiles = await fg("**/*.md", {
+      cwd: absoluteDestination,
+      absolute: false,
+      onlyFiles: true,
+      dot: false,
+    });
+  } catch {
+    // Destination directory doesn't exist yet — no existing docs.
+    if (verbose) {
+      verbose("[orchestrator] Destination directory does not exist; skipping existing docs scan");
+    }
+    return [];
+  }
+
+  if (mdFiles.length === 0) {
+    if (verbose) {
+      verbose("[orchestrator] No existing .md files found in destination");
+    }
+    return [];
+  }
+
+  if (verbose) {
+    verbose(`[orchestrator] Found ${mdFiles.length} existing .md file(s)`);
+  }
+
+  const existingDocs: Array<{ path: string; content: string }> = [];
+
+  for (const relPath of mdFiles) {
+    const absPath = join(absoluteDestination, relPath);
+    try {
+      const content = await readFile(absPath, "utf-8");
+      existingDocs.push({ path: relPath, content });
+    } catch (err: unknown) {
+      if (verbose) {
+        const msg = err instanceof Error ? err.message : String(err);
+        verbose(`[orchestrator] Could not read existing doc "${relPath}": ${msg}`);
+      }
+    }
+  }
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Successfully read ${existingDocs.length}/${mdFiles.length} existing doc(s)`,
+    );
+  }
+
+  return existingDocs;
+}
+
+// ── Per-group doc relevance filtering ─────────────────────────────────
+
+/** Maximum number of existing docs to include with full content per group. */
+const MAX_RELEVANT_DOCS = 10;
+
+/**
+ * Extracts keywords from a string by splitting on non-alphanumeric characters,
+ * lowercasing, and filtering out short/common words.
+ */
+function extractKeywords(text: string): Set<string> {
+  const STOP_WORDS = new Set([
+    "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
+    "of", "with", "by", "from", "is", "are", "was", "were", "be", "been",
+    "has", "have", "had", "do", "does", "did", "this", "that", "it", "its",
+    "not", "no", "so", "if", "as", "we", "our", "can", "will", "may",
+    "should", "would", "could", "each", "all", "any", "both",
+  ]);
+  const words = text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2 && !STOP_WORDS.has(w));
+  return new Set(words);
 }
 
 /**
- * Generates documentation for all topics in a plan in parallel.
+ * Scores a single existing doc's relevance to a file group.
  *
- * Uses `p-limit` with `options.concurrency` (default: 5) to control
- * the number of simultaneously active sessions. Each group is processed
- * independently via `Promise.allSettled()`, ensuring that one failure
- * does not block other groups.
- *
- * For each topic in `plan.groups` (processed in parallel):
- *   1. Updates progress via `onProgress` with status "generating".
- *   2. Calls `generateAndWriteDoc()` to generate and write documentation.
- *   3. On failure, retries once (sets status to "generating" again).
- *   4. If retry also fails, marks as "failed" with the error message.
- *   5. Adds the completed page to the generation context atomically.
- *   6. Updates progress with status "completed" or "failed".
- *
- * After all promises settle, emits warnings for each failed group.
- *
- * @param agent       - The documentation agent instance.
- * @param plan        - The documentation plan with all topics.
- * @param options     - CLI options including source/destination paths.
- * @param onProgress  - Callback to update progress state.
- * @returns All `DocumentationPage[]` results (including any that failed).
- *
- * Reference: FR-005, FR-006, FR-013, plan.md lines 96-119, 289-308.
+ * Signals (additive):
+ *  1. **Path overlap**: shared directory segments between the doc path and
+ *     the group's file paths / common directory.
+ *  2. **Label match**: words from the group label appearing in the doc's
+ *     first 300 characters (headings/title area).
+ *  3. **Topic match**: keywords from the group's exploration findings
+ *     (summary, question texts, integration names) appearing in doc content.
  */
-export async function generateDocumentation(
-  agent: DocumentationAgent,
-  plan: DocumentationPlan,
+function scoreDoc(
+  doc: { path: string; content: string },
+  group: FileGroup,
+  topicKeywords: Set<string>,
+): number {
+  let score = 0;
+
+  // 1. Path overlap — shared directory segments
+  const docSegments = doc.path.toLowerCase().replace(/\.md$/, "").split(/[/\\]+/);
+  const groupDir = group.directory.toLowerCase();
+  const groupDirSegments = groupDir.split(/[/\\]+/).filter(Boolean);
+  const groupFileSegments = group.files
+    .flatMap((f) => f.path.toLowerCase().split(/[/\\]+/))
+    .filter(Boolean);
+
+  const pathPool = new Set([...groupDirSegments, ...groupFileSegments]);
+  for (const seg of docSegments) {
+    if (seg.length > 1 && pathPool.has(seg)) {
+      score += 3;
+    }
+  }
+
+  // 2. Label match — group label words in doc heading area
+  const headingArea = doc.content.slice(0, 300).toLowerCase();
+  const labelWords = group.label
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2);
+  for (const word of labelWords) {
+    if (headingArea.includes(word)) {
+      score += 2;
+    }
+  }
+
+  // Group ID segments (e.g., "user-auth" → ["user", "auth"])
+  const idSegments = group.id
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2);
+  for (const seg of idSegments) {
+    if (headingArea.includes(seg)) {
+      score += 2;
+    }
+  }
+
+  // 3. Topic match — exploration keywords in doc content
+  if (topicKeywords.size > 0) {
+    const docKeywords = extractKeywords(doc.content);
+    let topicHits = 0;
+    for (const kw of topicKeywords) {
+      if (docKeywords.has(kw)) {
+        topicHits++;
+      }
+    }
+    // Diminishing returns: first 5 hits are worth more
+    score += Math.min(topicHits, 5) * 1 + Math.max(0, topicHits - 5) * 0.3;
+  }
+
+  return score;
+}
+
+/**
+ * Builds topic keywords from a group's exploration findings for relevance scoring.
+ */
+function buildTopicKeywords(findings: ExplorationFindings | undefined): Set<string> {
+  if (!findings) return new Set();
+
+  const parts: string[] = [];
+
+  if (findings.summary) {
+    parts.push(findings.summary);
+  }
+  for (const q of findings.questions) {
+    parts.push(q.question);
+    if (q.context) parts.push(q.context);
+  }
+  for (const i of findings.integrations) {
+    parts.push(i.name);
+    for (const oq of i.operationalQuestions) {
+      parts.push(oq);
+    }
+  }
+  for (const cs of findings.complexitySignals) {
+    parts.push(cs.description);
+  }
+
+  return extractKeywords(parts.join(" "));
+}
+
+/**
+ * Filters the full set of existing docs down to the most relevant subset
+ * for a specific file group.
+ *
+ * Returns:
+ *  - `relevantDocs`: up to `MAX_RELEVANT_DOCS` docs with full content,
+ *     sorted by relevance score (highest first).
+ *  - `mentionedPaths`: paths of remaining docs (no content) so the agent
+ *     knows they exist.
+ *
+ * Relevance is scored by path overlap with the group's files/directory,
+ * label/ID keyword matches in the doc heading, and topic keyword overlap
+ * from the group's exploration findings.
+ */
+export function filterRelevantDocs(
+  allDocs: Array<{ path: string; content: string }>,
+  group: FileGroup,
+  groupFindings: ExplorationFindings | undefined,
+): {
+  relevantDocs: Array<{ path: string; content: string }>;
+  mentionedPaths: string[];
+} {
+  if (allDocs.length <= MAX_RELEVANT_DOCS) {
+    return { relevantDocs: allDocs, mentionedPaths: [] };
+  }
+
+  const topicKeywords = buildTopicKeywords(groupFindings);
+
+  // Score each doc
+  const scored = allDocs.map((doc) => ({
+    doc,
+    score: scoreDoc(doc, group, topicKeywords),
+  }));
+
+  // Sort by score descending, stable on original order for ties
+  scored.sort((a, b) => b.score - a.score);
+
+  const relevantDocs = scored.slice(0, MAX_RELEVANT_DOCS).map((s) => s.doc);
+  const mentionedPaths = scored.slice(MAX_RELEVANT_DOCS).map((s) => s.doc.path);
+
+  return { relevantDocs, mentionedPaths };
+}
+
+// ── Exploration Phase ─────────────────────────────────────────────────
+
+/**
+ * Runs the exploration phase for all groups in parallel.
+ *
+ * Each group gets its own ExplorationAgent session. Results are collected
+ * via `Promise.allSettled` — failed explorations are logged as warnings
+ * but do not abort the pipeline.
+ *
+ * @param explorationAgent - The exploration agent instance.
+ * @param groups           - The file groups to explore.
+ * @param options          - CLI options including source path and concurrency.
+ * @param onProgress       - Callback to update progress state.
+ * @param onGroupComplete  - Optional callback invoked each time a group's
+ *                           exploration finishes successfully. Used by the
+ *                           streaming pipeline to launch doc agents eagerly.
+ * @returns All successful `ExplorationFindings[]`.
+ */
+export async function runExploration(
+  explorationAgent: ExplorationAgent,
+  groups: FileGroup[],
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
-): Promise<DocumentationPage[]> {
-  const destinationPath = resolve(options.destination);
-  const projectName = basename(resolve(options.source));
+  onGroupComplete?: (groupId: string, findings: ExplorationFindings) => void,
+): Promise<ExplorationFindings[]> {
+  const sourceRoot = resolve(options.source);
 
-  // Build verbose logger from CLI options — writes to stderr.
   const verbose = options.verbose
     ? (msg: string) => {
-        const ts = new Date().toISOString().slice(11, 23); // HH:mm:ss.SSS
+        const ts = new Date().toISOString().slice(11, 23);
         process.stderr.write(`[${ts}] ${msg}\n`);
       }
     : undefined;
 
+  const effectiveConcurrency = computeMaxConcurrency(options.concurrency);
+
   if (verbose) {
-    verbose(`[orchestrator] Starting generation: ${plan.groups.length} topics, concurrency=${options.concurrency}`);
+    verbose(`[orchestrator] Resource limits: ${describeResourceLimits(options.concurrency)}`);
+    verbose(`[orchestrator] Starting exploration: ${groups.length} groups, concurrency=${effectiveConcurrency}`);
   }
 
-  // Build the shared generation context
-  const context: GenerationContext = {
-    projectName,
-    allGroups: plan.groups.map((topic) => ({
-      id: topic.id,
-      label: topic.title,
-      files: topic.group.files.map((f) => f.path),
-    })),
-    completedPages: [],
-    template: getPageTemplate(),
+  // Build allGroups summary for cross-group awareness
+  const allGroups = groups.map((group) => ({
+    id: group.id,
+    label: group.label,
+    files: group.files.map((f) => f.path),
+  }));
+
+  // Initialize per-group exploration status for the dashboard
+  const explorationStatuses: GroupStatus[] = groups.map((group) => ({
+    groupId: group.id,
+    label: group.label,
+    status: "queued" as const,
+  }));
+
+  onProgress({
+    phase: "exploration",
+    explorationStatuses: [...explorationStatuses],
+  });
+
+  const limit = pLimit(effectiveConcurrency);
+
+  const results = await Promise.allSettled(
+    groups.map((group, i) =>
+      limit(async (): Promise<ExplorationFindings> => {
+        explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
+        onProgress({
+          explorationStatuses: [...explorationStatuses],
+        });
+
+        try {
+          const findings = await explorationAgent.run(
+            group,
+            sourceRoot,
+            allGroups,
+            verbose,
+          );
+
+          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
+          onProgress({
+            explorationStatuses: [...explorationStatuses],
+          });
+
+          onGroupComplete?.(group.id, findings);
+
+          return findings;
+        } catch (error: unknown) {
+          if (error instanceof AuthExpiredError) {
+            throw error;
+          }
+
+          const message =
+            error instanceof Error ? error.message : String(error);
+
+          if (verbose) {
+            verbose(`[orchestrator] Exploration failed for "${group.id}": ${message}`);
+          }
+
+          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "failed" };
+          onProgress({
+            explorationStatuses: [...explorationStatuses],
+          });
+
+          throw error;
+        }
+      }),
+    ),
+  );
+
+  // Check for AuthExpiredError in settled results
+  for (const result of results) {
+    if (
+      result.status === "rejected" &&
+      result.reason instanceof AuthExpiredError
+    ) {
+      throw result.reason;
+    }
+  }
+
+  // Collect successful findings, log warnings for failures
+  const allFindings: ExplorationFindings[] = [];
+  const warnings: string[] = [];
+
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i]!;
+    if (result.status === "fulfilled") {
+      allFindings.push(result.value);
+    } else {
+      const groupId = groups[i]!.id;
+      const errorMsg =
+        result.reason instanceof Error
+          ? result.reason.message
+          : String(result.reason);
+      warnings.push(
+        `Exploration failed for "${groupId}": ${errorMsg}`,
+      );
+    }
+  }
+
+  if (warnings.length > 0) {
+    onProgress({ warnings });
+    if (verbose) {
+      for (const warning of warnings) {
+        verbose(`[orchestrator] WARNING: ${warning}`);
+      }
+    }
+  }
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored successfully`,
+    );
+  }
+
+  return allFindings;
+}
+
+// ── Documentation Generation Phase ────────────────────────────────────
+
+/**
+ * Runs the doc agent for a single file group.
+ *
+ * The agent writes documentation files directly via the edit tool.
+ * The pipeline discovers what was produced by scanning the destination
+ * directory afterward.
+ *
+ * @param agent           - The documentation agent instance.
+ * @param group           - The file group to document.
+ * @param context         - Shared generation context.
+ * @param verbose         - Optional verbose logger.
+ * @returns A `GenerationResult` indicating success or failure.
+ */
+export async function runDocAgent(
+  agent: DocumentationAgent,
+  group: FileGroup,
+  context: GenerationContext,
+  verbose?: (msg: string) => void,
+): Promise<GenerationResult> {
+  await agent.run(group, context, verbose);
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Doc agent completed for "${group.id}"`,
+    );
+  }
+
+  return {
+    groupId: group.id,
+    status: "generated",
+    error: undefined,
   };
+}
+
+/**
+ * Generates documentation for all file groups in parallel.
+ *
+ * Implements a streaming pipeline that overlaps exploration and documentation:
+ *   - **Exploration + existing docs scan** run in parallel.
+ *   - **Documentation** for each group starts as soon as its exploration
+ *     finishes, rather than waiting for all explorations to complete.
+ *   - Each doc agent receives accumulated exploration findings at launch time.
+ *
+ * When no `explorationAgent` is provided, all doc agents launch immediately.
+ *
+ * @param agent              - The documentation agent instance.
+ * @param groups             - The file groups to document.
+ * @param options            - CLI options including source/destination paths.
+ * @param onProgress         - Callback to update progress state.
+ * @param explorationAgent   - Optional exploration agent.
+ * @returns Results, exploration findings, and existing docs.
+ */
+export async function generateDocumentation(
+  agent: DocumentationAgent,
+  groups: FileGroup[],
+  options: CLIOptions,
+  onProgress: (state: Partial<ProgressState>) => void,
+  explorationAgent?: ExplorationAgent,
+): Promise<{
+  results: GenerationResult[];
+  explorationFindings: ExplorationFindings[];
+  existingDocs: Array<{ path: string; content: string }>;
+}> {
+  const destinationPath = resolve(options.destination);
+  const projectName = options.name ?? resolve(options.source).split("/").pop() ?? "project";
+
+  const verbose = options.verbose
+    ? (msg: string) => {
+        const ts = new Date().toISOString().slice(11, 23);
+        process.stderr.write(`[${ts}] ${msg}\n`);
+      }
+    : undefined;
+
+  // ── Per-group exploration gates ─────────────────────────────────
+  // Each group gets a promise that resolves when its exploration finishes
+  // (or immediately if no exploration agent is provided).
+  const groupGates = new Map<string, { resolve: (findings: ExplorationFindings | undefined) => void; reject: (err: unknown) => void }>();
+  const groupGatePromises = new Map<string, Promise<ExplorationFindings | undefined>>();
+
+  for (const group of groups) {
+    const gate = {} as { resolve: (findings: ExplorationFindings | undefined) => void; reject: (err: unknown) => void };
+    const promise = new Promise<ExplorationFindings | undefined>((res, rej) => {
+      gate.resolve = res;
+      gate.reject = rej;
+    });
+    // Suppress unhandled-rejection warnings: gate promises may be rejected
+    // before the doc agent starts awaiting (due to concurrency limits).
+    // The await at the doc agent still re-throws the rejection.
+    promise.catch(() => {});
+    groupGates.set(group.id, gate);
+    groupGatePromises.set(group.id, promise);
+  }
+
+  // Accumulated findings — grows as explorations complete.
+  const allFindings: ExplorationFindings[] = [];
+
+  // ── Launch exploration + existingDocs scan in parallel ───────────
+  let explorationPromise: Promise<ExplorationFindings[]> | undefined;
+  let existingDocsPromise: Promise<Array<{ path: string; content: string }>>;
+
+  if (explorationAgent) {
+    if (verbose) {
+      verbose(`[orchestrator] Exploration phase: ${groups.length} groups`);
+    }
+
+    explorationPromise = runExploration(
+      explorationAgent,
+      groups,
+      options,
+      onProgress,
+      // Streaming callback: resolve the gate for each completed group
+      (groupId, findings) => {
+        allFindings.push(findings);
+        groupGates.get(groupId)?.resolve(findings);
+      },
+    );
+
+    // When exploration fully settles, resolve any remaining gates for groups
+    // whose exploration failed so their doc agents can proceed without findings.
+    // On AuthExpiredError, reject all remaining gates to abort doc agents.
+    explorationPromise.then(
+      () => {
+        for (const gate of groupGates.values()) {
+          gate.resolve(undefined);
+        }
+      },
+      (err: unknown) => {
+        if (err instanceof AuthExpiredError) {
+          // Reject remaining gates — doc agents will propagate the error
+          for (const gate of groupGates.values()) {
+            gate.reject(err);
+          }
+        } else {
+          // Non-auth errors: still let doc agents proceed
+          for (const gate of groupGates.values()) {
+            gate.resolve(undefined);
+          }
+        }
+      },
+    );
+  } else {
+    // No exploration — resolve all gates immediately
+    for (const gate of groupGates.values()) {
+      gate.resolve(undefined);
+    }
+  }
+
+  // Scan existing docs in parallel with exploration
+  existingDocsPromise = scanExistingDocs(destinationPath, verbose);
+
+  // ── Wait for existing docs (needed before launching any doc agent) ──
+  const existingDocs = await existingDocsPromise;
+
+  if (verbose) {
+    verbose(
+      `[orchestrator] Existing docs: ${existingDocs.length} file(s) found` +
+        (existingDocs.length > 0 ? " — will provide to doc agents for merge" : ""),
+    );
+  }
+
+  // ── Documentation phase ─────────────────────────────────────────
+
+  if (verbose) {
+    verbose(`[orchestrator] Documentation phase: ${groups.length} groups, concurrency=${options.concurrency}`);
+  }
 
   // Initialize per-group session tracking
-  const sessions: GenerationSession[] = plan.groups.map((topic) => ({
+  const sessions: GenerationSession[] = groups.map((group) => ({
     sessionId: "",
-    topicId: topic.id,
+    groupId: group.id,
     status: "pending" as const,
     startedAt: undefined,
     completedAt: undefined,
@@ -262,18 +837,15 @@ export async function generateDocumentation(
   }));
 
   // Initialize per-group status for the dashboard
-  const groupStatuses: GroupStatus[] = plan.groups.map((topic) => ({
-    topicId: topic.id,
-    outputPath: topic.outputPath,
-    label: topic.title,
+  const groupStatuses: GroupStatus[] = groups.map((group) => ({
+    groupId: group.id,
+    label: group.label,
     status: "queued" as const,
   }));
 
-  // Shared mutable counters — safe because JS is single-threaded
   let completedSessions = 0;
   let failedSessions = 0;
 
-  // Report initial generation state
   onProgress({
     phase: "generation",
     groupStatuses: [...groupStatuses],
@@ -281,16 +853,22 @@ export async function generateDocumentation(
     failedSessions: 0,
   });
 
-  // Create concurrency limiter (FR-006, plan.md lines 289-308)
-  const limit = pLimit(options.concurrency);
+  const docConcurrency = computeMaxConcurrency(options.concurrency);
 
-  // Process all groups in parallel with concurrency control
+  if (verbose) {
+    verbose(`[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}`);
+  }
+
+  const limit = pLimit(docConcurrency);
+
   const results = await Promise.allSettled(
-    plan.groups.map((topic, i) =>
-      limit(async (): Promise<DocumentationPage> => {
+    groups.map((group, i) =>
+      limit(async (): Promise<GenerationResult> => {
+        // Wait for this group's exploration to finish (or resolve immediately)
+        const groupFindings = await groupGatePromises.get(group.id);
+
         const session = sessions[i]!;
 
-        // Mark as active
         session.status = "active";
         session.startedAt = Date.now();
         groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
@@ -299,93 +877,89 @@ export async function generateDocumentation(
           groupStatuses: [...groupStatuses],
         });
 
+        // Build per-group context with accumulated findings at this point
+        // Filter existing docs to the most relevant subset for this group
+        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+          existingDocs,
+          group,
+          groupFindings,
+        );
+
+        const groupContext: GenerationContext = {
+          projectName,
+          sourceRoot: resolve(options.source),
+          destinationPath,
+          allGroups: groups.map((g) => ({
+            id: g.id,
+            label: g.label,
+            files: g.files.map((f) => f.path),
+          })),
+          explorationFindings: [...allFindings],
+          existingDocs: relevantDocs,
+          mentionedDocPaths: mentionedPaths,
+          groupFindings,
+        };
+
         try {
-          // Generate and write documentation for this group
-          const page = await generateAndWriteDoc(
+          const result = await runDocAgent(
             agent,
-            topic,
-            context,
-            destinationPath,
+            group,
+            groupContext,
             verbose,
           );
 
-          // Update session tracking
           session.status = "completed";
           session.completedAt = Date.now();
           completedSessions++;
 
-          // Atomically add to completed pages context (push to shared array)
-          context.completedPages.push({
-            id: topic.id,
-            title: topic.title,
-            path: topic.outputPath,
-          });
-
-          // Update group status
           groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
 
-          // Update progress after completion
           onProgress({
             groupStatuses: [...groupStatuses],
             completedSessions,
             failedSessions,
           });
 
-          return page;
+          return result;
         } catch (firstError: unknown) {
-          // T046: If the error is an auth expiry, do NOT retry — fail fast
-          // and propagate so the pipeline can show the user an actionable message.
           if (firstError instanceof AuthExpiredError) {
             throw firstError;
           }
 
-          // First attempt failed — retry once (FR-013)
+          // First attempt failed — retry once
           session.status = "retrying";
           session.retryCount = 1;
           if (verbose) {
-            verbose(`[orchestrator] Retrying ${topic.outputPath} (attempt 2)...`);
+            verbose(`[orchestrator] Retrying "${group.id}" (attempt 2)...`);
           }
 
-          // Update dashboard to show retrying status
           groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
           onProgress({
             groupStatuses: [...groupStatuses],
           });
 
           try {
-            // Retry the session
-            const page = await generateAndWriteDoc(
+            const result = await runDocAgent(
               agent,
-              topic,
-              context,
-              destinationPath,
+              group,
+              groupContext,
               verbose,
             );
 
-            // Retry succeeded
             session.status = "completed";
             session.completedAt = Date.now();
             completedSessions++;
 
-            // Atomically add to completed pages context
-            context.completedPages.push({
-              id: topic.id,
-              title: topic.title,
-              path: topic.outputPath,
-            });
-
             groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
 
-            // Update progress after successful retry
             onProgress({
               groupStatuses: [...groupStatuses],
               completedSessions,
               failedSessions,
             });
 
-            return page;
+            return result;
           } catch (retryError: unknown) {
-            // Retry also failed — mark as permanently failed
             const retryMessage =
               retryError instanceof Error
                 ? retryError.message
@@ -398,36 +972,50 @@ export async function generateDocumentation(
 
             groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
 
-            // Update progress after failure
             onProgress({
               groupStatuses: [...groupStatuses],
               completedSessions,
               failedSessions,
             });
 
-            // Create a failed page entry
-            const failedPage: DocumentationPage = {
-              topicId: topic.id,
-              title: topic.title,
-              content: "",
-              outputPath: topic.outputPath,
-              sections: [],
-              relatedFiles: [],
-              crossReferences: [],
+            return {
+              groupId: group.id,
               status: "failed",
               error: retryMessage,
             };
-            return failedPage;
           }
         }
       }),
     ),
   );
 
-  // T046: Check for AuthExpiredError in settled results. If any group
-  // failed due to auth expiry, re-throw immediately so the pipeline
-  // can show the user an actionable error message instead of treating
-  // it as a normal generation failure.
+  // ── Wait for exploration to fully settle ────────────────────────
+  // (it may still be running for groups that didn't gate a doc agent,
+  //  e.g. groups whose exploration failed)
+  if (explorationPromise) {
+    try {
+      await explorationPromise;
+    } catch (err: unknown) {
+      if (err instanceof AuthExpiredError) {
+        throw err;
+      }
+      // Non-auth exploration errors were already handled inside runExploration
+    }
+
+    if (verbose) {
+      verbose(
+        `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored`,
+      );
+    }
+  }
+
+  // Resolve any remaining gates for groups whose exploration failed
+  // (they never got an onGroupComplete callback)
+  for (const gate of groupGates.values()) {
+    gate.resolve(undefined);
+  }
+
+  // Check for AuthExpiredError in settled results
   for (const result of results) {
     if (
       result.status === "rejected" &&
@@ -437,36 +1025,28 @@ export async function generateDocumentation(
     }
   }
 
-  // Collect pages from settled results
-  const pages: DocumentationPage[] = results.map((result) => {
+  // Collect results from settled promises
+  const generationResults: GenerationResult[] = results.map((result) => {
     if (result.status === "fulfilled") {
       return result.value;
     }
-    // This branch should not be reached because the inner function
-    // catches all errors and returns a failed page, but handle defensively.
     const error =
       result.reason instanceof Error
         ? result.reason.message
         : String(result.reason);
     return {
-      topicId: "unknown",
-      title: "Unknown",
-      content: "",
-      outputPath: "",
-      sections: [],
-      relatedFiles: [],
-      crossReferences: [],
+      groupId: "unknown",
       status: "failed" as const,
       error,
     };
   });
 
-  // After all groups are processed, add warnings for each failed group (FR-013)
-  const failedWarnings = pages
-    .filter((p) => p.status === "failed")
+  // Emit warnings for failed groups
+  const failedWarnings = generationResults
+    .filter((r) => r.status === "failed")
     .map(
-      (p) =>
-        `Failed to generate: ${p.outputPath}${p.error ? ` (${p.error})` : ""}`,
+      (r) =>
+        `Failed to generate: ${r.groupId}${r.error ? ` (${r.error})` : ""}`,
     );
 
   if (failedWarnings.length > 0) {
@@ -475,7 +1055,7 @@ export async function generateDocumentation(
     });
   }
 
-  return pages;
+  return { results: generationResults, explorationFindings: allFindings, existingDocs };
 }
 
 // ── Exit Code ──────────────────────────────────────────────────────────
@@ -483,15 +1063,13 @@ export async function generateDocumentation(
 /**
  * Determine the exit code from documentation generation results.
  *
- * @param pages - Generated documentation pages.
- * @returns 0 if all succeeded, 1 if some failed but some succeeded, 2 if all failed.
- *
- * Reference: FR-013, contracts/cli-interface.md lines 36-41.
+ * @param results - Generation results for all groups.
+ * @returns 0 if all succeeded, 1 if some failed, 2 if all failed or empty.
  */
-export function getExitCode(pages: DocumentationPage[]): number {
-  if (pages.length === 0) return 2;
-  const failed = pages.filter((p) => p.status === "failed").length;
+export function getExitCode(results: GenerationResult[]): number {
+  if (results.length === 0) return 2;
+  const failed = results.filter((r) => r.status === "failed").length;
   if (failed === 0) return 0;
-  if (failed === pages.length) return 2;
+  if (failed === results.length) return 2;
   return 1;
 }

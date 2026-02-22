@@ -1,20 +1,34 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
-const { mockDedupRun, mockArchRun } = vi.hoisted(() => ({
-  mockDedupRun: vi.fn().mockImplementation(async (pages: any) => pages),
-  mockArchRun: vi.fn().mockResolvedValue("# Architecture\n"),
-}));
-
-vi.mock("../../../src/agents/deduplication-agent.js", () => ({
-  DeduplicationAgent: vi.fn().mockImplementation(function () {
-    return { run: mockDedupRun };
-  }),
+const { mockArchRun, mockOrgRun, mockXrefRun, mockIndexRun } = vi.hoisted(() => ({
+  mockArchRun: vi.fn().mockResolvedValue(undefined),
+  mockOrgRun: vi.fn().mockResolvedValue(undefined),
+  mockXrefRun: vi.fn().mockResolvedValue(undefined),
+  mockIndexRun: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
   ArchitectureAgent: vi.fn().mockImplementation(function () {
     return { run: mockArchRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/index-agent.js", () => ({
+  IndexAgent: vi.fn().mockImplementation(function () {
+    return { run: mockIndexRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: mockOrgRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: mockXrefRun };
   }),
 }));
 
@@ -24,34 +38,45 @@ vi.mock("../../../src/agents/documentation-agent.js", () => ({
   }),
 }));
 
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
+  }),
+}));
+
 beforeEach(() => {
-  mockDedupRun.mockReset().mockImplementation(async (pages: any) => pages);
-  mockArchRun.mockReset().mockResolvedValue("# Architecture\n");
+  mockArchRun.mockReset().mockResolvedValue(undefined);
+  mockOrgRun.mockReset().mockResolvedValue(undefined);
+  mockXrefRun.mockReset().mockResolvedValue(undefined);
+  mockIndexRun.mockReset().mockResolvedValue(undefined);
 });
 
 import { handleGenerate } from "../../../src/index.js";
-import type { DocumentationPage, ProgressState } from "../../../src/types.js";
-import type { DuplicateCluster } from "../../../src/dedup.js";
+import type { GenerationResult, ProgressState } from "../../../src/types.js";
 import {
   createMockDeps,
   createMockClient,
   createMockDashboard,
   createMockOrchestrator,
-  createMockPages,
+  createMockResults,
 } from "./_helpers.js";
 
 /*
  * Tests for src/index.ts — indexing pipeline wiring (T041)
  *
  * Verifies that:
- *   - Indexing phase is called after dedup and before complete
- *   - Table of contents generation and writing
- *   - Architecture overview generation and writing
- *   - Topic index generation and writing
+ *   - Indexing phase is called after post-processing agents and before complete
+ *   - Table of contents generation (scans disk via scanDocFiles)
+ *   - Architecture overview generation via ArchitectureAgent
  *   - indexFiles in progress state
  *   - Error handling (indexing failures don't fail the pipeline)
  *   - Indexing and orchestrator lifecycle ordering
- *   - Deduped pages are used for indexing (not original pages)
  */
 
 describe("CLI entry point — indexing pipeline wiring (T041)", () => {
@@ -75,7 +100,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   // ── Phase update ──────────────────────────────────────────────────
 
   describe("indexing phase update", () => {
-    it("should update progress to indexing phase after dedup", async () => {
+    it("should update progress to indexing phase after architecture", async () => {
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
@@ -93,7 +118,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       expect(indexingCall).toBeDefined();
     });
 
-    it("should call indexing phase after dedup and before complete", async () => {
+    it("should call indexing phase after architecture and before complete", async () => {
       const phaseOrder: string[] = [];
       const mockDashboard = {
         updateState: vi.fn().mockImplementation((partial: Partial<ProgressState>) => {
@@ -112,10 +137,10 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      const dedupIdx = phaseOrder.indexOf("dedup");
+      const architectureIdx = phaseOrder.indexOf("architecture");
       const indexingIdx = phaseOrder.indexOf("indexing");
       const completeIdx = phaseOrder.indexOf("complete");
-      expect(indexingIdx).toBeGreaterThan(dedupIdx);
+      expect(indexingIdx).toBeGreaterThan(architectureIdx);
       expect(completeIdx).toBeGreaterThan(indexingIdx);
     });
   });
@@ -123,10 +148,18 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   // ── Table of contents ─────────────────────────────────────────────
 
   describe("table of contents generation", () => {
-    it("should call generateTableOfContents with plan and pages", async () => {
-      const mockPages = createMockPages();
+    it("should call scanDocFiles and generateTableOfContents with projectName and docFiles", async () => {
+      // Force IndexAgent to fail so the fallback procedural TOC path is exercised
+      mockIndexRun.mockRejectedValueOnce(new Error("agent unavailable"));
+
+      const mockResults = createMockResults();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({
+          results: mockResults,
+          explorationFindings: [],
+          existingDocs: [],
+        }),
+        scanDocFiles: vi.fn().mockResolvedValue(["features/other.md"]),
       });
 
       await handleGenerate(
@@ -134,16 +167,22 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
+      // scanDocFiles is called 6 times: once after generation, once after org,
+      // once after crossref, once after architecture, once for the TOC, and
+      // once for the final page count (totalPages fix).
+      expect(deps.scanDocFiles).toHaveBeenCalledTimes(6);
       expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
-      const args = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      // First arg should be the plan
-      expect(args[0]).toHaveProperty("title");
-      expect(args[0]).toHaveProperty("hierarchy");
-      // Second arg should be the pages
-      expect(args[1]).toBe(mockPages);
+      const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      // First arg should be the project name (basename of source)
+      expect(typeof tocArgs[0]).toBe("string");
+      // Second arg should be the scanned doc files
+      expect(tocArgs[1]).toEqual(["features/other.md"]);
     });
 
     it("should call writeTableOfContents with the absolute destination and generated content", async () => {
+      // Force IndexAgent to fail so the fallback procedural TOC path is exercised
+      mockIndexRun.mockRejectedValueOnce(new Error("agent unavailable"));
+
       const { resolve } = await import("node:path");
       const deps = createMockDeps({
         generateTableOfContents: vi.fn().mockReturnValue("# My TOC Content\n"),
@@ -164,12 +203,16 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   // ── Architecture overview ─────────────────────────────────────────
 
   describe("architecture overview generation", () => {
-    it("should call ArchitectureAgent.run with plan and pages", async () => {
+    it("should call ArchitectureAgent.run with expected params", async () => {
       const mockOrchestrator = createMockOrchestrator();
-      const mockPages = createMockPages();
+      const mockResults = createMockResults();
       const deps = createMockDeps({
         createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
+        generateDocumentation: vi.fn().mockResolvedValue({
+          results: mockResults,
+          explorationFindings: [],
+          existingDocs: [],
+        }),
       });
 
       await handleGenerate(
@@ -179,63 +222,13 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
 
       expect(mockArchRun).toHaveBeenCalledTimes(1);
       const args = mockArchRun.mock.calls[0]!;
-      // First arg should be the plan
-      expect(args[0]).toHaveProperty("title");
-      // Second arg should be the pages
-      expect(args[1]).toBe(mockPages);
-    });
-
-    it("should call writeArchitectureOverview with the absolute destination and generated content", async () => {
-      const { resolve } = await import("node:path");
-      mockArchRun.mockResolvedValueOnce("# Arch Content\n");
-      const deps = createMockDeps();
-
-      await handleGenerate(
-        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
-        deps,
-      );
-
-      expect(deps.writeArchitectureOverview).toHaveBeenCalledTimes(1);
-      const args = (deps.writeArchitectureOverview as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(args[0]).toBe(resolve("./docs"));
-      expect(args[1]).toBe("# Arch Content\n");
-    });
-  });
-
-  // ── Topic index ───────────────────────────────────────────────────
-
-  describe("topic index generation", () => {
-    it("should call generateTopicIndex with pages", async () => {
-      const mockPages = createMockPages();
-      const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(mockPages),
-      });
-
-      await handleGenerate(
-        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
-        deps,
-      );
-
-      expect(deps.generateTopicIndex).toHaveBeenCalledTimes(1);
-      const args = (deps.generateTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(args[0]).toBe(mockPages);
-    });
-
-    it("should call writeTopicIndex with the absolute destination and generated content", async () => {
-      const { resolve } = await import("node:path");
-      const deps = createMockDeps({
-        generateTopicIndex: vi.fn().mockReturnValue("# Topic Index Content\n"),
-      });
-
-      await handleGenerate(
-        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
-        deps,
-      );
-
-      expect(deps.writeTopicIndex).toHaveBeenCalledTimes(1);
-      const args = (deps.writeTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(args[0]).toBe(resolve("./docs"));
-      expect(args[1]).toBe("# Topic Index Content\n");
+      // First arg should be ArchPromptParams
+      expect(args[0]).toHaveProperty("projectName");
+      expect(args[0]).toHaveProperty("sourceRoot");
+      expect(args[0]).toHaveProperty("destinationPath");
+      expect(args[0]).toHaveProperty("allFindings");
+      expect(args[0]).toHaveProperty("allGroupSummaries");
+      expect(args[0]).toHaveProperty("allDocFiles");
     });
   });
 
@@ -259,11 +252,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
           call[0].indexFiles !== undefined && call[0].indexFiles.length > 0,
       );
       expect(indexFilesCall).toBeDefined();
-      expect(indexFilesCall![0].indexFiles).toEqual([
-        "index.md",
-        "architecture.md",
-        "topic-index.md",
-      ]);
+      expect(indexFilesCall![0].indexFiles).toContain("index.md");
     });
   });
 
@@ -313,28 +302,6 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       expect(process.exitCode).toBeUndefined();
     });
 
-    it("should not fail the pipeline when generateTopicIndex throws", async () => {
-      const mockDashboard = createMockDashboard();
-      const deps = createMockDeps({
-        generateTopicIndex: vi.fn().mockImplementation(() => {
-          throw new Error("Topic index failed");
-        }),
-        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
-      });
-
-      await handleGenerate(
-        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
-        deps,
-      );
-
-      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
-      const completeCall = updateCalls.find(
-        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
-      );
-      expect(completeCall).toBeDefined();
-      expect(process.exitCode).toBeUndefined();
-    });
-
     it("should not fail the pipeline when writeTableOfContents throws", async () => {
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
@@ -355,7 +322,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       expect(process.exitCode).toBeUndefined();
     });
 
-    it("should include indexing failure warning in progress state", async () => {
+    it("should include architecture failure warning in progress state", async () => {
       const mockDashboard = createMockDashboard();
       mockArchRun.mockRejectedValueOnce(new Error("LLM session crashed"));
       const deps = createMockDeps({
@@ -371,7 +338,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const warningCall = updateCalls.find(
         (call: Partial<ProgressState>[]) =>
           call[0].warnings &&
-          call[0].warnings.some((w: string) => w.includes("Indexing phase failed")),
+          call[0].warnings.some((w: string) => w.includes("Architecture overview generation failed")),
       );
       expect(warningCall).toBeDefined();
       expect(warningCall![0].warnings[0]).toContain("LLM session crashed");
@@ -409,27 +376,21 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       // Track ArchitectureAgent.run via the module-level mock
       mockArchRun.mockImplementation(async () => {
         callOrder.push("architectureAgent.run");
-        return "# Architecture\n";
+        return undefined;
       });
 
       const deps = createMockDeps({
         createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        scanDocFiles: vi.fn().mockImplementation(async () => {
+          callOrder.push("scanDocFiles");
+          return ["features/other.md"];
+        }),
         generateTableOfContents: vi.fn().mockImplementation(() => {
           callOrder.push("generateTableOfContents");
           return "# TOC\n";
         }),
         writeTableOfContents: vi.fn().mockImplementation(async () => {
           callOrder.push("writeTableOfContents");
-        }),
-        writeArchitectureOverview: vi.fn().mockImplementation(async () => {
-          callOrder.push("writeArchitectureOverview");
-        }),
-        generateTopicIndex: vi.fn().mockImplementation(() => {
-          callOrder.push("generateTopicIndex");
-          return "# Topic Index\n";
-        }),
-        writeTopicIndex: vi.fn().mockImplementation(async () => {
-          callOrder.push("writeTopicIndex");
         }),
       });
 
@@ -442,9 +403,6 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       expect(callOrder.indexOf("generateTableOfContents")).toBeLessThan(shutdownIdx);
       expect(callOrder.indexOf("writeTableOfContents")).toBeLessThan(shutdownIdx);
       expect(callOrder.indexOf("architectureAgent.run")).toBeLessThan(shutdownIdx);
-      expect(callOrder.indexOf("writeArchitectureOverview")).toBeLessThan(shutdownIdx);
-      expect(callOrder.indexOf("generateTopicIndex")).toBeLessThan(shutdownIdx);
-      expect(callOrder.indexOf("writeTopicIndex")).toBeLessThan(shutdownIdx);
     });
 
     it("should still shutdown orchestrator when indexing fails", async () => {
@@ -467,35 +425,21 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     });
   });
 
-  // ── Dedup pages used for indexing ─────────────────────────────────
+  // ── Post-processing agent phase ordering ──────────────────────────
 
-  describe("uses deduped pages for indexing", () => {
-    it("should pass deduped pages (not original) to indexing functions", async () => {
-      const dedupedPages: DocumentationPage[] = [
-        {
-          topicId: "other",
-          title: "Other (deduped)",
-          content: "# Other\n\nDeduped content...",
-          outputPath: "features/other.md",
-          sections: [],
-          relatedFiles: ["index.ts"],
-          crossReferences: [],
-          status: "deduped",
-          error: undefined,
-        },
-      ];
-      const mockDuplicates: DuplicateCluster[] = [
-        {
-          concept: "TestConcept",
-          sections: [
-            { pageId: "p-a", sectionId: "test", content: "test..." },
-            { pageId: "p-b", sectionId: "test", content: "test..." },
-          ],
-        },
-      ];
-      mockDedupRun.mockResolvedValueOnce(dedupedPages);
+  describe("post-processing agent phase ordering", () => {
+    it("should call organization, crossref, then architecture agents in order", async () => {
+      const phaseOrder: string[] = [];
+      const mockDashboard = {
+        updateState: vi.fn().mockImplementation((partial: Partial<ProgressState>) => {
+          if (partial.phase) {
+            phaseOrder.push(partial.phase);
+          }
+        }),
+        waitUntilExit: vi.fn().mockResolvedValue(undefined),
+      };
       const deps = createMockDeps({
-        findDuplicates: vi.fn().mockResolvedValue(mockDuplicates),
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 
       await handleGenerate(
@@ -503,17 +447,172 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      // generateTableOfContents should receive deduped pages, not original
-      const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(tocArgs[1]).toBe(dedupedPages);
+      const orgIdx = phaseOrder.indexOf("organization");
+      const xrefIdx = phaseOrder.indexOf("crossref");
+      const archIdx = phaseOrder.indexOf("architecture");
+      expect(orgIdx).toBeGreaterThanOrEqual(0);
+      expect(xrefIdx).toBeGreaterThan(orgIdx);
+      expect(archIdx).toBeGreaterThan(xrefIdx);
+    });
 
-      // generateTopicIndex should receive deduped pages
-      const topicArgs = (deps.generateTopicIndex as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(topicArgs[0]).toBe(dedupedPages);
+    it("should not fail the pipeline when OrganizationAgent.run throws", async () => {
+      const mockDashboard = createMockDashboard();
+      mockOrgRun.mockRejectedValueOnce(new Error("org failed"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
 
-      // ArchitectureAgent.run should receive deduped pages
-      const archArgs = mockArchRun.mock.calls[0]!;
-      expect(archArgs[1]).toBe(dedupedPages);
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should not fail the pipeline when CrossRefAgent.run throws", async () => {
+      const mockDashboard = createMockDashboard();
+      mockXrefRun.mockRejectedValueOnce(new Error("xref failed"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+  });
+
+  // ── IndexAgent integration ────────────────────────────────────────
+
+  describe("IndexAgent integration", () => {
+    it("should call IndexAgent.run during indexing phase", async () => {
+      const mockOrchestrator = createMockOrchestrator();
+      const deps = createMockDeps({
+        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(mockIndexRun).toHaveBeenCalledTimes(1);
+      const args = mockIndexRun.mock.calls[0]!;
+      expect(args[0]).toHaveProperty("projectName");
+      expect(args[0]).toHaveProperty("destinationPath");
+      expect(args[0]).toHaveProperty("allDocFiles");
+      expect(args[0]).toHaveProperty("allFindings");
+      expect(args[0]).toHaveProperty("allGroupSummaries");
+    });
+
+    it("should fall back to procedural TOC when IndexAgent fails", async () => {
+      const mockDashboard = createMockDashboard();
+      mockIndexRun.mockRejectedValueOnce(new Error("Index agent crashed"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      // Should fall back to procedural TOC
+      expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
+      expect(deps.writeTableOfContents).toHaveBeenCalledTimes(1);
+
+      // Pipeline should still complete
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+    });
+
+    it("should include IndexAgent failure warning in progress state when agent fails", async () => {
+      const mockDashboard = createMockDashboard();
+      mockIndexRun.mockRejectedValueOnce(new Error("LLM unavailable"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const warningCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) =>
+          call[0].warnings &&
+          call[0].warnings.some((w: string) => w.includes("Index page agent failed")),
+      );
+      expect(warningCall).toBeDefined();
+      expect(warningCall![0].warnings[0]).toContain("LLM unavailable");
+    });
+
+    it("should not fail the pipeline when IndexAgent fails", async () => {
+      const mockDashboard = createMockDashboard();
+      mockIndexRun.mockRejectedValueOnce(new Error("agent failed"));
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      expect(process.exitCode).toBeUndefined();
+    });
+  });
+
+  // ── totalPages fix ────────────────────────────────────────────────
+
+  describe("totalPages accuracy", () => {
+    it("should update totalPages in complete phase based on final disk scan", async () => {
+      const mockDashboard = createMockDashboard();
+      const deps = createMockDeps({
+        renderDashboard: vi.fn().mockReturnValue(mockDashboard),
+        scanDocFiles: vi.fn().mockResolvedValue([
+          "features/auth.md",
+          "features/user.md",
+          "architecture.md",
+          "index.md",
+        ]),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      const updateCalls = (mockDashboard.updateState as ReturnType<typeof vi.fn>).mock.calls;
+      const completeCall = updateCalls.find(
+        (call: Partial<ProgressState>[]) => call[0].phase === "complete",
+      );
+      expect(completeCall).toBeDefined();
+      // totalPages should be 3 (excludes index.md)
+      expect(completeCall![0].totalPages).toBe(3);
     });
   });
 });

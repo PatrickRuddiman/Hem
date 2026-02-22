@@ -1,5 +1,5 @@
 /**
- * File grouping module for hemline.
+ * File grouping module for Hem.
  *
  * Analyses discovered source files and groups them by feature vertical
  * (e.g., "user", "order") or architectural layer (e.g., controllers,

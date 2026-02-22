@@ -75,9 +75,6 @@ const AUTH_OPTIONS: AuthOption[] = [
  * First-run authentication prompt.
  *
  * Renders a 4-option interactive select menu using arrow keys + Enter.
- * Visual format matches `contracts/cli-interface.md` lines 93-111.
- *
- * Reference: plan.md lines 349, FR-018.
  */
 export function AuthPrompt({ onSelect }: AuthPromptProps): React.ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -146,8 +143,6 @@ type ApiKeyPhase = "select-provider" | "enter-key";
  * Two-step flow:
  * 1. Select a provider from a list using arrow keys + Enter.
  * 2. Type/paste the API key and press Enter to submit.
- *
- * Reference: plan.md line 351.
  */
 export function ApiKeyInput({
   providers,
@@ -259,12 +254,6 @@ export interface OAuthProviderSelectProps {
 
 /**
  * OAuth provider selection component.
- *
- * Renders a list of available OAuth providers using arrow keys + Enter.
- * Used by `handleOAuthFlow()` to let the user pick which provider to
- * authenticate with before initiating the browser-based OAuth flow.
- *
- * Reference: plan.md line 176, FR-018.
  */
 export function OAuthProviderSelect({
   providers,
@@ -327,12 +316,6 @@ export interface OAuthWaitingProps {
 
 /**
  * OAuth waiting indicator component.
- *
- * Displays a message that the user's browser has been opened (or should
- * be opened) for OAuth authentication, and that the tool is waiting for
- * the flow to complete.
- *
- * Reference: plan.md line 176.
  */
 export function OAuthWaiting({
   providerName,
@@ -396,14 +379,6 @@ function retentionAnnotation(model: FreeModelInfo): {
 
 /**
  * Free model selection component.
- *
- * Renders the list of `FreeModelInfo[]` with data security annotations:
- *   - Checkmark for zero-retention models
- *   - Warning icon for models that may train on user data
- *
- * Visual format matches `contracts/cli-interface.md` lines 113-128.
- *
- * Reference: plan.md line 350, FR-024, FR-025.
  */
 export function FreeModelPicker({
   models,
@@ -510,9 +485,25 @@ const PIPELINE_PHASES: PhaseInfo[] = [
       `${s.totalGroups} groups (${s.featureGroups} feature, ${s.layerGroups} layer)`,
   },
   {
-    key: "planning",
-    label: "planning",
-    description: (s) => `${s.totalPages} documentation pages planned`,
+    key: "exploration",
+    label: "exploration",
+    description: (s) => {
+      const total = s.explorationStatuses.length;
+      if (total === 0) return "Pending";
+      const completed = s.explorationStatuses.filter(
+        (g) => g.status === "completed",
+      ).length;
+      const failed = s.explorationStatuses.filter(
+        (g) => g.status === "failed",
+      ).length;
+      const active = s.explorationStatuses.filter(
+        (g) => g.status === "generating",
+      ).length;
+      const base = `Exploring: ${completed}/${total} groups complete`;
+      if (failed > 0) return `${base} (${failed} failed)`;
+      if (active > 0) return `${base} (${active} active)`;
+      return base;
+    },
   },
   {
     key: "generation",
@@ -526,12 +517,19 @@ const PIPELINE_PHASES: PhaseInfo[] = [
     },
   },
   {
-    key: "dedup",
-    label: "dedup",
-    description: (s) =>
-      s.dedupResult
-        ? `${s.dedupResult.duplicatesFound} duplicate concepts consolidated`
-        : "Pending",
+    key: "organization",
+    label: "organization",
+    description: () => "Reviewing and reorganizing documentation",
+  },
+  {
+    key: "crossref",
+    label: "cross-references",
+    description: () => "Adding inter-document links",
+  },
+  {
+    key: "architecture",
+    label: "architecture",
+    description: () => "Generating architecture overview",
   },
   {
     key: "indexing",
@@ -557,22 +555,18 @@ function phaseIndex(phase: ProgressState["phase"]): number {
 
 /** Props for the Header component. */
 export interface HeaderProps {
-  /** Display label for the active model (e.g., `anthropic/claude-sonnet-4`). */
+  /** Display label for the active model. */
   modelLabel: string;
 }
 
 /**
  * Header component.
- *
- * Renders `"hemline v1.0.0 · {modelLabel}"` as the first line of the dashboard.
- *
- * Reference: contracts/cli-interface.md lines 151, 176.
  */
 export function Header({ modelLabel }: HeaderProps): React.ReactElement {
   return (
     <Box marginBottom={1}>
       <Text bold>
-        hemline v1.0.0 {"\u00B7"} {modelLabel}
+        Hem v1.0.0 {"\u00B7"} {modelLabel}
       </Text>
     </Box>
   );
@@ -582,7 +576,7 @@ export function Header({ modelLabel }: HeaderProps): React.ReactElement {
 
 /** Props for the PhaseRow component. */
 export interface PhaseRowProps {
-  /** Display label shown in brackets (e.g., "discovery"). */
+  /** Display label shown in brackets. */
   label: string;
   /** Description text shown after the label. */
   description: string;
@@ -592,13 +586,6 @@ export interface PhaseRowProps {
 
 /**
  * Renders a single pipeline phase row with status indicator.
- *
- * Format: `[label]  description  status`
- *   - Spinner while active
- *   - Checkmark (✓) when done
- *   - "Pending" text when waiting
- *
- * Reference: contracts/cli-interface.md lines 153-156, 177-183.
  */
 export function PhaseRow({
   label,
@@ -637,12 +624,7 @@ export interface GroupRowProps {
 /**
  * Renders a single file group row within the generation dashboard.
  *
- *   - Spinner + "Generating..." while active
- *   - Checkmark + output path when complete
- *   - Cross (✗) on failure
- *   - Dot (·) + "Queued" when pending
- *
- * Reference: contracts/cli-interface.md lines 159-168, 189.
+ * Uses `groupId` as the display identifier and `label` as the description.
  */
 export function GroupRow({ group }: GroupRowProps): React.ReactElement {
   switch (group.status) {
@@ -654,7 +636,7 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
               <Spinner type="dots" />
             </Text>
             {" "}
-            <Text>{group.outputPath}</Text>
+            <Text>{group.groupId}</Text>
             {"  "}
             <Text dimColor>Generating...</Text>
           </Text>
@@ -666,7 +648,7 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
           <Text>
             <Text color="green">{"\u2713"}</Text>
             {" "}
-            <Text>{group.outputPath}</Text>
+            <Text>{group.groupId}</Text>
             {"  "}
             <Text dimColor>{group.label}</Text>
           </Text>
@@ -678,7 +660,7 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
           <Text>
             <Text color="red">{"\u2717"}</Text>
             {" "}
-            <Text>{group.outputPath}</Text>
+            <Text>{group.groupId}</Text>
             {"  "}
             <Text color="red">Failed</Text>
           </Text>
@@ -691,13 +673,36 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
           <Text>
             <Text dimColor>{"\u00B7"}</Text>
             {" "}
-            <Text dimColor>{group.outputPath}</Text>
+            <Text dimColor>{group.groupId}</Text>
             {"  "}
             <Text dimColor>Queued</Text>
           </Text>
         </Box>
       );
   }
+}
+
+// ── ExplorationDashboard ─────────────────────────────────────────────
+
+/** Props for the ExplorationDashboard component. */
+export interface ExplorationDashboardProps {
+  /** Per-group status entries for exploration. */
+  explorationStatuses: GroupStatus[];
+}
+
+/**
+ * Renders the exploration phase dashboard showing per-group exploration progress.
+ */
+export function ExplorationDashboard({
+  explorationStatuses,
+}: ExplorationDashboardProps): React.ReactElement {
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      {explorationStatuses.map((group) => (
+        <GroupRow key={group.groupId} group={group} />
+      ))}
+    </Box>
+  );
 }
 
 // ── GenerationDashboard ──────────────────────────────────────────────
@@ -714,11 +719,6 @@ export interface GenerationDashboardProps {
 
 /**
  * Renders the generation phase dashboard showing progress for each group.
- *
- * Displays a "{completed}/{total} complete" header followed by a
- * `GroupRow` for each group.
- *
- * Reference: contracts/cli-interface.md lines 157-168.
  */
 export function GenerationDashboard({
   groupStatuses,
@@ -728,7 +728,7 @@ export function GenerationDashboard({
   return (
     <Box flexDirection="column" marginTop={1}>
       {groupStatuses.map((group) => (
-        <GroupRow key={group.topicId} group={group} />
+        <GroupRow key={group.groupId} group={group} />
       ))}
     </Box>
   );
@@ -766,10 +766,6 @@ export function formatElapsed(startMs: number, endMs: number): string {
 
 /**
  * Renders the final summary after pipeline completion.
- *
- * Shows: total pages generated, time elapsed, warnings list.
- *
- * Reference: contracts/cli-interface.md lines 185-187.
  */
 export function Summary({
   totalPages,
@@ -819,17 +815,10 @@ export interface AppProps {
 
 /**
  * Root dashboard component.
- *
- * Holds `ProgressState` as React state and accepts an `onStateRef` prop
- * to expose a setState function to the pipeline for external updates.
- *
- * Reference: plan.md lines 343.
  */
 export function App({ initialState, onStateRef }: AppProps): React.ReactElement {
   const [state, setState] = useState<ProgressState>(initialState);
 
-  // Expose the state updater to the external pipeline via the ref callback.
-  // Use useCallback to ensure the ref is only called once.
   const setterRef = useCallback(
     (partial: Partial<ProgressState>) => {
       setState((prev) => ({ ...prev, ...partial }));
@@ -837,7 +826,6 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
     [],
   );
 
-  // Call onStateRef once with the setter so the pipeline can update state.
   React.useEffect(() => {
     onStateRef(setterRef);
   }, [onStateRef, setterRef]);
@@ -854,9 +842,7 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
         const idx = phaseIndex(phase.key);
         let status: PhaseRowProps["status"];
         if (isComplete || isError) {
-          // When complete/error, all phases up to the last active one are done
           status = idx <= currentPhaseIdx ? "done" : "pending";
-          // If the phase was never reached, keep it pending
           if (phase.key === "generation" && state.totalPages === 0 && !isComplete) {
             status = "pending";
           }
@@ -877,6 +863,12 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
           />
         );
       })}
+
+      {state.phase === "exploration" && state.explorationStatuses.length > 0 && (
+        <ExplorationDashboard
+          explorationStatuses={state.explorationStatuses}
+        />
+      )}
 
       {state.phase === "generation" && state.groupStatuses.length > 0 && (
         <GenerationDashboard
@@ -903,27 +895,15 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
 
 /**
  * Non-interactive log-style dashboard for piped output and CI environments.
- *
- * Instead of rendering an Ink React app, emits simple `console.log()` lines
- * for each phase transition and generation status change. Returns the same
- * `{ updateState, waitUntilExit }` interface so the pipeline code doesn't
- * need to change.
- *
- * Reference: plan.md line 331, FR-012.
  */
 export class LogDashboard {
-  /** Current merged state. */
   private state: ProgressState;
-
-  /** Logger function — defaults to `console.log`, injectable for testing. */
   private log: (message: string) => void;
-
-  /** When true, suppress phase transition logs (handled by index.ts verbose). */
   private verbose: boolean;
-
-  /** Track which generation groups we've already logged as started/completed/failed. */
   private loggedGroupStarts = new Set<string>();
   private loggedGroupCompletions = new Set<string>();
+  private loggedExplorationStarts = new Set<string>();
+  private loggedExplorationCompletions = new Set<string>();
 
   constructor(
     initialState: ProgressState,
@@ -935,34 +915,29 @@ export class LogDashboard {
     this.verbose = verbose;
   }
 
-  /**
-   * Apply a partial state update, emitting log lines for any phase
-   * transitions or generation status changes.
-   */
   updateState(partial: Partial<ProgressState>): void {
     const prevPhase = this.state.phase;
     const prevGroupStatuses = this.state.groupStatuses;
+    const prevExplorationStatuses = this.state.explorationStatuses;
 
-    // Merge the new state.
     this.state = { ...this.state, ...partial };
 
-    // ── Phase transition logging ──────────────────────────────────
     if (partial.phase !== undefined && partial.phase !== prevPhase) {
       this.logPhaseTransition(prevPhase);
     }
 
-    // ── Generation group status changes ───────────────────────────
     if (partial.groupStatuses !== undefined) {
       this.logGroupChanges(prevGroupStatuses);
     }
+
+    if (partial.explorationStatuses !== undefined) {
+      this.logExplorationChanges(prevExplorationStatuses);
+    }
   }
 
-  /** Emit the log line for the phase that just completed. */
   private logPhaseTransition(prevPhase: ProgressState["phase"]): void {
     const s = this.state;
 
-    // When verbose mode is active, index.ts emits richer phase logs to
-    // stderr. Skip the per-phase logs here to avoid duplicates.
     if (!this.verbose) {
       switch (prevPhase) {
         case "discovery":
@@ -978,28 +953,28 @@ export class LogDashboard {
             `[grouping] ${s.totalGroups} groups (${s.featureGroups} feature, ${s.layerGroups} layer)`,
           );
           break;
-        case "planning":
-          this.log(`[planning] ${s.totalPages} documentation pages planned`);
-          break;
-        case "dedup":
-          if (s.dedupResult) {
-            this.log(
-              `[dedup] ${s.dedupResult.duplicatesFound} duplicate concepts consolidated`,
-            );
+        case "exploration": {
+          const total = s.explorationStatuses.length;
+          const completed = s.explorationStatuses.filter(
+            (g) => g.status === "completed",
+          ).length;
+          const failed = s.explorationStatuses.filter(
+            (g) => g.status === "failed",
+          ).length;
+          if (total > 0) {
+            const base = `[exploration] ${completed}/${total} groups explored`;
+            this.log(failed > 0 ? `${base} (${failed} failed)` : base);
           }
           break;
+        }
         case "indexing":
           if (s.indexFiles.length > 0) {
             this.log(`[indexing] Generated ${s.indexFiles.join(", ")}`);
           }
           break;
-        // generation → dedup transition is handled when we see the
-        // phase change; individual group logs happen via logGroupChanges.
       }
     }
 
-    // ── Terminal phase logging ─────────────────────────────────────
-    // Always emit the final summary — nothing else produces this.
     if (s.phase === "complete" || s.phase === "error") {
       const elapsed = s.completedAt
         ? formatElapsed(s.startedAt, s.completedAt)
@@ -1009,37 +984,62 @@ export class LogDashboard {
     }
   }
 
-  /** Emit log lines for groups that started, completed, or failed since last update. */
-  private logGroupChanges(prevStatuses: GroupStatus[]): void {
+  private logGroupChanges(_prevStatuses: GroupStatus[]): void {
     for (const group of this.state.groupStatuses) {
       if (
         group.status === "generating" &&
-        !this.loggedGroupStarts.has(group.topicId)
+        !this.loggedGroupStarts.has(group.groupId)
       ) {
-        this.log(`[generation] Starting ${group.outputPath}...`);
-        this.loggedGroupStarts.add(group.topicId);
+        this.log(`[generation] Starting ${group.label}...`);
+        this.loggedGroupStarts.add(group.groupId);
       }
 
       if (
         group.status === "completed" &&
-        !this.loggedGroupCompletions.has(group.topicId)
+        !this.loggedGroupCompletions.has(group.groupId)
       ) {
-        this.log(`[generation] Completed ${group.outputPath}`);
-        this.loggedGroupCompletions.add(group.topicId);
+        this.log(`[generation] Completed ${group.label}`);
+        this.loggedGroupCompletions.add(group.groupId);
       }
 
       if (
         group.status === "failed" &&
-        !this.loggedGroupCompletions.has(group.topicId)
+        !this.loggedGroupCompletions.has(group.groupId)
       ) {
-        // Find corresponding label for the error context.
-        this.log(`[generation] Failed ${group.outputPath}: ${group.label}`);
-        this.loggedGroupCompletions.add(group.topicId);
+        this.log(`[generation] Failed ${group.label}`);
+        this.loggedGroupCompletions.add(group.groupId);
       }
     }
   }
 
-  /** Returns a resolved promise since there's nothing to clean up. */
+  private logExplorationChanges(_prevStatuses: GroupStatus[]): void {
+    for (const group of this.state.explorationStatuses) {
+      if (
+        group.status === "generating" &&
+        !this.loggedExplorationStarts.has(group.groupId)
+      ) {
+        this.log(`[exploration] Starting ${group.label}...`);
+        this.loggedExplorationStarts.add(group.groupId);
+      }
+
+      if (
+        group.status === "completed" &&
+        !this.loggedExplorationCompletions.has(group.groupId)
+      ) {
+        this.log(`[exploration] Completed ${group.label}`);
+        this.loggedExplorationCompletions.add(group.groupId);
+      }
+
+      if (
+        group.status === "failed" &&
+        !this.loggedExplorationCompletions.has(group.groupId)
+      ) {
+        this.log(`[exploration] Failed ${group.label}`);
+        this.loggedExplorationCompletions.add(group.groupId);
+      }
+    }
+  }
+
   waitUntilExit(): Promise<void> {
     return Promise.resolve();
   }
@@ -1056,26 +1056,8 @@ export interface DashboardHandle {
 /**
  * Creates the progress dashboard and returns a state updater function
  * and a `waitUntilExit` promise.
- *
- * When `process.stdout.isTTY` is true, renders the full Ink React app.
- * When output is piped or running in a CI environment (non-TTY), falls
- * back to simple `console.log()` calls for each phase transition.
- *
- * Usage:
- * ```ts
- * const { updateState, waitUntilExit } = renderDashboard(initialState);
- * updateState({ phase: "discovery", totalFiles: 47 });
- * // ...pipeline runs...
- * updateState({ phase: "complete", completedAt: Date.now() });
- * await waitUntilExit();
- * ```
- *
- * Reference: FR-012, plan.md lines 310-351.
  */
 export function renderDashboard(initialState: ProgressState, verbose?: boolean): DashboardHandle {
-  // When verbose is enabled, always use LogDashboard so log output isn't
-  // clobbered by the interactive Ink dashboard. Also use LogDashboard for
-  // non-TTY environments (piped output, CI).
   if (verbose || !process.stdout.isTTY) {
     const logDashboard = new LogDashboard(initialState, console.log, verbose ?? false);
     return {

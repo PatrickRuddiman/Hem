@@ -1,21 +1,39 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
-vi.mock("../../../src/agents/deduplication-agent.js", () => ({
-  DeduplicationAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockImplementation(async (pages: any) => pages) };
-  }),
-}));
-
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
   ArchitectureAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockResolvedValue("# Architecture\n") };
+    return { run: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }) };
   }),
 }));
 
 vi.mock("../../../src/agents/documentation-agent.js", () => ({
   DocumentationAgent: vi.fn().mockImplementation(function () {
     return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
   }),
 }));
 
@@ -278,7 +296,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
     );
     expect(warningMsg).toBeDefined();
     expect(warningMsg![0]).toContain("old-provider/removed-model");
-    expect(warningMsg![0]).toContain("npx hemline");
+    expect(warningMsg![0]).toContain("npx hem");
   });
 
   it("should trigger first-run even when user has credentials", async () => {
@@ -382,7 +400,7 @@ describe("CLI entry point — T046: auth expired during generation", () => {
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Authentication expired for anthropic");
-    expect(stderrCall![0]).toContain("npx hemline auth login");
+    expect(stderrCall![0]).toContain("npx hem auth login");
   });
 
   it("should not continue the pipeline after AuthExpiredError", async () => {
@@ -395,8 +413,6 @@ describe("CLI entry point — T046: auth expired during generation", () => {
     const result = await handleGenerate(baseOpts, deps);
 
     expect(result).toBeNull();
-    // Dedup should NOT be called (pipeline stopped)
-    expect(deps.createDedupIndex).not.toHaveBeenCalled();
     // Indexing should NOT be called
     expect(deps.generateTableOfContents).not.toHaveBeenCalled();
   });
@@ -613,8 +629,6 @@ describe("CLI entry point — T048: invalid --api-key during generation", () => 
       deps,
     );
 
-    // Dedup should NOT be called
-    expect(deps.createDedupIndex).not.toHaveBeenCalled();
     // Indexing should NOT be called
     expect(deps.generateTableOfContents).not.toHaveBeenCalled();
   });
@@ -711,19 +725,14 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.checkSourceExists).toBe("function");
     expect(typeof defaultDeps.discoverFiles).toBe("function");
     expect(typeof defaultDeps.groupFiles).toBe("function");
-    expect(typeof defaultDeps.createPlan).toBe("function");
     expect(typeof defaultDeps.createOrchestrator).toBe("function");
     expect(typeof defaultDeps.generateDocumentation).toBe("function");
     expect(typeof defaultDeps.renderDashboard).toBe("function");
-    expect(typeof defaultDeps.createDedupIndex).toBe("function");
-    expect(typeof defaultDeps.embedSections).toBe("function");
-    expect(typeof defaultDeps.findDuplicates).toBe("function");
-    expect(typeof defaultDeps.cleanupIndex).toBe("function");
     expect(typeof defaultDeps.generateTableOfContents).toBe("function");
     expect(typeof defaultDeps.writeTableOfContents).toBe("function");
     expect(typeof defaultDeps.writeArchitectureOverview).toBe("function");
-    expect(typeof defaultDeps.generateTopicIndex).toBe("function");
-    expect(typeof defaultDeps.writeTopicIndex).toBe("function");
+    expect(typeof defaultDeps.scanDocFiles).toBe("function");
+    expect(typeof defaultDeps.ensureDestinationDir).toBe("function");
   });
 });
 
@@ -784,7 +793,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Check your internet connection");
-    expect(stderrCall![0]).toContain("npx hemline auth login");
+    expect(stderrCall![0]).toContain("npx hem auth login");
   });
 
   it("should not proceed to discovery phase after ZenCatalogError", async () => {
@@ -802,7 +811,6 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
 
     expect(deps.discoverFiles).not.toHaveBeenCalled();
     expect(deps.groupFiles).not.toHaveBeenCalled();
-    expect(deps.createPlan).not.toHaveBeenCalled();
     expect(deps.createOrchestrator).not.toHaveBeenCalled();
     expect(deps.generateDocumentation).not.toHaveBeenCalled();
   });

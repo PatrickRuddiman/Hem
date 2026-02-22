@@ -1,36 +1,39 @@
 #!/usr/bin/env node
 
 /**
- * CLI entry point for hemline.
+ * CLI entry point for Hem.
  *
  * Configures Commander.js with all options, the `auth` subcommand, and
  * dispatches to either auth handling or the main generation pipeline.
  *
- * Implements the full startup sequence (T017) and pipeline wiring (T025):
+ * Pipeline (v2):
  *   1. Parse CLI args
- *   2. If auth subcommand → dispatch and exit
- *   3. If --api-key without --model → exit with error
+ *   2. If auth subcommand -> dispatch and exit
+ *   3. If --api-key without --model -> exit with error
  *   4. Load preferences
- *   5. If --model flag → override preferences
+ *   5. If --model flag -> override preferences
  *   6. Start OpenCode server via createOpencode()
- *   7. If --api-key → inject via injectApiKey()
+ *   7. If --api-key -> inject via injectApiKey()
  *   8. detectAuthState()
- *   9. If no credentials and no model override → handleFirstRun()
- *  10. Pipeline: discovery → grouping → planning → generation → dedup → indexing → complete
+ *   9. If no credentials and no model override -> handleFirstRun()
+ *  10. Pipeline: discovery -> grouping -> exploration -> generation
+ *      -> organization -> crossref -> architecture -> TOC -> complete
  *
- * Reference: FR-001, FR-022a, contracts/cli-interface.md lines 7-33, 36-41,
- *            193-215, plan.md lines 93-134, 141-152.
+ * Reference: FR-001, FR-022a.
  */
 
 import { Command } from "commander";
 import { createRequire } from "node:module";
-import { resolve, basename } from "node:path";
-import { access } from "node:fs/promises";
+import { resolve, join } from "node:path";
+import { realpathSync } from "node:fs";
+import { access, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import type {
   CLIOptions,
   ModelSelection,
-  DocumentationPage,
+  GenerationResult,
   ProgressState,
+  ExplorationFindings,
 } from "./types.js";
 import {
   loadPreferences,
@@ -49,31 +52,31 @@ import {
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
-import { discoverFiles } from "./discovery.js";
+import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
 import { GroupingAgent } from "./agents/grouping-agent.js";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ArchitectureAgent } from "./agents/architecture-agent.js";
-import { DeduplicationAgent } from "./agents/deduplication-agent.js";
-import { createPlan } from "./planner.js";
+import { IndexAgent } from "./agents/index-agent.js";
+import { OrganizationAgent } from "./agents/organization-agent.js";
+import { CrossRefAgent } from "./agents/crossref-agent.js";
+import { ExplorationAgent } from "./agents/exploration-agent.js";
+import { createSessionTracker } from "./session.js";
 import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
+import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
 import { renderDashboard } from "./progress.js";
 import {
-  createDedupIndex,
-  embedSections,
-  findDuplicates,
-  cleanupIndex,
-} from "./dedup.js";
-import type { DedupIndex, DuplicateCluster } from "./dedup.js";
-import {
   generateTableOfContents,
+  generateTocLinkList,
+  replaceTocPlaceholder,
   writeTableOfContents,
   writeArchitectureOverview,
-  generateTopicIndex,
-  writeTopicIndex,
+  scanDocFiles,
+  ensureDestinationDir,
+  removeEmptyDirs,
 } from "./output.js";
 
 // ── Version ────────────────────────────────────────────────────────────
@@ -97,25 +100,20 @@ export interface Dependencies {
   handleAuthLogin: typeof handleAuthLogin;
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
-  /** Validate that a stored model is still available. */
   validateStoredModel: typeof validateStoredModel;
-  /** Check whether a source directory exists. Throws if it doesn't. */
   checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
+  detectProjectName: typeof detectProjectName;
   groupFiles: typeof groupFiles;
-  createPlan: typeof createPlan;
   createOrchestrator: typeof createOrchestrator;
   generateDocumentation: typeof generateDocumentation;
   renderDashboard: (initialState: ProgressState, verbose?: boolean) => ReturnType<typeof renderDashboard>;
-  createDedupIndex: typeof createDedupIndex;
-  embedSections: typeof embedSections;
-  findDuplicates: typeof findDuplicates;
-  cleanupIndex: typeof cleanupIndex;
   generateTableOfContents: typeof generateTableOfContents;
   writeTableOfContents: typeof writeTableOfContents;
   writeArchitectureOverview: typeof writeArchitectureOverview;
-  generateTopicIndex: typeof generateTopicIndex;
-  writeTopicIndex: typeof writeTopicIndex;
+  scanDocFiles: typeof scanDocFiles;
+  ensureDestinationDir: typeof ensureDestinationDir;
+  removeEmptyDirs: typeof removeEmptyDirs;
 }
 
 /** Default (production) dependency bag. */
@@ -132,20 +130,17 @@ export const defaultDeps: Dependencies = {
   validateStoredModel,
   checkSourceExists: (path: string) => access(path),
   discoverFiles,
+  detectProjectName,
   groupFiles,
-  createPlan,
   createOrchestrator,
   generateDocumentation,
   renderDashboard,
-  createDedupIndex,
-  embedSections,
-  findDuplicates,
-  cleanupIndex,
   generateTableOfContents,
   writeTableOfContents,
   writeArchitectureOverview,
-  generateTopicIndex,
-  writeTopicIndex,
+  scanDocFiles,
+  ensureDestinationDir,
+  removeEmptyDirs,
 };
 
 // ── Handlers ───────────────────────────────────────────────────────────
@@ -153,22 +148,30 @@ export const defaultDeps: Dependencies = {
 /**
  * Handle the default generate command.
  *
- * Implements the full startup sequence and pipeline:
- *   1. Parse CLI flags into `CLIOptions`, validate constraints.
- *   2. Load preferences via `loadPreferences()`.
- *   3. If `--model` flag provided, use it (override preferences).
- *   4. Start OpenCode server via `createOpencode()`.
- *   5. If `--api-key` provided, inject it via `injectApiKey()`.
- *   6. Call `detectAuthState(client)`.
- *   7. If no credentials and no model override → call `handleFirstRun(client)`.
- *      If returns null → exit with code 0.
- *   8. Resolve source/destination paths to absolute.
- *   9. Start Ink dashboard via `renderDashboard()`.
- *  10. Discovery → Grouping → Planning → Generation → Complete.
+ * Implements the full startup sequence and v2 pipeline:
+ *   1. Parse CLI flags, validate constraints.
+ *   2. Load preferences.
+ *   3. Resolve model.
+ *   4. Start OpenCode server for auth.
+ *   5. Inject API key if provided.
+ *   6. Detect auth state.
+ *   7. First-run flow if needed.
+ *   8. Resolve absolute paths.
+ *   9. Start Ink dashboard.
+ *  10. Pipeline:
+ *      a. Discovery
+ *      b. Start orchestrator
+ *      c. Grouping (LLM + heuristic fallback)
+ *      d. Exploration (parallel)
+ *      e. Documentation (parallel — agents write files directly)
+ *      f. Organization (post-processing)
+ *      g. Cross-references (post-processing)
+ *      h. Architecture overview (post-processing)
+ *      i. TOC generation (programmatic, scans disk)
  *  11. Exit with appropriate exit code.
  *
- * @param opts — Parsed CLI flags from Commander.
- * @param deps — Injectable dependencies (defaults to production implementations).
+ * @param opts - Parsed CLI flags from Commander.
+ * @param deps - Injectable dependencies.
  * @returns The resolved `CLIOptions`, or `null` if the user exited early.
  */
 export async function handleGenerate(
@@ -179,6 +182,7 @@ export async function handleGenerate(
     concurrency: number;
     model?: string;
     apiKey?: string;
+    name?: string;
     verbose?: boolean;
   },
   deps: Dependencies = defaultDeps,
@@ -187,7 +191,7 @@ export async function handleGenerate(
   if (opts.apiKey && !opts.model) {
     process.stderr.write(
       "--api-key requires --model to specify which provider to use.\n" +
-        "  Example: npx hemline --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx\n",
+        "  Example: npx hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx\n",
     );
     process.exitCode = 2;
     return null;
@@ -200,6 +204,7 @@ export async function handleGenerate(
     concurrency: opts.concurrency,
     model: opts.model,
     apiKey: opts.apiKey,
+    name: opts.name,
     verbose: opts.verbose ?? false,
     command: "generate",
     authAction: undefined,
@@ -213,7 +218,6 @@ export async function handleGenerate(
   let resolvedModel: ModelSelection | undefined;
   let modelFromPreferences = false;
   if (cliOptions.model) {
-    // --model flag provided: parse "provider/model" into a ModelSelection.
     const slashIndex = cliOptions.model.indexOf("/");
     if (slashIndex > 0) {
       resolvedModel = {
@@ -221,7 +225,6 @@ export async function handleGenerate(
         modelID: cliOptions.model.slice(slashIndex + 1),
       };
     } else {
-      // Treat whole string as model ID with unknown provider.
       resolvedModel = { providerID: cliOptions.model, modelID: "default" };
     }
   } else if (preferences?.model) {
@@ -230,8 +233,6 @@ export async function handleGenerate(
   }
 
   // ── Step 4: Start OpenCode server ──────────────────────────────────
-  // The auth server is only needed for steps 5-7. We close it before the
-  // pipeline starts so that createOrchestrator() can start its own server.
   const authPort = await deps.findFreePort();
   const { client, server } = await deps.createOpencode({ port: authPort });
   trackServer(() => server.close());
@@ -245,7 +246,6 @@ export async function handleGenerate(
     // ── Step 6: Detect auth state ──────────────────────────────────────
     const authState = await deps.detectAuthState(client as any);
 
-    // Verbose: log auth state
     if (cliOptions.verbose) {
       const providers = authState.connectedProviders.length > 0
         ? authState.connectedProviders.map(
@@ -257,9 +257,6 @@ export async function handleGenerate(
     }
 
     // ── T045: Edge case — stored model no longer available ─────────────
-    // If the resolved model came from preferences (not --model flag),
-    // validate it against available providers. If invalid, warn the user
-    // and clear the resolved model so the first-run prompt is triggered.
     if (modelFromPreferences && resolvedModel && preferences) {
       const isValid = await deps.validateStoredModel(client as any, preferences);
       if (!isValid) {
@@ -272,16 +269,12 @@ export async function handleGenerate(
     }
 
     // ── Step 7: First-run flow if needed ───────────────────────────────
-    // Trigger the first-run prompt if:
-    //   (a) No credentials and no resolved model (standard first-run), OR
-    //   (b) The stored model was invalidated (T045 — fall back to re-select)
     if ((!authState.hasCredentials && !resolvedModel) ||
         (modelFromPreferences && !resolvedModel)) {
       let firstRunResult: ModelSelection | null;
       try {
         firstRunResult = await deps.handleFirstRun(client as any);
       } catch (firstRunError: unknown) {
-        // T047: Zen catalog unreachable — show clear message and exit.
         if (firstRunError instanceof ZenCatalogError) {
           process.stderr.write(firstRunError.message);
         } else {
@@ -294,19 +287,16 @@ export async function handleGenerate(
         return null;
       }
       if (firstRunResult === null) {
-        // User chose "exit" — clean shutdown.
         process.exitCode = 0;
         return null;
       }
       resolvedModel = firstRunResult;
     }
   } finally {
-    // Close the auth server to free resources for the generation server.
     server.close();
     untrackServer();
   }
 
-  // Verbose: always log resolved model after auth
   if (cliOptions.verbose) {
     if (resolvedModel) {
       const modelDesc =
@@ -322,7 +312,9 @@ export async function handleGenerate(
   // ── Step 8: Resolve absolute paths ─────────────────────────────────
   const absoluteSource = resolve(cliOptions.source);
   const absoluteDestination = resolve(cliOptions.destination);
-  const projectName = basename(absoluteSource);
+  const projectName = cliOptions.name ?? await deps.detectProjectName(absoluteSource);
+  // Propagate resolved name so downstream code (orchestrator) never re-derives it.
+  cliOptions.name = projectName;
 
   // ── T043: Edge case — source directory doesn't exist ─────────────
   try {
@@ -335,7 +327,6 @@ export async function handleGenerate(
     return null;
   }
 
-  // Build model label for dashboard display
   const modelLabel = resolvedModel
     ? `${resolvedModel.providerID}/${resolvedModel.modelID}`
     : "default";
@@ -352,7 +343,7 @@ export async function handleGenerate(
     layerGroups: 0,
     totalPages: 0,
     groupStatuses: [],
-    dedupResult: undefined,
+    explorationStatuses: [],
     indexFiles: [],
     completedSessions: 0,
     failedSessions: 0,
@@ -373,7 +364,6 @@ export async function handleGenerate(
     const textFiles = allFiles.filter((f) => !f.isBinary);
     const binaryCount = allFiles.length - textFiles.length;
 
-    // T042: Edge case — no non-binary files found.
     if (textFiles.length === 0) {
       process.stderr.write(
         `No files found matching pattern "${cliOptions.files}" in ${absoluteSource}\n` +
@@ -395,10 +385,7 @@ export async function handleGenerate(
     });
 
     // ── Step 10b: Start orchestrator ─────────────────────────────────────
-    // Start the generation server early so we can use it for LLM-assisted
-    // grouping as well as documentation generation.
     if (!resolvedModel) {
-      // Should not happen at this point, but guard defensively.
       resolvedModel = { providerID: "opencode", modelID: "default" };
     }
 
@@ -409,7 +396,6 @@ export async function handleGenerate(
         { destinationPath: absoluteDestination },
       );
     } catch (orchError: unknown) {
-      // T044: Edge case — OpenCode server fails to start.
       const errorMessage =
         orchError instanceof Error ? orchError.message : String(orchError);
       process.stderr.write(errorMessage + "\n");
@@ -421,13 +407,17 @@ export async function handleGenerate(
     // ── Step 10c: Grouping phase (LLM with heuristic fallback) ─────────
     const verboseLog = cliOptions.verbose
       ? (msg: string) => {
-          const ts = new Date().toISOString().slice(11, 23); // HH:mm:ss.SSS
+          const ts = new Date().toISOString().slice(11, 23);
           process.stderr.write(`[${ts}] ${msg}\n`);
         }
       : undefined;
 
-    const agent = new GroupingAgent(orchestrator.client as any, projectName);
-    let groups = await agent.run(textFiles, verboseLog);
+    const tracker = createSessionTracker(orchestrator.client as any, {
+      verbose: verboseLog,
+    });
+
+    const groupingAgent = new GroupingAgent(orchestrator.client as any, projectName, tracker);
+    let groups = await groupingAgent.run(textFiles, verboseLog);
     if (!groups) {
       if (cliOptions.verbose) {
         verboseLog!(`[grouping] LLM grouping unavailable, using heuristic fallback`);
@@ -442,160 +432,250 @@ export async function handleGenerate(
       process.stderr.write(`[grouping] ${groups.length} groups (${featureGroups} feature, ${layerGroups} layer)\n`);
     }
 
-    updateState({
-      phase: "planning",
-      totalGroups: groups.length,
-      featureGroups,
-      layerGroups,
-    });
-
-    // ── Step 10d: Planning phase ───────────────────────────────────────
-    const plan = deps.createPlan(groups, projectName);
-
-    if (cliOptions.verbose) {
-      process.stderr.write(`[planning] ${plan.groups.length} documentation pages planned\n`);
-    }
+    // Ensure destination directory exists before agents write to it
+    await deps.ensureDestinationDir(absoluteDestination);
 
     updateState({
       phase: "generation",
-      totalPages: plan.groups.length,
-      groupStatuses: plan.groups.map((topic) => ({
-        topicId: topic.id,
-        outputPath: topic.outputPath,
-        label: topic.title,
+      totalGroups: groups.length,
+      featureGroups,
+      layerGroups,
+      totalPages: groups.length,
+      groupStatuses: groups.map((group) => ({
+        groupId: group.id,
+        label: group.label,
         status: "queued" as const,
       })),
     });
 
-    let pages: DocumentationPage[];
+    // ── Step 10d+e: Exploration + Documentation phases ──────────────────
+    let results: GenerationResult[];
+    let explorationFindings: ExplorationFindings[] = [];
     try {
-      const docAgent = new DocumentationAgent(orchestrator.client as any);
-      pages = await deps.generateDocumentation(
+      const docAgent = new DocumentationAgent(orchestrator.client as any, tracker);
+      const exploreAgent = new ExplorationAgent(orchestrator.client as any, tracker);
+      const genResult = await deps.generateDocumentation(
         docAgent,
-        plan,
+        groups,
         cliOptions,
         (partial) => updateState(partial),
+        exploreAgent,
       );
+      results = genResult.results;
+      explorationFindings = genResult.explorationFindings;
 
-      // ── Step 10e: Dedup phase ──────────────────────────────────────────
-      // Post-generation deduplication pass: detect duplicated concepts across
-      // pages and consolidate with cross-reference links. This is a P2 quality
-      // enhancement — if it fails, we log a warning and continue (docs are
-      // still usable without dedup).
+      // Collect all doc files from disk (not from agent results, which may
+      // under-report when sessions time out but still write files).
+      let allDocFiles = await deps.scanDocFiles(absoluteDestination);
+      allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
+
+      // ── Step 10f: Organization phase ──────────────────────────────────
       try {
-        updateState({ phase: "dedup" });
+        updateState({ phase: "organization" });
 
-        const dedupIndex = await deps.createDedupIndex();
+        const orgAgent = new OrganizationAgent(orchestrator.client as any, tracker);
+        await orgAgent.run(
+          {
+            projectName,
+            destinationPath: absoluteDestination,
+            allDocFiles,
+          },
+          verboseLog,
+        );
+
+        // Re-scan disk to discover what files exist after organization
+        allDocFiles = await deps.scanDocFiles(absoluteDestination);
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
+      } catch (orgError: unknown) {
+        if (orgError instanceof AuthExpiredError) {
+          throw orgError;
+        }
+        const orgMessage =
+          orgError instanceof Error ? orgError.message : String(orgError);
+        updateState({
+          warnings: [`Organization phase failed: ${orgMessage}`],
+        });
+      }
+
+      // ── Step 10g: Cross-references phase ──────────────────────────────
+      try {
+        updateState({ phase: "crossref" });
+
+        const xrefAgent = new CrossRefAgent(orchestrator.client as any, tracker);
+        await xrefAgent.run(
+          {
+            projectName,
+            destinationPath: absoluteDestination,
+            allDocFiles,
+          },
+          verboseLog,
+        );
+
+        // Re-scan disk to discover what files exist after cross-referencing
+        allDocFiles = await deps.scanDocFiles(absoluteDestination);
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
+      } catch (xrefError: unknown) {
+        if (xrefError instanceof AuthExpiredError) {
+          throw xrefError;
+        }
+        const xrefMessage =
+          xrefError instanceof Error ? xrefError.message : String(xrefError);
+        updateState({
+          warnings: [`Cross-reference phase failed: ${xrefMessage}`],
+        });
+      }
+
+      // ── Step 10h: Architecture overview ────────────────────────────────
+      try {
+        updateState({ phase: "architecture" });
+
+        const archAgent = new ArchitectureAgent(orchestrator.client as any, tracker);
+        await archAgent.run(
+          {
+            projectName,
+            sourceRoot: resolve(cliOptions.source),
+            destinationPath: absoluteDestination,
+            allFindings: explorationFindings,
+            allGroupSummaries: groups.map((group) => ({
+              id: group.id,
+              label: group.label,
+              files: group.files.map((f) => f.path),
+            })),
+            allDocFiles,
+          },
+          verboseLog,
+        );
+
+        // Re-scan disk to discover what files exist after architecture overview
+        allDocFiles = await deps.scanDocFiles(absoluteDestination);
+        allDocFiles = allDocFiles.filter(f => f !== "index.md");
+      } catch (archErr: unknown) {
+        if (archErr instanceof AuthExpiredError) {
+          throw archErr;
+        }
+        const msg =
+          archErr instanceof Error ? archErr.message : String(archErr);
+        updateState({
+          warnings: [`Architecture overview generation failed: ${msg}`],
+        });
+      }
+
+      // ── Step 10i: Index page generation (AI-generated + procedural TOC) ──
+      {
+        updateState({ phase: "indexing" });
+        const indexFiles: string[] = [];
 
         try {
-          if (cliOptions.verbose) {
-            const sectionCount = pages.reduce((sum, p) => sum + p.sections.length, 0);
-            process.stderr.write(`[dedup] Embedding ${sectionCount} sections...\n`);
-          }
+          // Scan actual files on disk for the TOC link list
+          const diskFiles = await deps.scanDocFiles(absoluteDestination);
 
-          await deps.embedSections(dedupIndex, pages);
-          const duplicates = await deps.findDuplicates(dedupIndex, pages);
+          let indexWritten = false;
 
-          if (cliOptions.verbose) {
-            process.stderr.write(`[dedup] Found ${duplicates.length} duplicate clusters\n`);
-          }
-
-          if (duplicates.length > 0) {
-            const dedupAgent = new DeduplicationAgent(orchestrator.client as any);
-            pages = await dedupAgent.run(
-              pages,
-              duplicates,
-              absoluteDestination,
+          // Try AI-generated index.md with <!-- TOC --> placeholder
+          try {
+            const indexAgent = new IndexAgent(orchestrator.client as any, tracker);
+            await indexAgent.run(
+              {
+                projectName,
+                destinationPath: absoluteDestination,
+                allDocFiles,
+                allFindings: explorationFindings,
+                allGroupSummaries: groups.map((group) => ({
+                  id: group.id,
+                  label: group.label,
+                  files: group.files.map((f) => f.path),
+                })),
+              },
               verboseLog,
             );
+
+            // Read back what the agent wrote
+            const indexPath = join(absoluteDestination, "index.md");
+            const agentContent = await readFile(indexPath, "utf-8");
+
+            // Replace <!-- TOC --> placeholder with procedural link list
+            const tocLinkList = generateTocLinkList(projectName, diskFiles);
+            const finalContent = replaceTocPlaceholder(agentContent, tocLinkList);
+            await deps.writeTableOfContents(absoluteDestination, finalContent);
+            indexWritten = true;
+          } catch (agentErr: unknown) {
+            if (agentErr instanceof AuthExpiredError) {
+              throw agentErr;
+            }
+            const msg =
+              agentErr instanceof Error ? agentErr.message : String(agentErr);
+            if (verboseLog) {
+              verboseLog(`[index-agent] Failed, falling back to procedural TOC: ${msg}`);
+            }
+            updateState({
+              warnings: [`Index page agent failed (using fallback): ${msg}`],
+            });
           }
 
+          // Fallback: procedural TOC generation
+          if (!indexWritten) {
+            const tocContent = deps.generateTableOfContents(projectName, diskFiles);
+            await deps.writeTableOfContents(absoluteDestination, tocContent);
+          }
+
+          indexFiles.push("index.md");
+        } catch (tocErr: unknown) {
+          if (tocErr instanceof AuthExpiredError) {
+            throw tocErr;
+          }
+          const msg =
+            tocErr instanceof Error ? tocErr.message : String(tocErr);
           updateState({
-            dedupResult: { duplicatesFound: duplicates.length },
+            warnings: [`Table of contents generation failed: ${msg}`],
           });
-        } finally {
-          await deps.cleanupIndex(dedupIndex.tempDir);
         }
-      } catch (dedupError: unknown) {
-        // Dedup is best-effort — log a warning but don't fail the run.
-        const dedupMessage =
-          dedupError instanceof Error
-            ? dedupError.message
-            : String(dedupError);
-        updateState({
-          dedupResult: { duplicatesFound: 0 },
-          warnings: [`Dedup phase failed: ${dedupMessage}`],
-        });
+
+        if (indexFiles.length > 0) {
+          updateState({ indexFiles });
+        }
       }
 
-      // ── Step 10f: Indexing phase ──────────────────────────────────────
-      // Generate structural navigation documents: index.md, architecture.md,
-      // topic-index.md. These tie all generated pages into a coherent hierarchy.
-      // If indexing fails, log a warning but still report success for the
-      // documentation pages that were generated.
-      try {
-        updateState({ phase: "indexing" });
-
-        // Table of contents
-        const tocContent = deps.generateTableOfContents(plan, pages);
-        await deps.writeTableOfContents(absoluteDestination, tocContent);
-
-        // Architecture overview (requires LLM session via orchestrator client)
-        const archAgent = new ArchitectureAgent(orchestrator.client as any);
-        const archContent = await archAgent.run(plan, pages, verboseLog);
-        await deps.writeArchitectureOverview(absoluteDestination, archContent);
-
-        // Topic index
-        const topicContent = deps.generateTopicIndex(pages);
-        await deps.writeTopicIndex(absoluteDestination, topicContent);
-
-        updateState({
-          indexFiles: ["index.md", "architecture.md", "topic-index.md"],
-        });
-      } catch (indexError: unknown) {
-        // Indexing is best-effort — log a warning but don't fail the run.
-        const indexMessage =
-          indexError instanceof Error
-            ? indexError.message
-            : String(indexError);
-        updateState({
-          warnings: [`Indexing phase failed: ${indexMessage}`],
-        });
-      }
+      // ── Step 10j: Remove empty directories left behind by agents ─────
+      await deps.removeEmptyDirs(absoluteDestination);
     } finally {
+      tracker.stop();
       await orchestrator.shutdown();
     }
 
-    // ── Step 10g: Complete phase ───────────────────────────────────────
+    // ── Step 10k: Complete phase ──────────────────────────────────────
+    // Final disk scan to get the actual page count (includes all agent output).
+    // This runs AFTER orchestrator shutdown — it's just a filesystem call.
+    const finalDocFiles = await deps.scanDocFiles(absoluteDestination);
+    const totalPages = finalDocFiles.filter(
+      (f) => f !== "index.md",
+    ).length;
+
     const completedAt = Date.now();
-    const failedPages = pages.filter((p) => p.status === "failed");
-    const warnings = failedPages.map(
-      (p) => `Failed to generate: ${p.outputPath}${p.error ? ` (${p.error})` : ""}`,
+    const failedResults = results.filter((r) => r.status === "failed");
+    const warnings = failedResults.map(
+      (r) => `Failed to generate: ${r.groupId}${r.error ? ` (${r.error})` : ""}`,
     );
 
     updateState({
       phase: "complete",
       completedAt,
-      completedSessions: pages.length - failedPages.length,
-      failedSessions: failedPages.length,
+      totalPages,
+      completedSessions: results.length - failedResults.length,
+      failedSessions: failedResults.length,
       warnings,
     });
 
-    // Wait for Ink to finish rendering
     await waitUntilExit();
 
     // ── Step 11: Set exit code ─────────────────────────────────────────
-    const exitCode = getExitCode(pages);
+    const exitCode = getExitCode(results);
     if (exitCode !== 0) {
       process.exitCode = exitCode;
     }
 
     return cliOptions;
   } catch (pipelineError: unknown) {
-    // T048: Invalid API key — when --api-key was provided and the pipeline
-    // fails with an auth error, produce the API-key-specific message.
     if (pipelineError instanceof AuthExpiredError && cliOptions.apiKey) {
-      // Extract the provider ID from the model string (everything before "/").
       const providerID = cliOptions.model
         ? cliOptions.model.split("/")[0]!
         : pipelineError.providerName;
@@ -606,7 +686,6 @@ export async function handleGenerate(
       return null;
     }
 
-    // T046: Auth expiry — show a clear, actionable message to stderr.
     if (pipelineError instanceof AuthExpiredError) {
       process.stderr.write(pipelineError.message);
       process.exitCode = 2;
@@ -614,7 +693,6 @@ export async function handleGenerate(
       return null;
     }
 
-    // Fatal pipeline error — update dashboard to error state and exit with code 2.
     const completedAt = Date.now();
     const errorMessage =
       pipelineError instanceof Error
@@ -635,25 +713,12 @@ export async function handleGenerate(
 
 /**
  * Handle the `auth` subcommand.
- *
- * Validates the action argument, starts the OpenCode server, and dispatches
- * to the appropriate auth handler:
- *   - `login`  → `handleAuthLogin(client)` — interactive auth flow
- *   - `list`   → `handleAuthList(client)` — show connected providers
- *   - `logout` → `handleAuthLogout(client, target?)` — remove credentials
- *   - (none)   → defaults to `login`
- *
- * @param action — The auth action: "login", "list", "logout", or undefined.
- * @param target — Optional provider ID for `logout <id>`.
- * @param deps — Injectable dependencies (defaults to production implementations).
- * @returns The parsed `CLIOptions`, or `null` on validation error.
  */
 export async function handleAuth(
   action: string | undefined,
   target: string | undefined,
   deps: Dependencies = defaultDeps,
 ): Promise<CLIOptions | null> {
-  // Validate the action argument.
   const validActions = ["login", "list", "logout"];
   if (action && !validActions.includes(action)) {
     process.stderr.write(
@@ -667,22 +732,21 @@ export async function handleAuth(
     source: "./src",
     destination: "./docs",
     files: "**/*",
-    concurrency: 5,
+    concurrency: computeMaxConcurrency(),
     model: undefined,
     apiKey: undefined,
+    name: undefined,
     verbose: false,
     command: "auth",
     authAction: (action as CLIOptions["authAction"]) ?? undefined,
     authTarget: target,
   };
 
-  // Start the OpenCode server for auth operations.
   const authPort = await deps.findFreePort();
   const { client, server } = await deps.createOpencode({ port: authPort });
   trackServer(() => server.close());
 
   try {
-    // Dispatch to the appropriate auth handler.
     const resolvedAction = cliOptions.authAction ?? "login";
 
     switch (resolvedAction) {
@@ -708,16 +772,12 @@ export async function handleAuth(
 
 /**
  * Build and return a configured Commander program.
- * Exported for testing — allows tests to call `buildProgram().parseAsync()`
- * without side effects from module-level parsing.
- *
- * @param deps — Injectable dependencies (defaults to production implementations).
  */
 export function buildProgram(deps: Dependencies = defaultDeps): Command {
   const prog = new Command();
 
   prog
-    .name("hemline")
+    .name("hem")
     .description(
       "AI-powered documentation generator. Scans your source code and produces a complete, cross-referenced documentation site.",
     )
@@ -739,15 +799,22 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     )
     .option(
       "-c, --concurrency <n>",
-      "Maximum parallel documentation sessions",
+      "Maximum parallel documentation sessions (auto-detected from system resources if omitted)",
       (v: string) => {
         const n = parseInt(v, 10);
         if (Number.isNaN(n) || n < 1) {
           throw new Error("concurrency must be a positive integer");
         }
-        return n;
+        const effective = computeMaxConcurrency(n);
+        if (effective < n) {
+          process.stderr.write(
+            `Warning: requested concurrency ${n} exceeds resource limit. ` +
+            `Clamping to ${effective} (${describeResourceLimits(n)}).\n`,
+          );
+        }
+        return effective;
       },
-      5,
+      computeMaxConcurrency(),
     )
     .option(
       "-m, --model <id>",
@@ -756,6 +823,10 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     .option(
       "-k, --api-key <key>",
       "API key for the provider specified in --model. Bypasses OAuth and interactive prompts.",
+    )
+    .option(
+      "-n, --name <name>",
+      "Project name (used in page titles and headings). Auto-detected from package.json / Cargo.toml / etc. if omitted.",
     )
     .option(
       "-v, --verbose",
@@ -780,13 +851,17 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
 
 // ── Parse & run ────────────────────────────────────────────────────────
 
-// Run the CLI when this module is the entry point.
-// Use import.meta.url to detect direct invocation.
-const scriptUrl = new URL(import.meta.url).pathname;
+const scriptPath = fileURLToPath(import.meta.url);
 const isDirectRun =
   process.argv[1] !== undefined &&
-  (scriptUrl === process.argv[1] ||
-    scriptUrl === new URL(`file://${process.argv[1]}`).pathname);
+  (() => {
+    try {
+      return realpathSync(process.argv[1]!) === scriptPath;
+    } catch {
+      // Fallback for broken symlinks or permission errors
+      return process.argv[1] === scriptPath;
+    }
+  })();
 
 if (isDirectRun) {
   const prog = buildProgram();

@@ -1,4 +1,42 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+
+// ── Agent module mocks (must be at module level) ────────────────────────
+vi.mock("../../../src/agents/architecture-agent.js", () => ({
+  ArchitectureAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/documentation-agent.js", () => ({
+  DocumentationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
+  }),
+}));
+
 import { buildProgram } from "../../../src/index.js";
 import { createMockDeps } from "./_helpers.js";
 
@@ -35,7 +73,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "hemline"]);
+    await prog.parseAsync(["node", "hem"]);
 
     // Should run the pipeline
     expect(deps.discoverFiles).toHaveBeenCalledTimes(1);
@@ -48,7 +86,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
     await prog.parseAsync([
       "node",
-      "hemline",
+      "Hem",
       "-s",
       "./lib",
       "-d",
@@ -69,7 +107,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "hemline", "auth", "login"]);
+    await prog.parseAsync(["node", "hem", "auth", "login"]);
 
     expect(deps.handleAuthLogin).toHaveBeenCalledTimes(1);
   });
@@ -78,7 +116,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "hemline", "auth", "list"]);
+    await prog.parseAsync(["node", "hem", "auth", "list"]);
 
     expect(deps.handleAuthList).toHaveBeenCalledTimes(1);
   });
@@ -89,7 +127,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
     await prog.parseAsync([
       "node",
-      "hemline",
+      "Hem",
       "auth",
       "logout",
       "anthropic",
@@ -105,7 +143,7 @@ describe("CLI entry point — parseAsync integration", () => {
     const deps = createMockDeps();
     const prog = buildProgram(deps);
     prog.exitOverride();
-    await prog.parseAsync(["node", "hemline", "--api-key", "sk-test"]);
+    await prog.parseAsync(["node", "hem", "--api-key", "sk-test"]);
 
     expect(process.exitCode).toBe(2);
     expect(stderrSpy).toHaveBeenCalled();
@@ -121,7 +159,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
     await prog.parseAsync([
       "node",
-      "hemline",
+      "Hem",
       "--model",
       "anthropic/claude-sonnet-4",
       "--api-key",
@@ -139,7 +177,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
 
     await expect(
-      prog.parseAsync(["node", "hemline", "-c", "abc"]),
+      prog.parseAsync(["node", "hem", "-c", "abc"]),
     ).rejects.toThrow();
   });
 
@@ -149,7 +187,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
 
     await expect(
-      prog.parseAsync(["node", "hemline", "-c", "0"]),
+      prog.parseAsync(["node", "hem", "-c", "0"]),
     ).rejects.toThrow();
   });
 
@@ -159,7 +197,7 @@ describe("CLI entry point — parseAsync integration", () => {
     prog.exitOverride();
 
     await expect(
-      prog.parseAsync(["node", "hemline", "-c", "-1"]),
+      prog.parseAsync(["node", "hem", "-c", "-1"]),
     ).rejects.toThrow();
   });
 });

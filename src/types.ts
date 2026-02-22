@@ -1,6 +1,6 @@
 /**
- * Shared type definitions for hemline.
- * All interfaces mirror the data model in specs/001-hemline-cli/data-model.md.
+ * Shared type definitions for Hem.
+ * All interfaces mirror the data model in specs/001-hem-cli/data-model.md.
  */
 
 // ── Auth ────────────────────────────────────────────────────────────────
@@ -35,7 +35,7 @@ export interface ModelSelection {
   modelID: string;
 }
 
-/** Persisted user preferences stored in `~/.config/hemline/preferences.json`. */
+/** Persisted user preferences stored in `~/.config/hem/preferences.json`. */
 export interface UserPreferences {
   /** Preferred model selection. */
   model: ModelSelection | undefined;
@@ -92,103 +92,34 @@ export interface FileGroup {
 }
 
 // ── Planning ────────────────────────────────────────────────────────────
-
-/** The hierarchical plan mapping file groups to documentation topics. */
-export interface DocumentationPlan {
-  /** Project documentation title. */
-  title: string;
-  /** Ordered list of documentation topics to generate. */
-  groups: PlannedTopic[];
-  /** Tree structure for TOC generation. */
-  hierarchy: HierarchyNode;
-  /** Total number of source files covered. */
-  totalFiles: number;
-}
-
-/** A single topic within the documentation plan. */
-export interface PlannedTopic {
-  /** Unique topic identifier. */
-  id: string;
-  /** Documentation page title. */
-  title: string;
-  /** The file group this topic documents. */
-  group: FileGroup;
-  /** Relative path for the output file within destination. */
-  outputPath: string;
-  /** Hierarchy level. */
-  level: "overview" | "module" | "component";
-  /** IDs of topics that should be generated first (for context). */
-  dependsOn: string[];
-}
-
-/** Tree node for the documentation hierarchy. */
-export interface HierarchyNode {
-  /** Node identifier (matches `PlannedTopic.id` for leaf nodes). */
-  id: string;
-  /** Display label. */
-  label: string;
-  /** Child nodes. */
-  children: HierarchyNode[];
-  /** Output path if this node has a corresponding doc page. */
-  outputPath: string | null;
-}
+// (Removed: DocumentationPlan, PlannedTopic, HierarchyNode)
+// The pipeline now passes FileGroup[] directly — no plan layer.
 
 // ── Generation ──────────────────────────────────────────────────────────
 
-/** A generated documentation page. */
-export interface DocumentationPage {
-  /** References `PlannedTopic.id`. */
-  topicId: string;
-  /** Page title. */
-  title: string;
-  /** Full Markdown content. */
-  content: string;
-  /** Relative output path within destination. */
-  outputPath: string;
-  /** Parsed sections for dedup analysis. */
-  sections: PageSection[];
-  /** Source file paths this page documents. */
-  relatedFiles: string[];
-  /** Links to other doc pages. */
-  crossReferences: CrossReference[];
+/**
+ * Result of a single doc-agent run for one file group.
+ * The agent writes files directly to disk; the pipeline discovers
+ * what was produced by scanning the destination directory.
+ */
+export interface GenerationResult {
+  /** The `FileGroup.id` this result corresponds to. */
+  groupId: string;
   /** Current status. */
-  status: "pending" | "generated" | "deduped" | "failed";
+  status: "generated" | "failed";
   /** Error message if generation failed. */
   error: string | undefined;
 }
 
-/** A section within a documentation page, used for dedup analysis. */
-export interface PageSection {
-  /** Section identifier (heading slug). */
-  id: string;
-  /** Section heading text. */
-  heading: string;
-  /** Section body content. */
-  content: string;
-  /** Key concepts/entities mentioned in this section. */
-  concepts: string[];
-  /** ID in the Vectra index (set after embedding). */
-  vectorId: string | undefined;
-}
-
-/** A link between documentation pages. */
-export interface CrossReference {
-  /** Source page topic ID. */
-  fromPageId: string;
-  /** Target page topic ID. */
-  toPageId: string;
-  /** The shared concept being cross-referenced. */
-  concept: string;
-  /** Target section anchor (e.g., `#user-model`). */
-  anchor: string;
-}
+// (Removed: PageSection, CrossReference — dedup and cross-refs handled by
+// dedicated post-processing agents that read/write files directly.)
 
 /** Tracks the state of a single OpenCode documentation session. */
 export interface GenerationSession {
   /** OpenCode session ID. */
   sessionId: string;
-  /** The `PlannedTopic.id` being documented. */
-  topicId: string;
+  /** The `FileGroup.id` being documented. */
+  groupId: string;
   /** Session status. */
   status: "pending" | "active" | "completed" | "failed" | "retrying";
   /** Unix timestamp when session started. */
@@ -201,16 +132,28 @@ export interface GenerationSession {
   error: string | undefined;
 }
 
-/** Shared context passed to each generation session. */
+/** Shared context passed to each doc-agent session. */
 export interface GenerationContext {
   /** Name of the project being documented. */
   projectName: string;
+  /** Absolute path to the source root directory. */
+  sourceRoot: string;
+  /** Absolute path to the documentation destination directory. */
+  destinationPath: string;
   /** Summary of all groups (for cross-reference awareness). */
   allGroups: { id: string; label: string; files: string[] }[];
-  /** Already-generated pages (grows during parallel generation). */
-  completedPages: { id: string; title: string; path: string }[];
-  /** Documentation page template to follow. */
-  template: string;
+  /** All exploration findings from the exploration phase. */
+  explorationFindings: ExplorationFindings[];
+  /** This specific group's exploration findings. */
+  groupFindings?: ExplorationFindings;
+  /** Existing documentation files found in destination (for merge-in-place). */
+  existingDocs: Array<{ path: string; content: string }>;
+  /**
+   * Paths of existing docs that were not selected as highly relevant but
+   * still exist in the destination directory. Provided for awareness only
+   * (agents know these paths exist but do NOT receive their content).
+   */
+  mentionedDocPaths?: string[];
 }
 
 // ── Progress / UI ───────────────────────────────────────────────────────
@@ -221,9 +164,11 @@ export interface ProgressState {
   phase:
     | "discovery"
     | "grouping"
-    | "planning"
+    | "exploration"
     | "generation"
-    | "dedup"
+    | "organization"
+    | "crossref"
+    | "architecture"
     | "indexing"
     | "complete"
     | "error";
@@ -239,12 +184,10 @@ export interface ProgressState {
   featureGroups: number;
   /** Number of layer (horizontal) groups. */
   layerGroups: number;
-  /** Total planned documentation pages. */
+  /** Total file groups to generate docs for. */
   totalPages: number;
   /** Per-group status for the generation dashboard. */
   groupStatuses: GroupStatus[];
-  /** Dedup phase result. */
-  dedupResult: { duplicatesFound: number } | undefined;
   /** Files generated in the indexing phase. */
   indexFiles: string[];
   /** Finished sessions. */
@@ -257,15 +200,15 @@ export interface ProgressState {
   completedAt: number | undefined;
   /** Warnings to display in the summary. */
   warnings: string[];
+  /** Per-group status for the exploration dashboard. */
+  explorationStatuses: GroupStatus[];
 }
 
 /** Per-group status for the Ink generation dashboard. */
 export interface GroupStatus {
-  /** References `PlannedTopic.id`. */
-  topicId: string;
-  /** Relative output file path (e.g., `features/user.md`). */
-  outputPath: string;
-  /** Human-readable description of files in this group. */
+  /** References `FileGroup.id`. */
+  groupId: string;
+  /** Human-readable group label (e.g., "User Feature"). */
   label: string;
   /** Current status. */
   status: "queued" | "generating" | "completed" | "failed";
@@ -287,6 +230,11 @@ export interface CLIOptions {
   model: string | undefined;
   /** API key for the provider in `model`. Requires `model` to be set. */
   apiKey: string | undefined;
+  /**
+   * Explicit project name override (`--name` flag).
+   * When set, skips auto-detection from manifest files.
+   */
+  name: string | undefined;
   /** Which subcommand was invoked. Default: `"generate"`. */
   command: "generate" | "auth";
   /** Auth subcommand action. */
@@ -296,3 +244,131 @@ export interface CLIOptions {
   /** Enable verbose logging to stderr. */
   verbose: boolean;
 }
+
+// ── Exploration ────────────────────────────────────────────────────────
+
+/**
+ * A question that the code raises which documentation should answer.
+ */
+export interface CodeQuestion {
+  /** The question, phrased as a reader would ask it. */
+  question: string;
+  /** What in the source code raised this question. */
+  context: string;
+  /** Question classification. */
+  category:
+    | "operational"
+    | "conceptual"
+    | "architectural"
+    | "troubleshooting";
+  /** Where the answer might be found. */
+  suggestedSource?: string;
+}
+
+/**
+ * An external integration or dependency discovered in the source code.
+ */
+export interface IntegrationDiscovery {
+  /** Integration name (e.g., "Application Insights", "PostgreSQL"). */
+  name: string;
+  /** Integration category. */
+  type:
+    | "cloud-service"
+    | "database"
+    | "messaging"
+    | "auth"
+    | "monitoring"
+    | "storage"
+    | "other";
+  /** File paths where this integration is configured or used. */
+  sourceLocations: string[];
+  /** URL to the official documentation. */
+  officialDocsUrl?: string;
+  /** Operational questions this integration raises. */
+  operationalQuestions: string[];
+}
+
+/**
+ * An indicator that a section of the codebase warrants a diagram
+ * or deeper architectural explanation.
+ */
+export interface ComplexitySignal {
+  /** Type of complexity. */
+  type:
+    | "multi-service"
+    | "database-schema"
+    | "data-flow"
+    | "infrastructure"
+    | "state-machine";
+  /** What makes this complex. */
+  description: string;
+  /** Files that contribute to this complexity. */
+  involvedFiles: string[];
+  /** Suggested Mermaid diagram type. */
+  diagramType: "flowchart" | "sequence" | "er" | "c4" | "state";
+}
+
+/**
+ * A style guide, brand guideline, or design system artifact
+ * discovered in the codebase.
+ */
+export interface StyleGuideReference {
+  /** Name of the guide (e.g., "ESLint config", "Brand colors"). */
+  name: string;
+  /** Path to the configuration or guide file. */
+  filePath: string;
+  /** Guide category. */
+  type:
+    | "coding-style"
+    | "brand"
+    | "design-system"
+    | "linter"
+    | "formatter"
+    | "other";
+  /** Brief description of what this guide governs. */
+  description: string;
+}
+
+/**
+ * Output of the ExplorationAgent for a single file group.
+ * Captures what questions the code asks, integrations discovered,
+ * complexity signals, and cross-group dependencies.
+ */
+export interface ExplorationFindings {
+  /** The `FileGroup.id` this exploration covers. */
+  groupId: string;
+  /** Questions the code asks that documentation should answer. */
+  questions: CodeQuestion[];
+  /** External services, libraries, and integrations found. */
+  integrations: IntegrationDiscovery[];
+  /** Indicators that a diagram or deeper explanation is warranted. */
+  complexitySignals: ComplexitySignal[];
+  /** IDs of other file groups this group depends on or shares entities with. */
+  crossGroupDependencies: string[];
+  /** Style guides, brand guidelines, or design system artifacts found. */
+  styleGuides: StyleGuideReference[];
+  /** One-paragraph summary of what the group does and why it exists. */
+  summary: string;
+}
+
+// (Removed: MergeDecision — merge is now handled inline by the doc agent.)
+// (Removed: TSGPage — TSGs are written by the doc agent as needed.)
+
+// ── Agent Permissions ──────────────────────────────────────────────────
+
+/**
+ * Permission configuration for a single agent class.
+ */
+export interface AgentPermissionConfig {
+  /** OpenCode agent name (e.g., `"hem-explore"`). */
+  agentName: string;
+  /** Edit permission. */
+  edit: "allow" | "deny";
+  /** Bash permission — glob-pattern allowlist or simple allow/deny. */
+  bash: Record<string, "allow" | "deny"> | "allow" | "deny";
+  /** Webfetch permission. */
+  webfetch: "allow" | "deny";
+}
+
+// (Removed: TSGPage, PageTemplateData, TSGTemplateData — agents write
+// files directly and own their own template/structure decisions.)

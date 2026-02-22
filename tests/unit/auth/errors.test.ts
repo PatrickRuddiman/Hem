@@ -211,7 +211,7 @@ describe("auth — AuthExpiredError", () => {
   it("should format the message using AUTH_EXPIRED_ERROR template", () => {
     const err = new AuthExpiredError("anthropic");
     expect(err.message).toContain("Authentication expired for anthropic");
-    expect(err.message).toContain("npx hemline auth login");
+    expect(err.message).toContain("npx hem auth login");
   });
 
   it("should replace the provider name placeholder in the message", () => {
@@ -239,12 +239,12 @@ describe("auth — AUTH_EXPIRED_ERROR constant", () => {
   });
 
   it("should contain the re-auth command", () => {
-    expect(AUTH_EXPIRED_ERROR).toContain("npx hemline auth login");
+    expect(AUTH_EXPIRED_ERROR).toContain("npx hem auth login");
   });
 
   it("should match the contract format (multiline with hint)", () => {
     expect(AUTH_EXPIRED_ERROR).toContain("Authentication expired for {providerName}.");
-    expect(AUTH_EXPIRED_ERROR).toContain("Run `npx hemline auth login` to re-authenticate.");
+    expect(AUTH_EXPIRED_ERROR).toContain("Run `npx hem auth login` to re-authenticate.");
   });
 });
 

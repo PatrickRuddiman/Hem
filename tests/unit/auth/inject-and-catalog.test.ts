@@ -320,14 +320,14 @@ describe("auth — fetchFreeModels", () => {
 
     it("should export the correct ZEN_FETCH_ERROR constant", () => {
       expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog");
-      expect(ZEN_FETCH_ERROR).toContain("npx hemline auth login");
+      expect(ZEN_FETCH_ERROR).toContain("npx hem auth login");
     });
 
     it("should have multi-line ZEN_FETCH_ERROR matching contract format", () => {
       // Contract: lines 212-214 of cli-interface.md
       expect(ZEN_FETCH_ERROR).toContain("Could not reach OpenCode Zen model catalog.\n");
       expect(ZEN_FETCH_ERROR).toContain("Check your internet connection");
-      expect(ZEN_FETCH_ERROR).toContain("npx hemline auth login\n");
+      expect(ZEN_FETCH_ERROR).toContain("npx hem auth login\n");
     });
   });
 
@@ -636,7 +636,7 @@ describe("auth — fetchFreeModels", () => {
       const mockFetch = vi.fn().mockRejectedValue(new Error("timeout"));
 
       await expect(fetchFreeModels(mockFetch as any)).rejects.toThrow(
-        "npx hemline auth login",
+        "npx hem auth login",
       );
     });
 
@@ -855,6 +855,6 @@ describe("auth — ZenCatalogError", () => {
     expect(lines.length).toBeGreaterThanOrEqual(3);
     expect(lines[0]).toContain("Could not reach OpenCode Zen model catalog.");
     expect(lines[1]).toContain("Check your internet connection");
-    expect(lines[2]).toContain("npx hemline auth login");
+    expect(lines[2]).toContain("npx hem auth login");
   });
 });

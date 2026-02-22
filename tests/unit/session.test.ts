@@ -1,1087 +1,963 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
-  extractMarkdown,
-  parseRelatedFiles,
-  parseSections,
-  parseCrossReferences,
-  toSlug,
-  extractConcepts,
+  createSessionTracker,
   promptAndWait,
+  POLL_INTERVAL_MS,
+  MAX_PROMPT_TIMEOUT_MS,
 } from "../../src/session.js";
-import type { SessionClient } from "../../src/session.js";
-import { DocumentationAgent } from "../../src/agents/documentation-agent.js";
-import type {
-  PlannedTopic,
-  GenerationContext,
-  FileInfo,
-  FileGroup,
-} from "../../src/types.js";
-import { getPageTemplate } from "../../src/templates.js";
+import type { SessionClient, MessagePart, SessionStatus, SessionTracker } from "../../src/session.js";
 import { AuthExpiredError } from "../../src/auth.js";
 
 /*
- * Tests for src/session.ts
+ * Tests for src/session.ts — centralized session tracker, prompt flow,
+ * and timeout recovery.
  *
- * Verifies that:
- *   - File contents are read and included in the prompt
- *   - The prompt contains the template, file contents, cross-reference
- *     context, completed pages, and generation instructions
- *   - A new OpenCode session is created with a descriptive title
- *   - The prompt is sent via `client.session.prompt()`
- *   - Markdown is correctly extracted from response text parts
- *   - Related files are parsed from the generated content
- *   - Sections are parsed for dedup analysis
- *   - Cross-references are parsed from the content
- *   - Error handling works for session creation and prompting failures
- *   - Empty responses are rejected
+ * Covers:
+ *   - createSessionTracker: single/multiple session tracking, pop on
+ *     completion, timeout, auth error propagation, lazy start/pause,
+ *     verbose logging
+ *   - promptAndWait: full async flow (promptAsync → tracker → messages)
+ *   - Timeout recovery: when tracker returns "timeout", response parts
+ *     returned as-is
+ *   - Constants: exported values
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-function makeFile(path: string): FileInfo {
-  return {
-    path,
-    absolutePath: `/project/src/${path}`,
-    extension: path.includes(".") ? "." + path.split(".").pop()! : "",
-    size: 100,
-    isBinary: false,
+function makeClient(overrides?: {
+  promptAsyncResult?: { data?: void; error?: unknown };
+  promptAsyncError?: unknown;
+  statusResults?: Array<{ data?: Record<string, SessionStatus>; error?: unknown }>;
+  statusError?: unknown;
+  messagesResult?: {
+    data?: Array<{ info: { role: string }; parts: Array<MessagePart> }>;
+    error?: unknown;
   };
-}
-
-function makeGroup(
-  id: string,
-  label: string,
-  type: "vertical" | "horizontal",
-  filePaths: string[],
-): FileGroup {
-  return {
-    id,
-    label,
-    type,
-    files: filePaths.map(makeFile),
-    directory: filePaths.length > 0 ? filePaths[0]!.split("/")[0] ?? "." : ".",
-  };
-}
-
-function makeTopic(
-  id: string,
-  title: string,
-  group: FileGroup,
-): PlannedTopic {
-  return {
-    id,
-    title,
-    group,
-    outputPath:
-      group.type === "vertical"
-        ? `features/${id}.md`
-        : `layers/${id}.md`,
-    level: "module",
-    dependsOn: [],
-  };
-}
-
-function makeContext(overrides?: Partial<GenerationContext>): GenerationContext {
-  return {
-    projectName: "TestProject",
-    allGroups: [
-      { id: "user-feature", label: "User", files: ["user/controller.ts", "user/service.ts"] },
-      { id: "controllers-layer", label: "Controllers", files: ["user.controller.ts", "order.controller.ts"] },
-    ],
-    completedPages: [],
-    template: getPageTemplate(),
-    ...overrides,
-  };
-}
-
-/** Default markdown response for mock clients. */
-const DEFAULT_RESPONSE_TEXT = `# User\n\n## Overview\nManages users.\n\n## Related Files\n- \`user/controller.ts\` — HTTP handlers\n- \`user/service.ts\` — Business logic\n\n## Detailed Explanation\nThe User module handles user management.\n\n## Usage Examples\n\`\`\`typescript\nimport { UserService } from './user/service';\n\`\`\`\n\n## Cross-References\n- [Controllers](layers/controllers-layer.md) — Controller patterns\n`;
-
-/** Creates a mock SessionClient that returns configurable responses. */
-function makeMockClient(overrides?: {
-  createResponse?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
-  promptError?: unknown;
+  messagesError?: unknown;
 }): SessionClient {
-  const sessionId = overrides?.createResponse?.data?.id ?? "session-123";
+  const statusResults = overrides?.statusResults ?? [
+    { data: {} }, // empty map = session already done
+  ];
+  let statusCallIndex = 0;
+
   return {
     session: {
-      create: vi.fn().mockResolvedValue(
-        overrides?.createResponse ?? {
-          data: { id: sessionId },
-          error: undefined,
-        },
-      ),
-      prompt: overrides?.promptError
-        ? vi.fn().mockRejectedValue(
-            overrides.promptError instanceof Error
-              ? overrides.promptError
-              : new Error(String(overrides.promptError)),
-          )
-        : vi.fn().mockResolvedValue({
-            data: {
-              info: { role: "assistant" },
-              parts: overrides?.responseParts ?? [
-                { type: "text", text: DEFAULT_RESPONSE_TEXT },
-              ],
-            },
-            error: undefined,
+      create: vi.fn().mockResolvedValue({ data: { id: "session-1" } }),
+      promptAsync: overrides?.promptAsyncError
+        ? vi.fn().mockRejectedValue(overrides.promptAsyncError)
+        : vi.fn().mockResolvedValue(overrides?.promptAsyncResult ?? { data: undefined }),
+      status: overrides?.statusError
+        ? vi.fn().mockRejectedValue(overrides.statusError)
+        : vi.fn().mockImplementation(async () => {
+            const result = statusResults[statusCallIndex] ?? statusResults[statusResults.length - 1]!;
+            statusCallIndex++;
+            return result;
           }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      messages: overrides?.messagesError
+        ? vi.fn().mockRejectedValue(overrides.messagesError)
+        : vi.fn().mockResolvedValue(
+            overrides?.messagesResult ?? {
+              data: [
+                {
+                  info: { role: "assistant" },
+                  parts: [{ type: "text", text: '{ "filesWritten": ["doc.md"] }' }],
+                },
+              ],
+              error: undefined,
+            },
+          ),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () { /* empty */ })(),
+      }),
     },
   };
 }
 
-const SAMPLE_MARKDOWN = `# User
+function makeTracker(overrides?: {
+  trackResult?: "done" | "timeout";
+}): SessionTracker {
+  return {
+    track: vi.fn().mockResolvedValue(overrides?.trackResult ?? "done"),
+    stop: vi.fn(),
+  };
+}
 
-## Overview
-Manages users.
+// ── Constants ────────────────────────────────────────────────────────────
 
-## Related Files
-- \`user/controller.ts\` — HTTP handlers
-- \`user/service.ts\` — Business logic
-
-## Detailed Explanation
-The User module handles user management with \`UserService\` and \`UserController\`.
-
-## Usage Examples
-\`\`\`typescript
-import { UserService } from './user/service';
-\`\`\`
-
-## Cross-References
-- [Controllers](layers/controllers-layer.md) — Controller patterns
-- [Services](layers/services-layer.md) — Service architecture
-`;
-
-// ── Tests ────────────────────────────────────────────────────────────────
-
-describe("session", () => {
-  // ── buildPrompt ─────────────────────────────────────────────────────
-
-  describe("buildPrompt", () => {
-    it("should include the project name in the prompt", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "export class UserController {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain('"TestProject"');
-    });
-
-    it("should include the topic title in the prompt", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "export class UserController {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain('"User"');
-    });
-
-    it("should include the documentation template", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain("## Overview");
-      expect(prompt).toContain("{title}");
-      expect(prompt).toContain("{overview}");
-    });
-
-    it("should include file contents with filenames", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-        "user/service.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-      const fileContents = [
-        { path: "user/controller.ts", content: "export class UserController {}" },
-        { path: "user/service.ts", content: "export class UserService {}" },
-      ];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain("`user/controller.ts`");
-      expect(prompt).toContain("export class UserController {}");
-      expect(prompt).toContain("`user/service.ts`");
-      expect(prompt).toContain("export class UserService {}");
-    });
-
-    it("should include cross-reference context for other groups", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain("Other Documentation Groups");
-      expect(prompt).toContain("**Controllers**");
-      // Should NOT include the current group
-      expect(prompt).not.toMatch(/\*\*User\*\*.*user\/controller\.ts/);
-    });
-
-    it("should exclude the current group from cross-reference context", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext({
-        allGroups: [
-          { id: "user-feature", label: "User", files: ["user/controller.ts"] },
-          { id: "order-feature", label: "Order", files: ["order/controller.ts"] },
-        ],
-      });
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      // Should include Order but not User in cross-references
-      expect(prompt).toContain("**Order**");
-    });
-
-    it("should not include cross-reference section when only one group", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext({
-        allGroups: [
-          { id: "user-feature", label: "User", files: ["user/controller.ts"] },
-        ],
-      });
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).not.toContain("Other Documentation Groups");
-    });
-
-    it("should include already-completed pages", () => {
-      const group = makeGroup("order-feature", "Order", "vertical", [
-        "order/controller.ts",
-      ]);
-      const topic = makeTopic("order-feature", "Order", group);
-      const context = makeContext({
-        completedPages: [
-          { id: "user-feature", title: "User", path: "features/user-feature.md" },
-        ],
-      });
-      const fileContents = [{ path: "order/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain("Already Completed Pages");
-      expect(prompt).toContain("**User**");
-      expect(prompt).toContain("features/user-feature.md");
-    });
-
-    it("should not include completed pages section when empty", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext({ completedPages: [] });
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).not.toContain("Already Completed Pages");
-    });
-
-    it("should include the output path in instructions", () => {
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-      const fileContents = [{ path: "user/controller.ts", content: "class A {}" }];
-
-      const prompt = DocumentationAgent.buildPrompt(topic, context, fileContents);
-
-      expect(prompt).toContain("features/user-feature.md");
-    });
+describe("session constants", () => {
+  it("should export POLL_INTERVAL_MS as 1 second", () => {
+    expect(POLL_INTERVAL_MS).toBe(1_000);
   });
 
-  // ── extractMarkdown ─────────────────────────────────────────────────
+  it("should export MAX_PROMPT_TIMEOUT_MS as 30 minutes", () => {
+    expect(MAX_PROMPT_TIMEOUT_MS).toBe(30 * 60 * 1000);
+  });
+});
 
-  describe("extractMarkdown", () => {
-    it("should concatenate text parts", () => {
-      const parts = [
-        { type: "text", text: "# Title\n" },
-        { type: "text", text: "## Overview\nContent." },
-      ];
+// ── createSessionTracker ────────────────────────────────────────────────
 
-      const result = extractMarkdown(parts);
-
-      expect(result).toContain("# Title");
-      expect(result).toContain("## Overview");
-    });
-
-    it("should ignore non-text parts", () => {
-      const parts = [
-        { type: "text", text: "# Title" },
-        { type: "tool", text: undefined },
-        { type: "reasoning" },
-        { type: "text", text: "## Overview" },
-      ];
-
-      const result = extractMarkdown(parts);
-
-      expect(result).toBe("# Title\n## Overview");
-    });
-
-    it("should strip wrapping markdown fences", () => {
-      const parts = [
-        {
-          type: "text",
-          text: "```markdown\n# Title\n\n## Overview\nContent.\n```",
-        },
-      ];
-
-      const result = extractMarkdown(parts);
-
-      expect(result).toBe("# Title\n\n## Overview\nContent.");
-    });
-
-    it("should strip wrapping md fences", () => {
-      const parts = [
-        {
-          type: "text",
-          text: "```md\n# Title\n\nBody.\n```",
-        },
-      ];
-
-      const result = extractMarkdown(parts);
-
-      expect(result).toBe("# Title\n\nBody.");
-    });
-
-    it("should strip wrapping bare code fences", () => {
-      const parts = [
-        {
-          type: "text",
-          text: "```\n# Title\n\nBody.\n```",
-        },
-      ];
-
-      const result = extractMarkdown(parts);
-
-      expect(result).toBe("# Title\n\nBody.");
-    });
-
-    it("should handle empty parts array", () => {
-      const result = extractMarkdown([]);
-
-      expect(result).toBe("");
-    });
-
-    it("should handle parts with no text", () => {
-      const parts = [
-        { type: "tool" },
-        { type: "reasoning" },
-      ];
-
-      const result = extractMarkdown(parts);
-
-      expect(result).toBe("");
-    });
-
-    it("should not strip internal code fences", () => {
-      const parts = [
-        {
-          type: "text",
-          text: "# Title\n\n```typescript\nconst x = 1;\n```\n\nMore content.",
-        },
-      ];
-
-      const result = extractMarkdown(parts);
-
-      expect(result).toContain("```typescript");
-      expect(result).toContain("const x = 1;");
-    });
+describe("createSessionTracker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
-  // ── parseRelatedFiles ───────────────────────────────────────────────
-
-  describe("parseRelatedFiles", () => {
-    it("should extract file paths from Related Files section", () => {
-      const result = parseRelatedFiles(SAMPLE_MARKDOWN);
-
-      expect(result).toContain("user/controller.ts");
-      expect(result).toContain("user/service.ts");
+  it("should resolve 'done' when session disappears from status map", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } }, // first poll: busy
+        { data: {} },                              // second poll: gone → done
+      ],
     });
 
-    it("should return empty array when no Related Files section", () => {
-      const content = "# Title\n\n## Overview\nNo related files section.";
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1", "test-session");
 
-      const result = parseRelatedFiles(content);
+    // Advance through two poll intervals
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
 
-      expect(result).toEqual([]);
-    });
-
-    it("should stop at the next heading", () => {
-      const content =
-        "## Related Files\n- `a.ts` — desc\n\n## Detailed Explanation\n- `b.ts` — not a file\n";
-
-      const result = parseRelatedFiles(content);
-
-      expect(result).toEqual(["a.ts"]);
-    });
-
-    it("should handle empty Related Files section", () => {
-      const content = "## Related Files\n*No related files.*\n\n## Overview\n";
-
-      const result = parseRelatedFiles(content);
-
-      expect(result).toEqual([]);
-    });
+    const result = await promise;
+    expect(result).toBe("done");
+    tracker.stop();
   });
 
-  // ── parseSections ───────────────────────────────────────────────────
-
-  describe("parseSections", () => {
-    it("should parse H2 sections from Markdown", () => {
-      const sections = parseSections(SAMPLE_MARKDOWN);
-
-      expect(sections.length).toBeGreaterThanOrEqual(4);
-      expect(sections[0]!.heading).toBe("Overview");
-      expect(sections[0]!.id).toBe("overview");
+  it("should resolve 'done' immediately if session is not in first poll", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [{ data: {} }], // empty map from the start
     });
 
-    it("should include content between headings", () => {
-      const sections = parseSections(SAMPLE_MARKDOWN);
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
 
-      const overview = sections.find((s) => s.heading === "Overview");
-      expect(overview).toBeDefined();
-      expect(overview!.content).toContain("Manages users");
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+    tracker.stop();
+  });
+
+  it("should track multiple sessions and pop them individually", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" }, "ses-2": { type: "busy" } } },
+        { data: { "ses-2": { type: "busy" } } },  // ses-1 gone
+        { data: {} },                                // ses-2 gone
+      ],
     });
 
-    it("should extract concepts from backtick-quoted terms", () => {
-      const sections = parseSections(SAMPLE_MARKDOWN);
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const p1 = tracker.track("ses-1", "first");
+    const p2 = tracker.track("ses-2", "second");
 
-      const explanation = sections.find(
-        (s) => s.heading === "Detailed Explanation",
-      );
-      expect(explanation).toBeDefined();
-      expect(explanation!.concepts).toContain("UserService");
-      expect(explanation!.concepts).toContain("UserController");
+    // First poll: both busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Second poll: ses-1 gone
+    await vi.advanceTimersByTimeAsync(10);
+    const r1 = await p1;
+    expect(r1).toBe("done");
+
+    // Third poll: ses-2 gone
+    await vi.advanceTimersByTimeAsync(10);
+    const r2 = await p2;
+    expect(r2).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should resolve 'timeout' when per-session deadline is exceeded", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } }, // always busy
+      ],
     });
 
-    it("should set vectorId to undefined", () => {
-      const sections = parseSections(SAMPLE_MARKDOWN);
+    const tracker = createSessionTracker(client, {
+      pollIntervalMs: 10,
+      maxTimeoutMs: 25, // very short timeout
+    });
+    const promise = tracker.track("ses-1", "slow-session");
 
-      for (const section of sections) {
-        expect(section.vectorId).toBeUndefined();
+    // Advance past the deadline
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("timeout");
+    tracker.stop();
+  });
+
+  it("should reject all tracked sessions on auth error from status()", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: undefined, error: { status: 401, message: "Unauthorized" } },
+      ],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const p1 = tracker.track("ses-1", "first");
+    const p2 = tracker.track("ses-2", "second");
+
+    // Attach catch handlers immediately to prevent unhandled rejection warnings
+    // (both promises reject concurrently when the auth error fires)
+    const r1 = p1.catch((e) => e);
+    const r2 = p2.catch((e) => e);
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(await r1).toBeInstanceOf(AuthExpiredError);
+    expect(await r2).toBeInstanceOf(AuthExpiredError);
+    tracker.stop();
+  });
+
+  it("should reject all tracked sessions on auth error thrown by status()", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusError: { status: 403, message: "Forbidden" },
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    // Attach catch handler immediately to prevent unhandled rejection warning
+    const result = promise.catch((e) => e);
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(await result).toBeInstanceOf(AuthExpiredError);
+    tracker.stop();
+  });
+
+  it("should continue polling on transient status errors", async () => {
+    vi.useFakeTimers();
+    let callCount = 0;
+    const client = makeClient();
+    (client.session.status as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      callCount++;
+      if (callCount === 1) return { error: "transient network error" };
+      return { data: {} }; // session gone
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    // First poll: transient error
+    await vi.advanceTimersByTimeAsync(10);
+    // Second poll: empty map → done
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("done");
+    tracker.stop();
+  });
+
+  it("should pause poll loop when tracked set becomes empty", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [{ data: {} }],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    // Clear call count
+    (client.session.status as ReturnType<typeof vi.fn>).mockClear();
+
+    // Advance more — should NOT poll since no sessions tracked
+    await vi.advanceTimersByTimeAsync(100);
+    expect(client.session.status).not.toHaveBeenCalled();
+
+    tracker.stop();
+  });
+
+  it("should resume poll loop when new session is tracked after pause", async () => {
+    vi.useFakeTimers();
+    let callCount = 0;
+    const client = makeClient();
+    (client.session.status as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      callCount++;
+      return { data: {} };
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+
+    // First session
+    const p1 = tracker.track("ses-1");
+    await vi.advanceTimersByTimeAsync(10);
+    await p1;
+    const countAfterFirst = callCount;
+
+    // Advance without tracking — no new polls
+    await vi.advanceTimersByTimeAsync(50);
+    expect(callCount).toBe(countAfterFirst);
+
+    // Track new session — should resume
+    const p2 = tracker.track("ses-2");
+    await vi.advanceTimersByTimeAsync(10);
+    await p2;
+
+    expect(callCount).toBeGreaterThan(countAfterFirst);
+    tracker.stop();
+  });
+
+  it("should stop() resolve remaining sessions as timeout", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } },
+      ],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    // Don't advance — just stop immediately
+    tracker.stop();
+
+    const result = await promise;
+    expect(result).toBe("timeout");
+  });
+
+  it("should call verbose with label on track and completion", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [{ data: {} }],
+    });
+    const verbose = vi.fn();
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10, verbose });
+    const promise = tracker.track("ses-1", "my-label");
+
+    // Should log tracking message immediately
+    const trackCalls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(trackCalls.some((c) => c.includes("my-label") && c.includes("Tracking"))).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    // Should log completion message
+    const allCalls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(allCalls.some((c) => c.includes("my-label") && c.includes("done"))).toBe(true);
+
+    tracker.stop();
+  });
+
+  it("should use truncated session ID as label when none provided", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({ statusResults: [{ data: {} }] });
+    const verbose = vi.fn();
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10, verbose });
+    const promise = tracker.track("ses_38c1181d7ffeU8D2ANIuEd01pc");
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("ses_38c1181d7ffeU8D2"))).toBe(true);
+
+    tracker.stop();
+  });
+
+  it("should make only one status() call per poll regardless of tracked count", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" }, "ses-2": { type: "busy" }, "ses-3": { type: "busy" } } },
+        { data: {} }, // all gone
+      ],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    tracker.track("ses-1");
+    tracker.track("ses-2");
+    tracker.track("ses-3");
+
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Only 1 call to status(), not 3
+    expect(client.session.status).toHaveBeenCalledTimes(1);
+
+    tracker.stop();
+  });
+
+  it("should keep session busy while it appears as retry in status map", async () => {
+    vi.useFakeTimers();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "retry", attempt: 1, message: "Rate limited" } } },
+        { data: { "ses-1": { type: "busy" } } },
+        { data: {} }, // gone → done
+      ],
+    });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    await vi.advanceTimersByTimeAsync(10); // retry
+    await vi.advanceTimersByTimeAsync(10); // busy
+    await vi.advanceTimersByTimeAsync(10); // gone
+
+    const result = await promise;
+    expect(result).toBe("done");
+    expect(client.session.status).toHaveBeenCalledTimes(3);
+
+    tracker.stop();
+  });
+
+  // ── Subagent awareness (SSE session.created tracking) ──────────────
+
+  it("should wait for child session to complete before resolving parent", async () => {
+    vi.useFakeTimers();
+
+    // SSE stream that emits a session.created event linking child to parent
+    let emitSseEvent: ((event: { type: string; properties: Record<string, unknown> }) => void) | null = null;
+    const sseStream = (async function* () {
+      // Yield a session.created event when triggered
+      const event = await new Promise<{ type: string; properties: Record<string, unknown> }>((resolve) => {
+        emitSseEvent = resolve;
+      });
+      yield event;
+      // Keep stream alive
+      await new Promise(() => {}); // never resolves
+    })();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "parent-1": { type: "busy" } } },        // poll 1: parent busy
+        { data: { "child-1": { type: "busy" } } },          // poll 2: parent gone, child busy
+        { data: { "child-1": { type: "busy" } } },          // poll 3: still waiting for child
+        { data: {} },                                         // poll 4: child gone → parent done
+      ],
+    });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
+
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("parent-1", "parent-session");
+
+    // Poll 1: parent is busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Emit SSE: child-1 spawned by parent-1
+    emitSseEvent!({
+      type: "session.created",
+      properties: { session: { id: "child-1", parentID: "parent-1" } },
+    });
+    // Allow microtask to process SSE event
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Poll 2: parent gone but child still busy → parent should NOT resolve
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Verify promise has not resolved yet
+    let resolved = false;
+    void promise.then(() => { resolved = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 3: child still busy
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 4: child gone → parent resolves
+    await vi.advanceTimersByTimeAsync(10);
+    const result = await promise;
+    expect(result).toBe("done");
+
+    tracker.stop();
+  });
+
+  it("should track nested subagents (child of child) back to root parent", async () => {
+    vi.useFakeTimers();
+
+    // SSE stream that emits two events: child of parent, then grandchild of child
+    const events: Array<{ type: string; properties: Record<string, unknown> }> = [];
+    const gate: { resolveNext: (() => void) | null } = { resolveNext: null };
+    const sseStream = (async function* () {
+      // Emit events as they are pushed
+      while (true) {
+        if (events.length === 0) {
+          await new Promise<void>((r) => { gate.resolveNext = r; });
+        }
+        while (events.length > 0) {
+          yield events.shift()!;
+        }
       }
+    })();
+
+    const client = makeClient({
+      statusResults: [
+        { data: { "root-1": { type: "busy" } } },
+        { data: { "child-1": { type: "busy" } } },                    // root gone, child busy
+        { data: { "grandchild-1": { type: "busy" } } },               // child gone, grandchild busy
+        { data: {} },                                                    // all gone
+      ],
     });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
 
-    it("should return empty array for content with no H2 headings", () => {
-      const content = "# Title\nJust a title and body.";
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("root-1", "root-session");
 
-      const sections = parseSections(content);
+    // Poll 1: root busy
+    await vi.advanceTimersByTimeAsync(10);
 
-      expect(sections).toEqual([]);
+    // Emit SSE: child-1 spawned by root-1
+    events.push({
+      type: "session.created",
+      properties: { session: { id: "child-1", parentID: "root-1" } },
     });
+    gate.resolveNext?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Emit SSE: grandchild-1 spawned by child-1 (nested)
+    events.push({
+      type: "session.created",
+      properties: { session: { id: "grandchild-1", parentID: "child-1" } },
+    });
+    gate.resolveNext?.();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Poll 2: root gone, child busy → not resolved
+    await vi.advanceTimersByTimeAsync(10);
+    let resolved = false;
+    void promise.then(() => { resolved = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 3: child gone, grandchild busy → still not resolved
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(resolved).toBe(false);
+
+    // Poll 4: all gone → resolved
+    await vi.advanceTimersByTimeAsync(10);
+    const result = await promise;
+    expect(result).toBe("done");
+
+    tracker.stop();
   });
 
-  // ── toSlug ──────────────────────────────────────────────────────────
+  it("should timeout parent even if children are still running", async () => {
+    vi.useFakeTimers();
 
-  describe("toSlug", () => {
-    it("should convert heading to kebab-case", () => {
-      expect(toSlug("Related Files")).toBe("related-files");
-    });
+    let emitSseEvent: ((event: { type: string; properties: Record<string, unknown> }) => void) | null = null;
+    const sseStream = (async function* () {
+      const event = await new Promise<{ type: string; properties: Record<string, unknown> }>((resolve) => {
+        emitSseEvent = resolve;
+      });
+      yield event;
+      await new Promise(() => {});
+    })();
 
-    it("should remove special characters", () => {
-      expect(toSlug("Usage Examples!")).toBe("usage-examples");
+    const client = makeClient({
+      statusResults: [
+        { data: { "parent-1": { type: "busy" } } },
+        { data: { "child-1": { type: "busy" } } },       // parent gone, child busy
+        { data: { "child-1": { type: "busy" } } },       // child still busy
+        { data: { "child-1": { type: "busy" } } },       // child still busy — timeout
+      ],
     });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
 
-    it("should handle single word", () => {
-      expect(toSlug("Overview")).toBe("overview");
+    const tracker = createSessionTracker(client, {
+      pollIntervalMs: 10,
+      maxTimeoutMs: 35, // timeout after ~3 polls
     });
+    const promise = tracker.track("parent-1", "slow-parent");
 
-    it("should collapse multiple spaces", () => {
-      expect(toSlug("Detailed  Explanation")).toBe("detailed-explanation");
-    });
+    // Poll 1: parent busy
+    await vi.advanceTimersByTimeAsync(10);
 
-    it("should handle empty string", () => {
-      expect(toSlug("")).toBe("");
+    // Emit SSE: child spawned
+    emitSseEvent!({
+      type: "session.created",
+      properties: { session: { id: "child-1", parentID: "parent-1" } },
     });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Polls 2-4: child still busy but deadline exceeded
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const result = await promise;
+    expect(result).toBe("timeout");
+
+    tracker.stop();
   });
 
-  // ── extractConcepts ─────────────────────────────────────────────────
+  it("should degrade gracefully when SSE subscription fails", async () => {
+    vi.useFakeTimers();
 
-  describe("extractConcepts", () => {
-    it("should extract backtick-quoted terms", () => {
-      const content = "Uses `UserService` and `UserController` for management.";
-
-      const concepts = extractConcepts(content);
-
-      expect(concepts).toContain("UserService");
-      expect(concepts).toContain("UserController");
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } },
+        { data: {} },
+      ],
     });
+    // Make SSE subscription reject
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("SSE not available"),
+    );
 
-    it("should return unique concepts", () => {
-      const content = "Uses `UserService` and then `UserService` again.";
+    const verbose = vi.fn();
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10, verbose });
+    const promise = tracker.track("ses-1", "graceful-session");
 
-      const concepts = extractConcepts(content);
+    // Allow SSE rejection to propagate
+    await vi.advanceTimersByTimeAsync(0);
 
-      expect(concepts).toEqual(["UserService"]);
-    });
+    // Should log warning about SSE failure
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("SSE subscription error"))).toBe(true);
 
-    it("should return empty array when no backtick terms", () => {
-      const content = "No code references here.";
+    // Should still work via poll-only (degraded mode)
+    await vi.advanceTimersByTimeAsync(10);
+    await vi.advanceTimersByTimeAsync(10);
 
-      const concepts = extractConcepts(content);
+    const result = await promise;
+    expect(result).toBe("done");
 
-      expect(concepts).toEqual([]);
-    });
-
-    it("should filter out whitespace-only backtick content", () => {
-      const content = "Uses ` ` spaces and `RealConcept` identifiers.";
-
-      const concepts = extractConcepts(content);
-
-      expect(concepts).toEqual(["RealConcept"]);
-    });
+    tracker.stop();
   });
 
-  // ── parseCrossReferences ────────────────────────────────────────────
+  it("should ignore session.created events for unrelated parents", async () => {
+    vi.useFakeTimers();
 
-  describe("parseCrossReferences", () => {
-    it("should parse markdown links from Cross-References section", () => {
-      const refs = parseCrossReferences(SAMPLE_MARKDOWN, "user-feature");
-
-      expect(refs).toHaveLength(2);
-      expect(refs[0]!.fromPageId).toBe("user-feature");
-      expect(refs[0]!.toPageId).toBe("controllers-layer");
-      expect(refs[0]!.concept).toBe("Controller patterns");
-    });
-
-    it("should return empty array when no Cross-References section", () => {
-      const content = "# Title\n\n## Overview\nNo refs.";
-
-      const refs = parseCrossReferences(content, "user-feature");
-
-      expect(refs).toEqual([]);
-    });
-
-    it("should extract anchors from paths", () => {
-      const content =
-        "## Cross-References\n- [User Model](features/user.md#user-model) — Data modeling\n";
-
-      const refs = parseCrossReferences(content, "order-feature");
-
-      expect(refs).toHaveLength(1);
-      expect(refs[0]!.anchor).toBe("#user-model");
-      expect(refs[0]!.toPageId).toBe("user");
-    });
-
-    it("should handle em-dash separator", () => {
-      const content =
-        "## Cross-References\n- [Auth](features/auth.md) — Authentication flow\n";
-
-      const refs = parseCrossReferences(content, "user-feature");
-
-      expect(refs).toHaveLength(1);
-      expect(refs[0]!.concept).toBe("Authentication flow");
-    });
-
-    it("should handle hyphen separator", () => {
-      const content =
-        "## Cross-References\n- [Auth](features/auth.md) - Authentication flow\n";
-
-      const refs = parseCrossReferences(content, "user-feature");
-
-      expect(refs).toHaveLength(1);
-      expect(refs[0]!.concept).toBe("Authentication flow");
-    });
-
-    it("should stop at next heading", () => {
-      const content =
-        "## Cross-References\n- [Auth](features/auth.md) — Auth flow\n\n## Footer\n- [Ignore](x.md) — skip\n";
-
-      const refs = parseCrossReferences(content, "test");
-
-      expect(refs).toHaveLength(1);
-    });
-  });
-
-  // ── generateDocForGroup (integration with mock client) ──────────────
-
-  describe("generateDocForGroup", () => {
-    it("should create a session with a descriptive title", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      // Mock readFile — we'll test the full flow with mocked fs
-      const { readFile: originalReadFile } = await import("node:fs/promises");
-      const readFileMock = vi.fn().mockResolvedValue("export class UserController {}");
-      vi.doMock("node:fs/promises", () => ({
-        readFile: readFileMock,
-      }));
-
-      // Since we can't easily mock fs.readFile in ESM, let's verify
-      // the client calls instead. The readGroupFiles will fail on missing
-      // files, but generateDocForGroup should still attempt the session.
-      try {
-        await new DocumentationAgent(client).run(topic, context);
-      } catch {
-        // Expected: file read may fail in test env
+    const events: Array<{ type: string; properties: Record<string, unknown> }> = [];
+    const gate2: { resolveNext: (() => void) | null } = { resolveNext: null };
+    const sseStream = (async function* () {
+      while (true) {
+        if (events.length === 0) {
+          await new Promise<void>((r) => { gate2.resolveNext = r; });
+        }
+        while (events.length > 0) {
+          yield events.shift()!;
+        }
       }
+    })();
 
-      expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "hemline: doc — User" },
-      });
-
-      vi.restoreAllMocks();
+    const client = makeClient({
+      statusResults: [
+        { data: { "ses-1": { type: "busy" } } },
+        { data: {} }, // ses-1 gone → done (unrelated-child should NOT block)
+      ],
     });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
 
-    it("should throw on session creation failure", async () => {
-      const client = makeMockClient({
-        createResponse: { data: undefined, error: "Connection refused" },
-      });
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1", "my-session");
 
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(/Failed to create session/);
+    // Poll 1: busy
+    await vi.advanceTimersByTimeAsync(10);
+
+    // Emit SSE: child spawned by unrelated parent
+    events.push({
+      type: "session.created",
+      properties: { session: { id: "unrelated-child", parentID: "unrelated-parent" } },
     });
+    gate2.resolveNext?.();
+    await vi.advanceTimersByTimeAsync(0);
 
-    it("should throw on prompt failure", async () => {
-      const client = makeMockClient({
-        promptError: new Error("Model overloaded"),
-      });
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
+    // Poll 2: ses-1 gone → should resolve even though unrelated-child exists
+    await vi.advanceTimersByTimeAsync(10);
 
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(/Model overloaded/);
-    });
+    const result = await promise;
+    expect(result).toBe("done");
 
-    it("should throw on empty response", async () => {
-      const client = makeMockClient({
-        responseParts: [{ type: "text", text: "" }],
-      });
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(/Empty response/);
-    });
-
-    it("should return a DocumentationPage with status 'generated' on success", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      const page = await new DocumentationAgent(client).run(topic, context);
-
-      expect(page.status).toBe("generated");
-      expect(page.topicId).toBe("user-feature");
-      expect(page.title).toBe("User");
-      expect(page.outputPath).toBe("features/user-feature.md");
-      expect(page.error).toBeUndefined();
-    });
-
-    it("should extract related files from generated content", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      const page = await new DocumentationAgent(client).run(topic, context);
-
-      expect(page.relatedFiles).toContain("user/controller.ts");
-      expect(page.relatedFiles).toContain("user/service.ts");
-    });
-
-    it("should parse sections from generated content", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      const page = await new DocumentationAgent(client).run(topic, context);
-
-      expect(page.sections.length).toBeGreaterThan(0);
-      expect(page.sections[0]!.heading).toBe("Overview");
-    });
-
-    it("should parse cross-references from generated content", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      const page = await new DocumentationAgent(client).run(topic, context);
-
-      expect(page.crossReferences.length).toBeGreaterThan(0);
-      expect(page.crossReferences[0]!.fromPageId).toBe("user-feature");
-    });
-
-    it("should send prompt with text parts to the session", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "user/controller.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      await new DocumentationAgent(client).run(topic, context);
-
-      expect(client.session.prompt).toHaveBeenCalledWith(
-        expect.objectContaining({
-          path: { id: "session-123" },
-          body: expect.objectContaining({
-            parts: expect.arrayContaining([
-              expect.objectContaining({ type: "text" }),
-            ]),
-          }),
-        }),
-      );
-    });
-
-    it("should include file read errors in prompt instead of failing", async () => {
-      const client = makeMockClient();
-      const group = makeGroup("user-feature", "User", "vertical", [
-        "nonexistent/file.ts",
-      ]);
-      const topic = makeTopic("user-feature", "User", group);
-      const context = makeContext();
-
-      // Should not throw — unreadable files get error placeholder
-      const page = await new DocumentationAgent(client).run(topic, context);
-
-      expect(page.status).toBe("generated");
-    });
+    tracker.stop();
   });
 
-  // ── readGroupFiles ──────────────────────────────────────────────────
+  it("should stop SSE subscription on stop()", async () => {
+    vi.useFakeTimers();
 
-  describe("readGroupFiles", () => {
-    it("should return error placeholder for missing files", async () => {
-      const group = makeGroup("test", "Test", "vertical", [
-        "definitely/not/a/real/file.ts",
-      ]);
-      const topic = makeTopic("test", "Test", group);
+    let streamIterations = 0;
+    const sseStream = (async function* () {
+      while (true) {
+        streamIterations++;
+        await new Promise<void>((r) => setTimeout(r, 100));
+        yield { type: "ping", properties: {} };
+      }
+    })();
 
-      const results = await DocumentationAgent.readGroupFiles(topic);
+    const client = makeClient({ statusResults: [{ data: {} }] });
+    (client.event.subscribe as ReturnType<typeof vi.fn>).mockResolvedValue({ stream: sseStream });
 
-      expect(results).toHaveLength(1);
-      expect(results[0]!.path).toBe("definitely/not/a/real/file.ts");
-      expect(results[0]!.content).toContain("[Error: unable to read file]");
-    });
+    const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+    const promise = tracker.track("ses-1");
+
+    await vi.advanceTimersByTimeAsync(10);
+    await promise;
+
+    // Stop should set sseStopped flag
+    tracker.stop();
+
+    // The stream should stop iterating after sseStopped is set
+    // (next iteration checks the flag and breaks)
+    const itersBefore = streamIterations;
+    await vi.advanceTimersByTimeAsync(200);
+    // Stream might do one more iteration before noticing the flag
+    expect(streamIterations).toBeLessThanOrEqual(itersBefore + 1);
+  });
+});
+
+// ── promptAndWait ────────────────────────────────────────────────────────
+
+describe("promptAndWait", () => {
+  it("should call promptAsync, tracker.track, then read messages", async () => {
+    const client = makeClient();
+    const tracker = makeTracker();
+
+    const result = await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "Generate docs" }],
+      { tracker, label: "test-label" },
+    );
+
+    // promptAsync was called
+    expect(client.session.promptAsync).toHaveBeenCalledTimes(1);
+    const promptCall = (client.session.promptAsync as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    expect(promptCall.path.id).toBe("session-1");
+    expect(promptCall.body.parts[0].text).toBe("Generate docs");
+
+    // tracker.track was called with session ID and label
+    expect(tracker.track).toHaveBeenCalledWith("session-1", "test-label");
+
+    // messages were read
+    expect(client.session.messages).toHaveBeenCalledWith({ path: { id: "session-1" } });
+
+    // Result contains the text parts
+    expect(result).toEqual([
+      { type: "text", text: '{ "filesWritten": ["doc.md"] }' },
+    ]);
   });
 
-  // ── T046: Auth error detection in generateDocForGroup ──────────────
+  it("should pass agent option to promptAsync", async () => {
+    const client = makeClient();
+    const tracker = makeTracker();
 
-  describe("auth error detection (T046)", () => {
-    it("should throw AuthExpiredError when session.create throws a 401 error", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
-          prompt: vi.fn(),
-          messages: vi.fn(),
-        },
-      };
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
+    await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "test" }],
+      { agent: "hem-doc", tracker },
+    );
 
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when session.create throws a 403 error", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
-          prompt: vi.fn(),
-          messages: vi.fn(),
-        },
-      };
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when session.create returns error with status 401", async () => {
-      const client = makeMockClient({
-        createResponse: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-      });
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when prompt throws a 401 error", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn().mockResolvedValue({
-            data: { id: "session-123" },
-            error: undefined,
-          }),
-          prompt: vi.fn().mockRejectedValue({ status: 401, message: "Token expired" }),
-          messages: vi.fn(),
-        },
-      };
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when prompt throws with 'unauthorized'", async () => {
-      const client = makeMockClient({
-        promptError: new Error("Request unauthorized"),
-      });
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should NOT throw AuthExpiredError for non-auth errors from session.create", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn().mockRejectedValue(new Error("Connection timed out")),
-          prompt: vi.fn(),
-          messages: vi.fn(),
-        },
-      };
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow("Connection timed out");
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.not.toThrow(AuthExpiredError);
-    });
-
-    it("should NOT throw AuthExpiredError for non-auth errors from prompt", async () => {
-      const client = makeMockClient({
-        promptError: new Error("Model overloaded"),
-      });
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(/Model overloaded/);
-    });
-
-    it("should include 'npx hemline auth login' in AuthExpiredError message", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
-          prompt: vi.fn(),
-          messages: vi.fn(),
-        },
-      };
-      const group = makeGroup("test", "Test", "vertical", ["test/file.ts"]);
-      const topic = makeTopic("test", "Test", group);
-      const context = makeContext();
-
-      await expect(
-        new DocumentationAgent(client).run(topic, context),
-      ).rejects.toThrow(/npx hemline auth login/);
-    });
+    const promptCall = (client.session.promptAsync as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+    expect(promptCall.body.agent).toBe("hem-doc");
   });
 
-  // ── promptAndWait ─────────────────────────────────────────────────────
-
-  describe("promptAndWait", () => {
-    it("should return response parts on success", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockResolvedValue({
-            data: {
-              info: { role: "assistant" },
-              parts: [{ type: "text", text: "Hello world" }],
-            },
-            error: undefined,
-          }),
-          messages: vi.fn(),
-        },
-      };
-
-      const parts = await promptAndWait(client, "session-1", [
-        { type: "text", text: "Hi" },
-      ]);
-
-      expect(parts).toEqual([{ type: "text", text: "Hello world" }]);
+  it("should throw when promptAsync returns an error", async () => {
+    const client = makeClient({
+      promptAsyncResult: { data: undefined, error: "Bad request" },
     });
+    const tracker = makeTracker();
 
-    it("should throw when result.error is set (non-auth)", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockResolvedValue({
-            data: undefined,
-            error: "Something went wrong",
-          }),
-          messages: vi.fn(),
-        },
-      };
+    await expect(
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
+    ).rejects.toThrow("Prompt rejected");
+  });
 
-      await expect(
-        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
-      ).rejects.toThrow("Prompt failed: Something went wrong");
+  it("should throw when promptAsync throws", async () => {
+    const client = makeClient({
+      promptAsyncError: new Error("Network failure"),
     });
+    const tracker = makeTracker();
 
-    it("should throw AuthExpiredError when result.error indicates auth failure", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockResolvedValue({
-            data: undefined,
-            error: { status: 401, message: "Unauthorized" },
-          }),
-          messages: vi.fn(),
-        },
-      };
+    await expect(
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
+    ).rejects.toThrow("Network failure");
+  });
 
-      await expect(
-        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
-      ).rejects.toThrow(AuthExpiredError);
+  it("should throw AuthExpiredError when promptAsync returns auth error", async () => {
+    const client = makeClient({
+      promptAsyncResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
     });
+    const tracker = makeTracker();
 
-    it("should throw AuthExpiredError when prompt throws an auth error", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
-          messages: vi.fn(),
-        },
-      };
+    await expect(
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
+    ).rejects.toThrow(AuthExpiredError);
+  });
 
-      await expect(
-        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
-      ).rejects.toThrow(AuthExpiredError);
+  it("should throw AuthExpiredError when promptAsync throws auth error", async () => {
+    const client = makeClient({
+      promptAsyncError: { status: 403, message: "Forbidden" },
     });
+    const tracker = makeTracker();
 
-    it("should re-throw non-auth errors from prompt", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockRejectedValue(new Error("Network timeout")),
-          messages: vi.fn(),
-        },
-      };
+    await expect(
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
+    ).rejects.toThrow(AuthExpiredError);
+  });
 
-      await expect(
-        promptAndWait(client, "session-1", [{ type: "text", text: "Hi" }]),
-      ).rejects.toThrow("Network timeout");
+  it("should return empty array when no assistant message found", async () => {
+    const client = makeClient({
+      messagesResult: {
+        data: [
+          { info: { role: "user" }, parts: [{ type: "text", text: "hello" }] },
+        ],
+        error: undefined,
+      },
     });
+    const tracker = makeTracker();
 
-    it("should return empty array when data.parts is missing", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockResolvedValue({
-            data: undefined,
-            error: undefined,
-          }),
-          messages: vi.fn(),
-        },
-      };
+    const result = await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "test" }],
+      { tracker },
+    );
 
-      const parts = await promptAndWait(client, "session-1", [
-        { type: "text", text: "Hi" },
-      ]);
+    expect(result).toEqual([]);
+  });
 
-      expect(parts).toEqual([]);
+  it("should throw AuthExpiredError when messages throws auth error", async () => {
+    const client = makeClient({
+      messagesError: { status: 401, message: "Unauthorized" },
     });
+    const tracker = makeTracker();
 
-    it("should call verbose callback when provided", async () => {
-      const client: SessionClient = {
-        session: {
-          create: vi.fn(),
-          prompt: vi.fn().mockResolvedValue({
-            data: {
-              info: { role: "assistant" },
-              parts: [{ type: "text", text: "Response" }],
-            },
-            error: undefined,
-          }),
-          messages: vi.fn(),
-        },
-      };
-      const verbose = vi.fn();
+    await expect(
+      promptAndWait(client, "session-1", [{ type: "text", text: "test" }], { tracker }),
+    ).rejects.toThrow(AuthExpiredError);
+  });
 
-      await promptAndWait(
-        client,
-        "session-1",
-        [{ type: "text", text: "Hi" }],
-        { verbose },
-      );
+  it("should call verbose callback during the flow", async () => {
+    const client = makeClient();
+    const tracker = makeTracker();
+    const verbose = vi.fn();
 
-      expect(verbose).toHaveBeenCalled();
-      const calls = verbose.mock.calls.map((c) => c[0] as string);
-      expect(calls.some((c) => c.includes("Sending prompt"))).toBe(true);
-      expect(calls.some((c) => c.includes("Response received"))).toBe(true);
+    await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "test" }],
+      { verbose, tracker },
+    );
+
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("Sending prompt"))).toBe(true);
+    expect(calls.some((c) => c.includes("Response received"))).toBe(true);
+  });
+
+  // ── Timeout recovery ──────────────────────────────────────────────────
+
+  it("should return response parts as-is on timeout", async () => {
+    const client = makeClient({
+      messagesResult: {
+        data: [
+          {
+            info: { role: "assistant" },
+            parts: [
+              { type: "patch", files: ["auth/overview.md", "auth/api.md"] },
+              { type: "text", text: "I wrote some files" },
+            ],
+          },
+        ],
+        error: undefined,
+      },
     });
+    const tracker = makeTracker({ trackResult: "timeout" });
+    const verbose = vi.fn();
+
+    const result = await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "test" }],
+      { verbose, tracker },
+    );
+
+    // Should return the accumulated response parts as-is (no synthesized manifest)
+    expect(result).toEqual([
+      { type: "patch", files: ["auth/overview.md", "auth/api.md"] },
+      { type: "text", text: "I wrote some files" },
+    ]);
+
+    // Verbose should mention timeout
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("timed out"))).toBe(true);
+  });
+
+  it("should return response parts on timeout even with only text parts", async () => {
+    const client = makeClient({
+      messagesResult: {
+        data: [
+          {
+            info: { role: "assistant" },
+            parts: [
+              { type: "text", text: "I was working on it..." },
+            ],
+          },
+        ],
+        error: undefined,
+      },
+    });
+    const tracker = makeTracker({ trackResult: "timeout" });
+    const verbose = vi.fn();
+
+    const result = await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "test" }],
+      { verbose, tracker },
+    );
+
+    // Should return the existing response parts as-is (even though timed out)
+    expect(result).toEqual([
+      { type: "text", text: "I was working on it..." },
+    ]);
+
+    // Verbose should mention timeout
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("timed out"))).toBe(true);
+  });
+
+  it("should find the last assistant message (not first)", async () => {
+    const client = makeClient({
+      messagesResult: {
+        data: [
+          {
+            info: { role: "assistant" },
+            parts: [{ type: "text", text: "old response" }],
+          },
+          {
+            info: { role: "user" },
+            parts: [{ type: "text", text: "user message" }],
+          },
+          {
+            info: { role: "assistant" },
+            parts: [{ type: "text", text: '{ "filesWritten": ["latest.md"] }' }],
+          },
+        ],
+        error: undefined,
+      },
+    });
+    const tracker = makeTracker();
+
+    const result = await promptAndWait(
+      client,
+      "session-1",
+      [{ type: "text", text: "test" }],
+      { tracker },
+    );
+
+    expect(result).toEqual([
+      { type: "text", text: '{ "filesWritten": ["latest.md"] }' },
+    ]);
   });
 });

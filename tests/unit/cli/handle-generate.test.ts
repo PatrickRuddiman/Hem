@@ -1,21 +1,39 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
-vi.mock("../../../src/agents/deduplication-agent.js", () => ({
-  DeduplicationAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockImplementation(async (pages: any) => pages) };
-  }),
-}));
-
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
   ArchitectureAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockResolvedValue("# Architecture\n") };
+    return { run: vi.fn().mockResolvedValue({ filesWritten: ["architecture.md"] }) };
   }),
 }));
 
 vi.mock("../../../src/agents/documentation-agent.js", () => ({
   DocumentationAgent: vi.fn().mockImplementation(function () {
     return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue({ filesWritten: [] }) };
+  }),
+}));
+
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
   }),
 }));
 
@@ -102,7 +120,7 @@ describe("CLI entry point — handleGenerate", () => {
         "--api-key requires --model to specify which provider to use.",
       );
       expect(msg).toContain(
-        "Example: npx hemline --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx",
+        "Example: npx hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx",
       );
     });
 
@@ -147,6 +165,7 @@ describe("CLI entry point — handleGenerate", () => {
         concurrency: 5,
         model: undefined,
         apiKey: undefined,
+        name: "mock-project",
         verbose: false,
         command: "generate",
         authAction: undefined,
@@ -263,7 +282,6 @@ describe("CLI entry point — handleGenerate", () => {
 
       expect(deps.discoverFiles).toHaveBeenCalledTimes(1);
       expect(deps.groupFiles).toHaveBeenCalledTimes(1);
-      expect(deps.createPlan).toHaveBeenCalledTimes(1);
       expect(deps.generateDocumentation).toHaveBeenCalledTimes(1);
       expect(deps.renderDashboard).toHaveBeenCalledTimes(1);
     });

@@ -38,7 +38,7 @@ describe("auth — handleAuthLogin", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hem-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -244,7 +244,7 @@ describe("auth — handleAuthList", () => {
   beforeEach(async () => {
     tempDir = join(
       tmpdir(),
-      `hemline-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      `hem-test-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     );
   });
 
@@ -337,7 +337,7 @@ describe("auth — handleAuthList", () => {
       await handleAuthList(client, tempDir, cap.writeFn);
 
       expect(cap.output).toContain("No providers connected.");
-      expect(cap.output).toContain("npx hemline auth login");
+      expect(cap.output).toContain("npx hem auth login");
     });
   });
 

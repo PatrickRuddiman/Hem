@@ -6,6 +6,7 @@ import {
   PhaseRow,
   GroupRow,
   GenerationDashboard,
+  ExplorationDashboard,
   Summary,
   App,
   formatElapsed,
@@ -15,12 +16,13 @@ import type {
   PhaseRowProps,
   GroupRowProps,
   GenerationDashboardProps,
+  ExplorationDashboardProps,
   SummaryProps,
   AppProps,
   DashboardHandle,
 } from "../../../src/progress.js";
 import type { ProgressState, GroupStatus } from "../../../src/types.js";
-import { createProgressState, sampleGroupStatuses } from "./_fixtures.js";
+import { createProgressState, sampleGroupStatuses, sampleExplorationStatuses } from "./_fixtures.js";
 
 /*
  * Tests for src/progress.tsx — Pipeline Dashboard Components (T024, T031)
@@ -28,7 +30,7 @@ import { createProgressState, sampleGroupStatuses } from "./_fixtures.js";
  * Verifies that:
  *   - Header renders version and model label
  *   - PhaseRow renders label, description, and status indicators
- *   - GroupRow renders correct icons for each status
+ *   - GroupRow renders correct icons for each status (using groupId)
  *   - GenerationDashboard shows all group rows
  *   - Summary renders success/warning messages with timing
  *   - formatElapsed formats durations correctly
@@ -50,7 +52,7 @@ describe("progress — Header", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("hemline v1.0.0");
+    expect(frame).toContain("Hem v1.0.0");
   });
 
   it("renders the model label", () => {
@@ -78,7 +80,7 @@ describe("progress — Header", () => {
     const frame = lastFrame()!;
 
     expect(frame).toContain("opencode/gpt-5-nano");
-    expect(frame).toContain("hemline v1.0.0");
+    expect(frame).toContain("Hem v1.0.0");
   });
 });
 
@@ -118,7 +120,7 @@ describe("progress — PhaseRow", () => {
 
   it("renders 'Pending' when pending", () => {
     const { lastFrame } = render(
-      <PhaseRow label="dedup" description="Pending" status="pending" />,
+      <PhaseRow label="organization" description="Pending" status="pending" />,
     );
     const frame = lastFrame()!;
 
@@ -137,7 +139,7 @@ describe("progress — PhaseRow", () => {
   });
 
   it("renders different phase labels correctly", () => {
-    const phases = ["discovery", "grouping", "planning", "generation", "dedup", "indexing"];
+    const phases = ["discovery", "grouping", "exploration", "generation", "organization", "cross-references", "architecture", "indexing"];
     for (const phase of phases) {
       const { lastFrame } = render(
         <PhaseRow label={phase} description="test" status="done" />,
@@ -153,8 +155,7 @@ describe("progress — PhaseRow", () => {
 describe("progress — GroupRow", () => {
   it("renders completed group with checkmark and label", () => {
     const group: GroupStatus = {
-      topicId: "user-feature",
-      outputPath: "features/user.md",
+      groupId: "user-feature",
       label: "UserController, UserService",
       status: "completed",
     };
@@ -162,28 +163,26 @@ describe("progress — GroupRow", () => {
     const frame = lastFrame()!;
 
     expect(frame).toContain("\u2713");
-    expect(frame).toContain("features/user.md");
+    expect(frame).toContain("user-feature");
     expect(frame).toContain("UserController, UserService");
   });
 
   it("renders generating group with spinner text", () => {
     const group: GroupStatus = {
-      topicId: "services-layer",
-      outputPath: "layers/services.md",
+      groupId: "services-layer",
       label: "Services overview",
       status: "generating",
     };
     const { lastFrame } = render(<GroupRow group={group} />);
     const frame = lastFrame()!;
 
-    expect(frame).toContain("layers/services.md");
+    expect(frame).toContain("services-layer");
     expect(frame).toContain("Generating...");
   });
 
   it("renders failed group with cross", () => {
     const group: GroupStatus = {
-      topicId: "payment-feature",
-      outputPath: "features/payment.md",
+      groupId: "payment-feature",
       label: "PaymentController",
       status: "failed",
     };
@@ -191,14 +190,13 @@ describe("progress — GroupRow", () => {
     const frame = lastFrame()!;
 
     expect(frame).toContain("\u2717");
-    expect(frame).toContain("features/payment.md");
+    expect(frame).toContain("payment-feature");
     expect(frame).toContain("Failed");
   });
 
   it("renders queued group with dot and 'Queued'", () => {
     const group: GroupStatus = {
-      topicId: "notification-feature",
-      outputPath: "features/notification.md",
+      groupId: "notification-feature",
       label: "NotificationService",
       status: "queued",
     };
@@ -206,7 +204,7 @@ describe("progress — GroupRow", () => {
     const frame = lastFrame()!;
 
     expect(frame).toContain("\u00B7");
-    expect(frame).toContain("features/notification.md");
+    expect(frame).toContain("notification-feature");
     expect(frame).toContain("Queued");
   });
 });
@@ -224,11 +222,11 @@ describe("progress — GenerationDashboard", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("features/user.md");
-    expect(frame).toContain("features/order.md");
-    expect(frame).toContain("layers/services.md");
-    expect(frame).toContain("features/notification.md");
-    expect(frame).toContain("features/payment.md");
+    expect(frame).toContain("user-feature");
+    expect(frame).toContain("order-feature");
+    expect(frame).toContain("services-layer");
+    expect(frame).toContain("notification-feature");
+    expect(frame).toContain("payment-feature");
   });
 
   it("shows completed groups with checkmarks", () => {
@@ -426,7 +424,7 @@ describe("progress — App", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("hemline v1.0.0");
+    expect(frame).toContain("Hem v1.0.0");
     expect(frame).toContain("anthropic/claude-sonnet-4");
   });
 
@@ -440,9 +438,11 @@ describe("progress — App", () => {
 
     expect(frame).toContain("[discovery]");
     expect(frame).toContain("[grouping]");
-    expect(frame).toContain("[planning]");
+    expect(frame).toContain("[exploration]");
     expect(frame).toContain("[generation]");
-    expect(frame).toContain("[dedup]");
+    expect(frame).toContain("[organization]");
+    expect(frame).toContain("[cross-references]");
+    expect(frame).toContain("[architecture]");
     expect(frame).toContain("[indexing]");
   });
 
@@ -457,8 +457,6 @@ describe("progress — App", () => {
     // discovery should be active, others pending
     expect(frame).toContain("[discovery]");
     // grouping and later phases should show "Pending" status
-    // (we can't easily test for spinner vs pending in text output,
-    //  but we can verify the labels are present)
     expect(frame).toContain("[grouping]");
   });
 
@@ -481,7 +479,6 @@ describe("progress — App", () => {
     // Earlier phases should show checkmarks
     expect(frame).toContain("Found 47 files (3 binary skipped)");
     expect(frame).toContain("12 groups (8 feature, 4 layer)");
-    expect(frame).toContain("14 documentation pages planned");
     expect(frame).toContain("0/14 complete");
   });
 
@@ -498,9 +495,9 @@ describe("progress — App", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("features/user.md");
-    expect(frame).toContain("features/order.md");
-    expect(frame).toContain("layers/services.md");
+    expect(frame).toContain("user-feature");
+    expect(frame).toContain("order-feature");
+    expect(frame).toContain("services-layer");
   });
 
   it("does not render generation dashboard in discovery phase", () => {
@@ -613,28 +610,10 @@ describe("progress — App", () => {
     expect(frame).toContain("12 groups (8 feature, 4 layer)");
   });
 
-  it("shows dedup result when available", () => {
-    const state = createProgressState({
-      phase: "complete",
-      dedupResult: { duplicatesFound: 5 },
-      totalPages: 14,
-      completedSessions: 14,
-      startedAt: 1000000,
-      completedAt: 1060000,
-    });
-    const onStateRef = vi.fn();
-    const { lastFrame } = render(
-      <App initialState={state} onStateRef={onStateRef} />,
-    );
-    const frame = lastFrame()!;
-
-    expect(frame).toContain("5 duplicate concepts consolidated");
-  });
-
   it("shows index files when available", () => {
     const state = createProgressState({
       phase: "complete",
-      indexFiles: ["index.md", "architecture.md", "topic-index.md"],
+      indexFiles: ["index.md", "architecture.md"],
       totalPages: 14,
       completedSessions: 14,
       startedAt: 1000000,
@@ -646,7 +625,7 @@ describe("progress — App", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("index.md, architecture.md, topic-index.md");
+    expect(frame).toContain("index.md, architecture.md");
   });
 });
 
@@ -657,11 +636,11 @@ describe("progress — App", () => {
 describe("progress — concurrent display (T031)", () => {
   it("renders multiple simultaneous spinners for concurrent groups", () => {
     const statuses: GroupStatus[] = [
-      { topicId: "a", outputPath: "features/a.md", label: "A", status: "completed" },
-      { topicId: "b", outputPath: "features/b.md", label: "B", status: "generating" },
-      { topicId: "c", outputPath: "features/c.md", label: "C", status: "generating" },
-      { topicId: "d", outputPath: "features/d.md", label: "D", status: "generating" },
-      { topicId: "e", outputPath: "features/e.md", label: "E", status: "queued" },
+      { groupId: "a", label: "A", status: "completed" },
+      { groupId: "b", label: "B", status: "generating" },
+      { groupId: "c", label: "C", status: "generating" },
+      { groupId: "d", label: "D", status: "generating" },
+      { groupId: "e", label: "E", status: "queued" },
     ];
     const { lastFrame } = render(
       <GenerationDashboard
@@ -679,11 +658,11 @@ describe("progress — concurrent display (T031)", () => {
 
   it("renders mixed statuses (completed, generating, queued, failed) simultaneously", () => {
     const statuses: GroupStatus[] = [
-      { topicId: "a", outputPath: "features/a.md", label: "A docs", status: "completed" },
-      { topicId: "b", outputPath: "features/b.md", label: "B docs", status: "generating" },
-      { topicId: "c", outputPath: "features/c.md", label: "C docs", status: "failed" },
-      { topicId: "d", outputPath: "features/d.md", label: "D docs", status: "queued" },
-      { topicId: "e", outputPath: "features/e.md", label: "E docs", status: "generating" },
+      { groupId: "a", label: "A docs", status: "completed" },
+      { groupId: "b", label: "B docs", status: "generating" },
+      { groupId: "c", label: "C docs", status: "failed" },
+      { groupId: "d", label: "D docs", status: "queued" },
+      { groupId: "e", label: "E docs", status: "generating" },
     ];
     const { lastFrame } = render(
       <GenerationDashboard
@@ -708,9 +687,9 @@ describe("progress — concurrent display (T031)", () => {
 
   it("shows all groups as generating when all are active", () => {
     const statuses: GroupStatus[] = [
-      { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
-      { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
-      { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
+      { groupId: "a", label: "A", status: "generating" },
+      { groupId: "b", label: "B", status: "generating" },
+      { groupId: "c", label: "C", status: "generating" },
     ];
     const { lastFrame } = render(
       <GenerationDashboard
@@ -733,20 +712,20 @@ describe("progress — active session counter in App (T031)", () => {
       totalPages: 14,
       completedSessions: 7,
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
-        { topicId: "d", outputPath: "d.md", label: "D", status: "completed" },
-        { topicId: "e", outputPath: "e.md", label: "E", status: "completed" },
-        { topicId: "f", outputPath: "f.md", label: "F", status: "completed" },
-        { topicId: "g", outputPath: "g.md", label: "G", status: "completed" },
-        { topicId: "h", outputPath: "h.md", label: "H", status: "generating" },
-        { topicId: "i", outputPath: "i.md", label: "I", status: "generating" },
-        { topicId: "j", outputPath: "j.md", label: "J", status: "generating" },
-        { topicId: "k", outputPath: "k.md", label: "K", status: "queued" },
-        { topicId: "l", outputPath: "l.md", label: "L", status: "queued" },
-        { topicId: "m", outputPath: "m.md", label: "M", status: "queued" },
-        { topicId: "n", outputPath: "n.md", label: "N", status: "queued" },
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "completed" },
+        { groupId: "c", label: "C", status: "completed" },
+        { groupId: "d", label: "D", status: "completed" },
+        { groupId: "e", label: "E", status: "completed" },
+        { groupId: "f", label: "F", status: "completed" },
+        { groupId: "g", label: "G", status: "completed" },
+        { groupId: "h", label: "H", status: "generating" },
+        { groupId: "i", label: "I", status: "generating" },
+        { groupId: "j", label: "J", status: "generating" },
+        { groupId: "k", label: "K", status: "queued" },
+        { groupId: "l", label: "L", status: "queued" },
+        { groupId: "m", label: "M", status: "queued" },
+        { groupId: "n", label: "N", status: "queued" },
       ],
     });
     const onStateRef = vi.fn();
@@ -764,9 +743,9 @@ describe("progress — active session counter in App (T031)", () => {
       totalPages: 3,
       completedSessions: 3,
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "completed" },
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "completed" },
+        { groupId: "c", label: "C", status: "completed" },
       ],
     });
     const onStateRef = vi.fn();
@@ -785,11 +764,11 @@ describe("progress — active session counter in App (T031)", () => {
       totalPages: 5,
       completedSessions: 2,
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "completed" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
-        { topicId: "d", outputPath: "d.md", label: "D", status: "queued" },
-        { topicId: "e", outputPath: "e.md", label: "E", status: "queued" },
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "completed" },
+        { groupId: "c", label: "C", status: "generating" },
+        { groupId: "d", label: "D", status: "queued" },
+        { groupId: "e", label: "E", status: "queued" },
       ],
     });
     const onStateRef = vi.fn();
@@ -807,9 +786,9 @@ describe("progress — active session counter in App (T031)", () => {
       totalPages: 3,
       completedSessions: 0,
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "queued" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "queued" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "queued" },
+        { groupId: "a", label: "A", status: "queued" },
+        { groupId: "b", label: "B", status: "queued" },
+        { groupId: "c", label: "C", status: "queued" },
       ],
     });
     let setter: ((partial: Partial<ProgressState>) => void) | undefined;
@@ -828,9 +807,9 @@ describe("progress — active session counter in App (T031)", () => {
     // Simulate 2 groups starting concurrently
     setter!({
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "generating" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "queued" },
+        { groupId: "a", label: "A", status: "generating" },
+        { groupId: "b", label: "B", status: "generating" },
+        { groupId: "c", label: "C", status: "queued" },
       ],
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -841,9 +820,9 @@ describe("progress — active session counter in App (T031)", () => {
     setter!({
       completedSessions: 1,
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "generating" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "generating" },
+        { groupId: "c", label: "C", status: "generating" },
       ],
     });
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -858,11 +837,11 @@ describe("progress — active session counter in App (T031)", () => {
       completedSessions: 1,
       failedSessions: 1,
       groupStatuses: [
-        { topicId: "a", outputPath: "a.md", label: "A", status: "completed" },
-        { topicId: "b", outputPath: "b.md", label: "B", status: "failed" },
-        { topicId: "c", outputPath: "c.md", label: "C", status: "generating" },
-        { topicId: "d", outputPath: "d.md", label: "D", status: "generating" },
-        { topicId: "e", outputPath: "e.md", label: "E", status: "queued" },
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "failed" },
+        { groupId: "c", label: "C", status: "generating" },
+        { groupId: "d", label: "D", status: "generating" },
+        { groupId: "e", label: "E", status: "queued" },
       ],
     });
     const onStateRef = vi.fn();
@@ -896,13 +875,12 @@ describe("progress — dashboard type exports", () => {
   it("exports GroupRowProps interface", () => {
     const props: GroupRowProps = {
       group: {
-        topicId: "test",
-        outputPath: "test.md",
+        groupId: "test",
         label: "Test",
         status: "queued",
       },
     };
-    expect(props.group.topicId).toBe("test");
+    expect(props.group.groupId).toBe("test");
   });
 
   it("exports GenerationDashboardProps interface", () => {
@@ -933,6 +911,13 @@ describe("progress — dashboard type exports", () => {
     expect(props.initialState.phase).toBe("discovery");
   });
 
+  it("exports ExplorationDashboardProps interface", () => {
+    const props: ExplorationDashboardProps = {
+      explorationStatuses: [],
+    };
+    expect(props.explorationStatuses).toEqual([]);
+  });
+
   it("exports DashboardHandle interface", () => {
     const handle: DashboardHandle = {
       updateState: vi.fn(),
@@ -940,5 +925,298 @@ describe("progress — dashboard type exports", () => {
     };
     expect(typeof handle.updateState).toBe("function");
     expect(typeof handle.waitUntilExit).toBe("function");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// Exploration Phase Display Tests (T038)
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — ExplorationDashboard (T038)", () => {
+  it("renders all exploration group rows", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("user-feature");
+    expect(frame).toContain("order-feature");
+    expect(frame).toContain("services-layer");
+    expect(frame).toContain("notification-feature");
+    expect(frame).toContain("payment-feature");
+  });
+
+  it("shows completed exploration groups with checkmarks", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u2713");
+  });
+
+  it("shows queued exploration groups", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Queued");
+  });
+
+  it("shows failed exploration groups with cross", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u2717");
+    expect(frame).toContain("Failed");
+  });
+
+  it("renders empty exploration list gracefully", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={[]} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toBeDefined();
+  });
+});
+
+describe("progress — exploration phase in App (T038)", () => {
+  it("renders exploration phase row with label", () => {
+    const state = createProgressState({ phase: "exploration" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[exploration]");
+  });
+
+  it("shows exploration phase as active when phase is exploration", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: sampleExplorationStatuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[exploration]");
+    // Generation should be pending
+    expect(frame).toContain("[generation]");
+  });
+
+  it("renders exploration dashboard during exploration phase", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: sampleExplorationStatuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("user-feature");
+    expect(frame).toContain("order-feature");
+    expect(frame).toContain("services-layer");
+  });
+
+  it("does not render exploration dashboard in discovery phase", () => {
+    const state = createProgressState({ phase: "discovery" });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).not.toContain("Generating...");
+  });
+
+  it("does not render exploration dashboard in generation phase", () => {
+    const state = createProgressState({
+      phase: "generation",
+      explorationStatuses: sampleExplorationStatuses,
+      groupStatuses: [],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    // No group rows should appear since generation groupStatuses is empty
+    expect(frame).not.toContain("Generating...");
+  });
+
+  it("shows exploration summary count with active groups", () => {
+    const statuses: GroupStatus[] = [
+      { groupId: "a", label: "A", status: "completed" },
+      { groupId: "b", label: "B", status: "completed" },
+      { groupId: "c", label: "C", status: "completed" },
+      { groupId: "d", label: "D", status: "generating" },
+      { groupId: "e", label: "E", status: "generating" },
+      { groupId: "f", label: "F", status: "queued" },
+      { groupId: "g", label: "G", status: "queued" },
+      { groupId: "h", label: "H", status: "queued" },
+    ];
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: statuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 3/8 groups complete (2 active)");
+  });
+
+  it("shows exploration summary count without active when none generating", () => {
+    const statuses: GroupStatus[] = [
+      { groupId: "a", label: "A", status: "completed" },
+      { groupId: "b", label: "B", status: "completed" },
+      { groupId: "c", label: "C", status: "completed" },
+      { groupId: "d", label: "D", status: "queued" },
+      { groupId: "e", label: "E", status: "queued" },
+    ];
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: statuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 3/5 groups complete");
+    expect(frame).not.toContain("active");
+  });
+
+  it("shows exploration summary with failed count", () => {
+    const statuses: GroupStatus[] = [
+      { groupId: "a", label: "A", status: "completed" },
+      { groupId: "b", label: "B", status: "failed" },
+      { groupId: "c", label: "C", status: "failed" },
+      { groupId: "d", label: "D", status: "completed" },
+    ];
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: statuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 2/4 groups complete (2 failed)");
+  });
+
+  it("shows previous phases as done when in exploration phase", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      totalFiles: 47,
+      binaryFilesSkipped: 3,
+      totalGroups: 12,
+      featureGroups: 8,
+      layerGroups: 4,
+      totalPages: 14,
+      explorationStatuses: sampleExplorationStatuses,
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Found 47 files (3 binary skipped)");
+    expect(frame).toContain("12 groups (8 feature, 4 layer)");
+    expect(frame).toContain("[exploration]");
+    expect(frame).toContain("[generation]");
+  });
+
+  it("updates exploration statuses dynamically via state setter", async () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: [
+        { groupId: "a", label: "A", status: "queued" },
+        { groupId: "b", label: "B", status: "queued" },
+        { groupId: "c", label: "C", status: "queued" },
+      ],
+    });
+    let setter: ((partial: Partial<ProgressState>) => void) | undefined;
+    const onStateRef = vi.fn((s: (partial: Partial<ProgressState>) => void) => {
+      setter = s;
+    });
+
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+
+    // Initially all queued
+    expect(lastFrame()!).toContain("Exploring: 0/3 groups complete");
+
+    // Simulate exploration progressing
+    setter!({
+      explorationStatuses: [
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "generating" },
+        { groupId: "c", label: "C", status: "queued" },
+      ],
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(lastFrame()!).toContain("Exploring: 1/3 groups complete (1 active)");
+  });
+
+  it("renders exploration phase between grouping and generation in pipeline order", () => {
+    const state = createProgressState({
+      phase: "complete",
+      totalPages: 10,
+      completedSessions: 10,
+      startedAt: 1000000,
+      completedAt: 1060000,
+      explorationStatuses: [
+        { groupId: "a", label: "A", status: "completed" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    const groupingPos = frame.indexOf("[grouping]");
+    const explorationPos = frame.indexOf("[exploration]");
+    const generationPos = frame.indexOf("[generation]");
+
+    expect(groupingPos).toBeGreaterThan(-1);
+    expect(explorationPos).toBeGreaterThan(-1);
+    expect(generationPos).toBeGreaterThan(-1);
+    expect(explorationPos).toBeGreaterThan(groupingPos);
+    expect(generationPos).toBeGreaterThan(explorationPos);
+  });
+
+  it("shows Pending for exploration description when no statuses", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: [],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("[exploration]");
   });
 });

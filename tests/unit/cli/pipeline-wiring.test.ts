@@ -1,20 +1,34 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 // ── Agent module mocks (must be at module level) ────────────────────────
-const { mockDedupRun, mockArchRun } = vi.hoisted(() => ({
-  mockDedupRun: vi.fn().mockImplementation(async (pages: any) => pages),
-  mockArchRun: vi.fn().mockResolvedValue("# Architecture\n"),
-}));
-
-vi.mock("../../../src/agents/deduplication-agent.js", () => ({
-  DeduplicationAgent: vi.fn().mockImplementation(function () {
-    return { run: mockDedupRun };
-  }),
+const { mockArchRun, mockOrgRun, mockXrefRun, mockIndexRun } = vi.hoisted(() => ({
+  mockArchRun: vi.fn().mockResolvedValue(undefined),
+  mockOrgRun: vi.fn().mockResolvedValue(undefined),
+  mockXrefRun: vi.fn().mockResolvedValue(undefined),
+  mockIndexRun: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock("../../../src/agents/architecture-agent.js", () => ({
   ArchitectureAgent: vi.fn().mockImplementation(function () {
     return { run: mockArchRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/index-agent.js", () => ({
+  IndexAgent: vi.fn().mockImplementation(function () {
+    return { run: mockIndexRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/organization-agent.js", () => ({
+  OrganizationAgent: vi.fn().mockImplementation(function () {
+    return { run: mockOrgRun };
+  }),
+}));
+
+vi.mock("../../../src/agents/crossref-agent.js", () => ({
+  CrossRefAgent: vi.fn().mockImplementation(function () {
+    return { run: mockXrefRun };
   }),
 }));
 
@@ -24,13 +38,27 @@ vi.mock("../../../src/agents/documentation-agent.js", () => ({
   }),
 }));
 
+vi.mock("../../../src/agents/exploration-agent.js", () => ({
+  ExplorationAgent: vi.fn().mockImplementation(function () {
+    return {};
+  }),
+}));
+
+vi.mock("../../../src/agents/grouping-agent.js", () => ({
+  GroupingAgent: vi.fn().mockImplementation(function () {
+    return { run: vi.fn().mockResolvedValue(null) };
+  }),
+}));
+
 beforeEach(() => {
-  mockDedupRun.mockReset().mockImplementation(async (pages: any) => pages);
-  mockArchRun.mockReset().mockResolvedValue("# Architecture\n");
+  mockArchRun.mockReset().mockResolvedValue(undefined);
+  mockOrgRun.mockReset().mockResolvedValue(undefined);
+  mockXrefRun.mockReset().mockResolvedValue(undefined);
+  mockIndexRun.mockReset().mockResolvedValue(undefined);
 });
 
 import { handleGenerate, getExitCode } from "../../../src/index.js";
-import type { DocumentationPage, ProgressState, FileInfo, FileGroup } from "../../../src/types.js";
+import type { GenerationResult, ProgressState, FileInfo, FileGroup } from "../../../src/types.js";
 import {
   createMockDeps,
   createMockClient,
@@ -38,17 +66,15 @@ import {
   createMockFiles,
   createMockGroups,
   createMockOrchestrator,
-  createMockPages,
-  createMockPagesWithFailure,
-  createMockPlan,
-  createMockDedupIndex,
+  createMockResults,
+  createMockResultsWithFailure,
 } from "./_helpers.js";
 
 /*
  * Tests for src/index.ts — getExitCode and pipeline wiring (T025)
  *
  * Verifies that:
- *   - getExitCode returns 0, 1, or 2 based on page statuses
+ *   - getExitCode returns 0, 1, or 2 based on result statuses
  *   - Pipeline stages are called in correct order
  *   - Dashboard state is updated correctly
  *   - Exit codes are set correctly
@@ -58,36 +84,30 @@ import {
 // ── getExitCode tests ──────────────────────────────────────────────────
 
 describe("CLI entry point — getExitCode", () => {
-  it("should return 0 when all pages succeeded", () => {
-    const pages = createMockPages();
-    expect(getExitCode(pages)).toBe(0);
+  it("should return 0 when all results succeeded", () => {
+    const results = createMockResults();
+    expect(getExitCode(results)).toBe(0);
   });
 
-  it("should return 2 when no pages exist", () => {
+  it("should return 2 when no results exist", () => {
     expect(getExitCode([])).toBe(2);
   });
 
-  it("should return 2 when all pages failed", () => {
-    const pages = createMockPagesWithFailure();
-    expect(getExitCode(pages)).toBe(2);
+  it("should return 2 when all results failed", () => {
+    const results = createMockResultsWithFailure();
+    expect(getExitCode(results)).toBe(2);
   });
 
-  it("should return 1 when some pages failed and some succeeded", () => {
-    const pages: DocumentationPage[] = [
-      ...createMockPages(),
+  it("should return 1 when some results failed and some succeeded", () => {
+    const results: GenerationResult[] = [
+      ...createMockResults(),
       {
-        topicId: "extra",
-        title: "Extra",
-        content: "",
-        outputPath: "features/extra.md",
-        sections: [],
-        relatedFiles: [],
-        crossReferences: [],
+        groupId: "extra",
         status: "failed",
         error: "something broke",
       },
     ];
-    expect(getExitCode(pages)).toBe(1);
+    expect(getExitCode(results)).toBe(1);
   });
 });
 
@@ -114,7 +134,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   // ── Pipeline call order ───────────────────────────────────────────
 
   describe("pipeline call order", () => {
-    it("should call pipeline stages in order: discover → group → plan → generate → dedup → indexing", async () => {
+    it("should call pipeline stages in order: discover → orchestrator → group → generate → org → xref → arch → TOC", async () => {
       const callOrder: string[] = [];
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
@@ -127,31 +147,20 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
           callOrder.push("groupFiles");
           return createMockGroups();
         }),
-        createPlan: vi.fn().mockImplementation((groups: FileGroup[], name: string) => {
-          callOrder.push("createPlan");
-          return createMockPlan();
-        }),
         createOrchestrator: vi.fn().mockImplementation(async () => {
           callOrder.push("createOrchestrator");
           return createMockOrchestrator();
         }),
         generateDocumentation: vi.fn().mockImplementation(async () => {
           callOrder.push("generateDocumentation");
-          return createMockPages();
+          return { results: createMockResults(), explorationFindings: [], existingDocs: [] };
         }),
-        createDedupIndex: vi.fn().mockImplementation(async () => {
-          callOrder.push("createDedupIndex");
-          return createMockDedupIndex();
+        ensureDestinationDir: vi.fn().mockImplementation(async () => {
+          callOrder.push("ensureDestinationDir");
         }),
-        embedSections: vi.fn().mockImplementation(async () => {
-          callOrder.push("embedSections");
-        }),
-        findDuplicates: vi.fn().mockImplementation(async () => {
-          callOrder.push("findDuplicates");
-          return [];
-        }),
-        cleanupIndex: vi.fn().mockImplementation(async () => {
-          callOrder.push("cleanupIndex");
+        scanDocFiles: vi.fn().mockImplementation(async () => {
+          callOrder.push("scanDocFiles");
+          return ["features/other.md"];
         }),
         generateTableOfContents: vi.fn().mockImplementation(() => {
           callOrder.push("generateTableOfContents");
@@ -163,20 +172,26 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         writeArchitectureOverview: vi.fn().mockImplementation(async () => {
           callOrder.push("writeArchitectureOverview");
         }),
-        generateTopicIndex: vi.fn().mockImplementation(() => {
-          callOrder.push("generateTopicIndex");
-          return "# Topic Index\n";
-        }),
-        writeTopicIndex: vi.fn().mockImplementation(async () => {
-          callOrder.push("writeTopicIndex");
+        removeEmptyDirs: vi.fn().mockImplementation(async () => {
+          callOrder.push("removeEmptyDirs");
         }),
       });
 
-      // Track ArchitectureAgent.run via the module-level mock
+      // Track agent runs via the module-level mocks
+      mockOrgRun.mockImplementation(async () => {
+        callOrder.push("organizationAgent.run");
+        return undefined;
+      });
+      mockXrefRun.mockImplementation(async () => {
+        callOrder.push("crossRefAgent.run");
+        return undefined;
+      });
       mockArchRun.mockImplementation(async () => {
         callOrder.push("architectureAgent.run");
-        return "# Architecture\n";
+        return undefined;
       });
+      // Force IndexAgent to fail so the fallback procedural TOC path is exercised
+      mockIndexRun.mockRejectedValue(new Error("agent unavailable"));
 
       await handleGenerate(
         { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
@@ -187,18 +202,20 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "discoverFiles",
         "createOrchestrator",
         "groupFiles",
-        "createPlan",
+        "ensureDestinationDir",
         "generateDocumentation",
-        "createDedupIndex",
-        "embedSections",
-        "findDuplicates",
-        "cleanupIndex",
+        "scanDocFiles",            // allDocFiles scan (post-generation)
+        "organizationAgent.run",
+        "scanDocFiles",            // re-scan after organization phase
+        "crossRefAgent.run",
+        "scanDocFiles",            // re-scan after cross-ref phase
+        "architectureAgent.run",
+        "scanDocFiles",            // re-scan after architecture phase
+        "scanDocFiles",            // TOC scan
         "generateTableOfContents",
         "writeTableOfContents",
-        "architectureAgent.run",
-        "writeArchitectureOverview",
-        "generateTopicIndex",
-        "writeTopicIndex",
+        "removeEmptyDirs",
+        "scanDocFiles",            // final page count (totalPages fix)
       ]);
     });
 
@@ -279,9 +296,13 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   // ── Exit codes ────────────────────────────────────────────────────
 
   describe("exit codes", () => {
-    it("should not set exitCode when all pages succeed (exit code 0)", async () => {
+    it("should not set exitCode when all results succeed (exit code 0)", async () => {
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(createMockPages()),
+        generateDocumentation: vi.fn().mockResolvedValue({
+          results: createMockResults(),
+          explorationFindings: [],
+          existingDocs: [],
+        }),
       });
 
       await handleGenerate(
@@ -293,9 +314,13 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
       expect(process.exitCode).toBeUndefined();
     });
 
-    it("should set exitCode to 2 when all pages fail", async () => {
+    it("should set exitCode to 2 when all results fail", async () => {
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(createMockPagesWithFailure()),
+        generateDocumentation: vi.fn().mockResolvedValue({
+          results: createMockResultsWithFailure(),
+          explorationFindings: [],
+          existingDocs: [],
+        }),
       });
 
       await handleGenerate(
@@ -306,23 +331,21 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
       expect(process.exitCode).toBe(2);
     });
 
-    it("should set exitCode to 1 when some pages fail", async () => {
-      const mixedPages: DocumentationPage[] = [
-        ...createMockPages(),
+    it("should set exitCode to 1 when some results fail", async () => {
+      const mixedResults: GenerationResult[] = [
+        ...createMockResults(),
         {
-          topicId: "extra",
-          title: "Extra",
-          content: "",
-          outputPath: "features/extra.md",
-          sections: [],
-          relatedFiles: [],
-          crossReferences: [],
+          groupId: "extra",
           status: "failed",
           error: "oops",
         },
       ];
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(mixedPages),
+        generateDocumentation: vi.fn().mockResolvedValue({
+          results: mixedResults,
+          explorationFindings: [],
+          existingDocs: [],
+        }),
       });
 
       await handleGenerate(
@@ -475,7 +498,11 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
     it("should include failure warnings in the complete state update", async () => {
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        generateDocumentation: vi.fn().mockResolvedValue(createMockPagesWithFailure()),
+        generateDocumentation: vi.fn().mockResolvedValue({
+          results: createMockResultsWithFailure(),
+          explorationFindings: [],
+          existingDocs: [],
+        }),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
 

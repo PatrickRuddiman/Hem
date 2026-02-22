@@ -1,5 +1,5 @@
 /**
- * LLM-assisted file grouping agent for hemline.
+ * LLM-assisted file grouping agent for Hem.
  *
  * Uses an OpenCode session to analyze source files and produce semantically
  * meaningful documentation groups. Falls back gracefully — returns `null`
@@ -14,7 +14,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { promptAndWait, type SessionClient } from "../session.js";
+import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileInfo, FileGroup } from "../types.js";
 import { commonDirectory, toKebabCase } from "../grouping.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
@@ -40,6 +40,7 @@ export class GroupingAgent {
   constructor(
     private client: SessionClient,
     private projectName: string,
+    private tracker: SessionTracker,
   ) {}
 
   /**
@@ -96,7 +97,7 @@ export class GroupingAgent {
       >;
       try {
         createResult = await this.client.session.create({
-          body: { title: `hemline: grouping — ${this.projectName}` },
+          body: { title: `Hem: grouping — ${this.projectName}` },
         });
       } catch (err: unknown) {
         if (isAuthExpired(err)) {
@@ -130,7 +131,7 @@ export class GroupingAgent {
         this.client,
         sessionId,
         [{ type: "text" as const, text: prompt }],
-        { verbose },
+        { verbose, agent: "hem-group", tracker: this.tracker, label: "grouping" },
       );
 
       // 6. Extract text from response
@@ -144,9 +145,6 @@ export class GroupingAgent {
         verbose(
           `[grouping-agent] Response: ${response.length.toLocaleString()} chars`,
         );
-        verbose(`[grouping-agent] --- LLM output ---`);
-        verbose(response);
-        verbose(`[grouping-agent] --- end ---`);
       }
 
       // 7. Parse JSON
@@ -387,10 +385,8 @@ export class GroupingAgent {
    */
   static parseResponse(response: string): GroupingResult[] | null {
     try {
-      // Try fenced ```json block
-      const fencePattern = /```(?:json)?\s*\n([\s\S]*?)\n```/;
-      const match = response.match(fencePattern);
-      const raw = match ? match[1]! : response;
+      // Extract JSON from LLM response (handles fenced blocks, preamble text)
+      const raw = extractJSON(response);
 
       const parsed: unknown = JSON.parse(raw);
       if (!Array.isArray(parsed)) return null;
