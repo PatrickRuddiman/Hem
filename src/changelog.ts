@@ -81,10 +81,27 @@ export function computeChangedFiles(
     timeout: 15_000,
   });
 
+  // `git diff --name-only` always returns paths relative to the repo root,
+  // regardless of cwd. We need to strip the source directory prefix so the
+  // returned paths are relative to sourceRoot (matching FileInfo.path).
+  const repoRoot = execSync("git rev-parse --show-toplevel", {
+    cwd: absoluteSource,
+    encoding: "utf-8",
+    timeout: 5_000,
+  }).trim();
+  const sourceRel = relative(repoRoot, absoluteSource).replace(/\\/g, "/");
+
   return output
     .split("\n")
     .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+    .filter((line) => line.length > 0)
+    .map((line) => {
+      const normalized = line.replace(/\\/g, "/");
+      if (sourceRel && normalized.startsWith(sourceRel + "/")) {
+        return normalized.slice(sourceRel.length + 1);
+      }
+      return normalized;
+    });
 }
 
 // ── Get Current SHA ───────────────────────────────────────────────────

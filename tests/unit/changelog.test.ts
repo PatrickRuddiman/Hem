@@ -1,16 +1,20 @@
 /**
  * Unit tests for src/changelog.ts
  *
- * Tests readLastSHA, writeChangelogEntry, and detectChangedDocs.
- * computeChangedFiles and getCurrentSHA are thin wrappers around
- * execSync — tested indirectly via integration tests.
+ * Tests readLastSHA, writeChangelogEntry, detectChangedDocs, and
+ * computeChangedFiles.
  */
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { mkdtemp, writeFile, readFile, rm, mkdir } from "node:fs/promises";
+import { execSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { readLastSHA, writeChangelogEntry } from "../../src/changelog.js";
+import {
+  readLastSHA,
+  writeChangelogEntry,
+  computeChangedFiles,
+} from "../../src/changelog.js";
 
 // ── readLastSHA ───────────────────────────────────────────────────────
 
@@ -197,5 +201,82 @@ describe("writeChangelogEntry", () => {
     // readLastSHA should return the newest
     const extracted = await readLastSHA(tmpDir);
     expect(extracted).toBe("ccc333ddd444");
+  });
+});
+
+// ── computeChangedFiles ───────────────────────────────────────────────
+
+describe("computeChangedFiles", () => {
+  let repoDir: string;
+
+  beforeEach(async () => {
+    repoDir = await mkdtemp(join(tmpdir(), "hem-git-"));
+    // Initialize a git repo with an initial commit
+    execSync("git init && git config user.email test@test.com && git config user.name Test", {
+      cwd: repoDir,
+    });
+    await mkdir(join(repoDir, "src"), { recursive: true });
+    await writeFile(join(repoDir, "src", "index.ts"), "// init");
+    execSync("git add -A && git commit -m 'init'", { cwd: repoDir });
+  });
+
+  afterEach(async () => {
+    await rm(repoDir, { recursive: true, force: true });
+  });
+
+  it("should return paths relative to sourceRoot when sourceRoot is a subdirectory", async () => {
+    const baseSHA = execSync("git rev-parse HEAD", {
+      cwd: repoDir,
+      encoding: "utf-8",
+    }).trim();
+
+    // Add files inside src/
+    await writeFile(join(repoDir, "src", "auth.ts"), "// auth");
+    await writeFile(join(repoDir, "src", "utils.ts"), "// utils");
+    execSync("git add -A && git commit -m 'add files'", { cwd: repoDir });
+
+    const changed = computeChangedFiles(join(repoDir, "src"), baseSHA);
+
+    // Paths should be relative to src/, NOT repo-root-relative
+    expect(changed.sort()).toEqual(["auth.ts", "utils.ts"]);
+  });
+
+  it("should return paths relative to sourceRoot for nested subdirectories", async () => {
+    const baseSHA = execSync("git rev-parse HEAD", {
+      cwd: repoDir,
+      encoding: "utf-8",
+    }).trim();
+
+    await mkdir(join(repoDir, "src", "features"), { recursive: true });
+    await writeFile(join(repoDir, "src", "features", "login.ts"), "// login");
+    execSync("git add -A && git commit -m 'add nested'", { cwd: repoDir });
+
+    const changed = computeChangedFiles(join(repoDir, "src"), baseSHA);
+
+    expect(changed).toEqual(["features/login.ts"]);
+  });
+
+  it("should work when sourceRoot is the repo root", async () => {
+    const baseSHA = execSync("git rev-parse HEAD", {
+      cwd: repoDir,
+      encoding: "utf-8",
+    }).trim();
+
+    await writeFile(join(repoDir, "README.md"), "# readme");
+    execSync("git add -A && git commit -m 'add readme'", { cwd: repoDir });
+
+    const changed = computeChangedFiles(repoDir, baseSHA);
+
+    expect(changed).toEqual(["README.md"]);
+  });
+
+  it("should return empty array when no files changed", async () => {
+    const currentSHA = execSync("git rev-parse HEAD", {
+      cwd: repoDir,
+      encoding: "utf-8",
+    }).trim();
+
+    const changed = computeChangedFiles(join(repoDir, "src"), currentSHA);
+    expect(changed).toEqual([]);
   });
 });
