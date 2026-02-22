@@ -47,6 +47,7 @@ export function makeCLIOptions(overrides?: Partial<CLIOptions>): CLIOptions {
     apiKey: undefined,
     name: undefined,
     verbose: false,
+    full: false,
     command: "generate",
     authAction: undefined,
     authTarget: undefined,

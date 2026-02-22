@@ -243,6 +243,12 @@ export interface CLIOptions {
   authTarget: string | undefined;
   /** Enable verbose logging to stderr. */
   verbose: boolean;
+  /**
+   * Force full re-generation even when a changelog exists.
+   * Bypasses diff-scoping and re-documents all source files.
+   * Behavior may be unpredictable when docs already exist.
+   */
+  full: boolean;
 }
 
 // ── Exploration ────────────────────────────────────────────────────────

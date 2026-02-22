@@ -167,6 +167,14 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     scanDocFiles: vi.fn().mockResolvedValue(["features/other.md"]),
     ensureDestinationDir: vi.fn().mockResolvedValue(undefined),
     removeEmptyDirs: vi.fn().mockResolvedValue(undefined),
+    readLastSHA: vi.fn().mockResolvedValue(null),
+    computeChangedFiles: vi.fn().mockReturnValue(["index.ts"]),
+    getCurrentSHA: vi.fn().mockReturnValue("abc1234def5678"),
+    detectChangedDocs: vi.fn().mockReturnValue(["features/other.md"]),
+    writeChangelogEntry: vi.fn().mockResolvedValue(undefined),
+    scopeToChangedFiles: vi.fn().mockImplementation(
+      (allFiles: any[]) => allFiles,
+    ),
     ...overrides,
   };
 
