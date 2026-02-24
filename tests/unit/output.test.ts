@@ -21,7 +21,7 @@ import {
  * Tests for src/output.ts
  *
  * Verifies:
- *   - ensureDestinationDir() creates destination + tsgs/ subdir (only prescribed dir)
+ *   - ensureDestinationDir() creates destination directory
  *   - ensureDestinationDir() handles already-existing directories idempotently
  *   - ensureDestinationDir() resolves relative paths to absolute
  *   - resolveOutputPath() resolves valid relative paths within destination
@@ -92,21 +92,6 @@ describe("output", () => {
       expect(await dirExists(join(destDir, "layers"))).toBe(false);
     });
 
-    it("should create the tsgs/ subdirectory", async () => {
-      const destDir = join(FIXTURES_ROOT, "dest-tsgs");
-      await ensureDestinationDir(destDir);
-
-      expect(await dirExists(join(destDir, "tsgs"))).toBe(true);
-    });
-
-    it("should create destination + tsgs/ in a single call", async () => {
-      const destDir = join(FIXTURES_ROOT, "dest-all");
-      await ensureDestinationDir(destDir);
-
-      expect(await dirExists(destDir)).toBe(true);
-      expect(await dirExists(join(destDir, "tsgs"))).toBe(true);
-    });
-
     it("should be idempotent — no error when directories already exist", async () => {
       const destDir = join(FIXTURES_ROOT, "dest-idempotent");
       await ensureDestinationDir(destDir);
@@ -120,7 +105,6 @@ describe("output", () => {
 
       const absoluteDest = resolve(relativeDest);
       expect(await dirExists(absoluteDest)).toBe(true);
-      expect(await dirExists(join(absoluteDest, "tsgs"))).toBe(true);
     });
 
     it("should create nested destination paths", async () => {
@@ -128,7 +112,6 @@ describe("output", () => {
       await ensureDestinationDir(destDir);
 
       expect(await dirExists(destDir)).toBe(true);
-      expect(await dirExists(join(destDir, "tsgs"))).toBe(true);
     });
   });
 
@@ -152,12 +135,6 @@ describe("output", () => {
       const dest = "/project/docs";
       const result = resolveOutputPath(dest, "layers/controllers.md");
       expect(result).toBe(join(resolve(dest), "layers", "controllers.md"));
-    });
-
-    it("should resolve paths in the tsgs/ subdirectory", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "tsgs/database-connectivity.md");
-      expect(result).toBe(join(resolve(dest), "tsgs", "database-connectivity.md"));
     });
 
     it("should reject paths with '..' that escape the destination", () => {
@@ -370,15 +347,6 @@ describe("output", () => {
       expect(files).toEqual([]);
     });
 
-    it("should find .md files in tsgs/ subdirectory", async () => {
-      const destDir = join(FIXTURES_ROOT, "dest-scan-tsgs");
-      await mkdir(join(destDir, "tsgs"), { recursive: true });
-      await writeFile(join(destDir, "tsgs", "db-issues.md"), "# DB");
-
-      const files = await scanDocFiles(destDir);
-
-      expect(files).toContain("tsgs/db-issues.md");
-    });
   });
 
   // ────────────────────────────────────────────────────────────────────
@@ -451,15 +419,6 @@ describe("output", () => {
       const apiIdx = toc.indexOf("## Api");
       const infraIdx = toc.indexOf("## Infra");
       expect(apiIdx).toBeLessThan(infraIdx);
-    });
-
-    it("should render troubleshooting guides section with links", () => {
-      const toc = generateTableOfContents("MyProject", [
-        "tsgs/database-connectivity.md",
-      ]);
-
-      expect(toc).toContain("## Troubleshooting Guides");
-      expect(toc).toContain("[Database Connectivity](./tsgs/database-connectivity.md)");
     });
 
     it("should render Overview section for top-level non-special files", () => {
@@ -535,14 +494,6 @@ describe("output", () => {
       expect(toc).not.toContain("## Layers");
     });
 
-    it("should not include TSG section when no TSG files exist", () => {
-      const toc = generateTableOfContents("MyProject", [
-        "auth/user.md",
-      ]);
-
-      expect(toc).not.toContain("## Troubleshooting Guides");
-    });
-
     it("should sort files within each section", () => {
       const toc = generateTableOfContents("MyProject", [
         "auth/zebra.md",
@@ -562,7 +513,6 @@ describe("output", () => {
         "architecture.md",
         "auth/login.md",
         "infra/services.md",
-        "tsgs/db-issues.md",
         "getting-started.md",
         "index.md",
       ]);
@@ -570,24 +520,20 @@ describe("output", () => {
       expect(toc).toContain("## Quick navigation");
       expect(toc).toContain("## Auth");
       expect(toc).toContain("## Infra");
-      expect(toc).toContain("## Troubleshooting Guides");
       expect(toc).toContain("## Overview");
       // Page count should exclude index.md
-      expect(toc).toContain("5 pages");
+      expect(toc).toContain("4 pages");
     });
 
-    it("should place subdirectory sections before TSGs, TSGs before Overview", () => {
+    it("should place subdirectory sections before Overview", () => {
       const toc = generateTableOfContents("MyProject", [
         "auth/login.md",
-        "tsgs/db-issues.md",
         "getting-started.md",
       ]);
 
       const authIdx = toc.indexOf("## Auth");
-      const tsgIdx = toc.indexOf("## Troubleshooting Guides");
       const overviewIdx = toc.indexOf("## Overview");
-      expect(authIdx).toBeLessThan(tsgIdx);
-      expect(tsgIdx).toBeLessThan(overviewIdx);
+      expect(authIdx).toBeLessThan(overviewIdx);
     });
   });
 
@@ -858,10 +804,6 @@ describe("output", () => {
       expect(fileToTitle("opencode-server.md")).toBe("OpenCode Server");
     });
 
-    it("should handle TSG/TSGs special casing", () => {
-      expect(fileToTitle("tsgs/tsg-database.md")).toBe("TSG Database");
-    });
-
     it("should strip directory prefix", () => {
       expect(fileToTitle("features/user-authentication.md")).toBe("User Authentication");
     });
@@ -910,15 +852,6 @@ describe("output", () => {
       expect(linkList).toContain("## Infra");
       expect(linkList).toContain("[Login](./auth/login.md)");
       expect(linkList).toContain("[Services](./infra/services.md)");
-    });
-
-    it("should place TSG files in Troubleshooting Guides section", () => {
-      const linkList = generateTocLinkList("MyProject", [
-        "tsgs/db-issues.md",
-      ]);
-
-      expect(linkList).toContain("## Troubleshooting Guides");
-      expect(linkList).toContain("[Db Issues](./tsgs/db-issues.md)");
     });
 
     it("should place top-level files in Overview section", () => {

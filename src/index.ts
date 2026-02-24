@@ -982,5 +982,7 @@ const isDirectRun =
 
 if (isDirectRun) {
   const prog = buildProgram();
-  prog.parseAsync(process.argv);
+  prog.parseAsync(process.argv).then(() => {
+    process.exit(process.exitCode ?? 0);
+  });
 }

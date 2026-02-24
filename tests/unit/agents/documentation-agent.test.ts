@@ -826,16 +826,6 @@ describe("DocumentationAgent.buildPrompt", () => {
     expect(prompt).toContain("Directory structure");
     expect(prompt).toContain("Number of files");
   });
-
-  it("should include TSG inline writing instructions", () => {
-    const group = makeGroup();
-    const context = makeContext();
-
-    const prompt = DocumentationAgent.buildPrompt(group, context);
-
-    expect(prompt).toContain("Write TSGs inline");
-    expect(prompt).toContain("tsgs/");
-  });
 });
 
 // ── run() ───────────────────────────────────────────────────────────────

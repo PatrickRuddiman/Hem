@@ -354,9 +354,8 @@ describe("types", () => {
       "operational",
       "conceptual",
       "architectural",
-      "troubleshooting",
     ];
-    expect(categories).toHaveLength(4);
+    expect(categories).toHaveLength(3);
   });
 
   // ── IntegrationDiscovery ─────────────────────────────────────────
