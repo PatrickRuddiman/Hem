@@ -169,7 +169,7 @@ The scan is performed by `scanExistingDocs()` in the orchestrator, which uses `f
 - **Timeout**: If the session exceeds `MAX_PROMPT_TIMEOUT_MS` (30 minutes), `promptAndWait()` returns whatever exists. Since the agent writes files directly, partial results may already be on disk.
 - **Retry**: The orchestrator provides one automatic retry for doc agent failures. On the second failure, the group is permanently marked as failed in `GenerationResult`.
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline Overview](./overview.md) -- End-to-end pipeline architecture and streaming design
 - [Session Management](./session-management.md) -- promptAndWait(), SessionTracker, timeout handling
@@ -180,3 +180,6 @@ The scan is performed by `scanExistingDocs()` in the orchestrator, which uses `f
 - [Terminal UI & Progress Reporting](../terminal-ui-and-progress/overview.md) -- How generation progress is displayed
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- `GroupRow` component that renders per-group status
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- Post-generation organization that restructures doc agent output
+- [Index Agent](../inter-agent-communication/index-agent.md) -- Post-generation agent that builds the `index.md` landing page from doc agent output
+- [Incremental Generation](../incremental-generation/overview.md) -- How the pipeline decides which file groups need re-documentation
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging the organization pass that processes doc agent output

@@ -140,9 +140,9 @@ Conditional sub-dashboards appear based on the current phase:
 
 - **`phase === "exploration"`**: The `ExplorationDashboard` component renders,
   showing per-group exploration progress with spinners for active groups and
-  checkmarks for completed ones.
+  checkmarks for completed ones. See [Exploration Agent](../exploration-and-documentation/exploration-agent.md) for how these sessions are driven.
 - **`phase === "generation"`**: The `GenerationDashboard` component renders,
-  showing per-group generation progress.
+  showing per-group generation progress. See [Documentation Agent](../exploration-and-documentation/documentation-agent.md) for the agents producing this output.
 - **`phase === "complete"` or `"error"`**: The `Summary` component renders,
   showing total pages, failure count, elapsed time, and warnings.
 
@@ -352,3 +352,5 @@ with a mock.
 - [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- agent whose per-group progress is rendered by `ExplorationDashboard`
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- agent whose per-group progress is rendered by `GenerationDashboard`
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- agent driving the `organization` phase row
+- [Index Agent](../inter-agent-communication/index-agent.md) -- agent driving the `indexing` phase row
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging issues visible during the `organization` phase in the dashboard

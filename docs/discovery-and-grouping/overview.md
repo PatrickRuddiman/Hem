@@ -1,6 +1,6 @@
 # File Discovery & Grouping Pipeline
 
-## What It Is
+## What it is
 
 The file discovery and grouping pipeline is the foundational stage of Hem's
 documentation generation. It answers two questions:
@@ -12,7 +12,7 @@ Every downstream phase -- [exploration](../exploration-and-documentation/explora
 and [index building](../terminal-ui-and-progress/output-management.md#table-of-contents-generation) -- depends on the [`FileInfo[]`](./shared-types.md#fileinfo) and [`FileGroup[]`](./shared-types.md#filegroup) arrays that
 this pipeline produces.
 
-## Why It Exists
+## Why it exists
 
 Hem generates documentation for entire codebases automatically. To do this well,
 it must first understand what files are present and how they relate to each other.
@@ -20,7 +20,7 @@ Dumping every file into a single document would be unreadable; documenting each
 file individually would produce fragmented output. The grouping step bridges this
 gap by clustering related files into coherent documentation topics.
 
-## How It Works
+## How it works
 
 The pipeline runs in two sequential phases controlled by `src/index.ts`:
 
@@ -30,7 +30,7 @@ The pipeline runs in two sequential phases controlled by `src/index.ts`:
    fails for any reason, fall back to deterministic heuristic grouping via
    `groupFiles()`.
 
-### Pipeline Data Flow
+### Pipeline data flow
 
 ```mermaid
 flowchart TD
@@ -47,7 +47,7 @@ flowchart TD
     J --> K["Post-processing agents"]
 ```
 
-### Fallback Strategy
+### Fallback strategy
 
 The pipeline in `src/index.ts:419-425` implements a try-LLM-first, heuristic-fallback
 strategy:
@@ -62,7 +62,7 @@ strategy:
 This design ensures that documentation generation never stalls due to LLM
 unavailability.
 
-## Key Modules
+## Key modules
 
 | Module | Purpose | Source |
 |--------|---------|--------|
@@ -71,7 +71,7 @@ unavailability.
 | `agents/grouping-agent.ts` | LLM-powered semantic grouping with hallucination guards | [LLM grouping agent](./llm-grouping-agent.md) |
 | `types.ts` | Shared `FileInfo` and `FileGroup` interfaces | [Shared types](./shared-types.md) |
 
-## Shared Type Definitions
+## Shared type definitions
 
 The two core interfaces that flow through the entire pipeline are defined in
 `src/types.ts`:
@@ -85,7 +85,7 @@ The two core interfaces that flow through the entire pipeline are defined in
 See [Shared types](./shared-types.md) for the full interface definitions and
 field semantics.
 
-## How Group Types Are Used Downstream
+## How group types are used downstream
 
 The `FileGroup.type` field (`"vertical"` or `"horizontal"`) carries semantic
 meaning into downstream phases:
@@ -99,7 +99,7 @@ meaning into downstream phases:
 - **Pipeline summary**: The group type breakdown is logged during verbose output
   to help users understand how their codebase was partitioned.
 
-## Integration Reference
+## Integration reference
 
 For detailed information on how this pipeline integrates with external libraries
 and services, see:
@@ -108,7 +108,7 @@ and services, see:
 - [OpenCode SDK integration](./integrations.md#opencode-sdk-session-api)
 - [Node.js fs/promises integration](./integrations.md#nodejs-fspromises)
 
-## Cross-Group Dependencies
+## Cross-group dependencies
 
 This pipeline feeds into several other Hem subsystems:
 
@@ -118,3 +118,6 @@ This pipeline feeds into several other Hem subsystems:
    Displays grouping statistics and progress during the pipeline run.
 - **[Inter-Agent Communication](../inter-agent-communication/overview.md)** --
    Organizes and deduplicates the generated documentation files post-generation.
+- **[Incremental Generation](../incremental-generation/overview.md)** --
+   How `scopeToChangedFiles()` narrows the `FileInfo[]` array to only changed
+   files before grouping begins. See also [Diff Scoping](../incremental-generation/diff-scoping.md).

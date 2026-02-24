@@ -222,7 +222,7 @@ encoding). Practical limits:
   generated files (>50 MB), consider using a more restrictive glob pattern to
   exclude them (e.g., `**/*.ts` instead of `**/*`).
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline overview](./overview.md) -- How discovery and grouping fit into Hem's pipeline
 - [File discovery](./file-discovery.md) -- How fast-glob and fs/promises are used in discovery

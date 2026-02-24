@@ -75,27 +75,21 @@ All files are written using `utf-8` encoding, explicitly specified in the
 
 ### `ensureDestinationDir()`
 
-Creates the destination directory and a `tsgs/` subdirectory:
+Creates the destination directory if it does not already exist:
 
 ```
 destination/
-└── tsgs/
 ```
 
-**What is the `tsgs/` subdirectory?** It stands for "Troubleshooting Guides."
-This is the only prescribed subdirectory — all others are created dynamically by
-documentation agents based on the grouping structure. The `tsgs/` directory is
-pre-created because:
+The function calls `mkdir` with `{ recursive: true }`, so it is idempotent --
+calling `ensureDestinationDir()` multiple times has no adverse effect. If the
+directory already exists, the call is a no-op.
 
-1. It is a well-known location that the TOC generator renders as a dedicated
-   "Troubleshooting Guides" section.
-2. Multiple agents may write TSG files concurrently, so the directory must exist
-   before any agent starts.
-3. The naming convention (`tsgs/`) is used as a signal by the TOC generator to
-   apply special heading treatment (see [TOC generation](#table-of-contents-generation)).
+All subdirectories (e.g., feature-specific folders, topic groupings) are created
+dynamically by the documentation agents themselves as they write files. There
+are no prescribed subdirectories.
 
-Both `mkdir` calls use `{ recursive: true }`, so they are idempotent — calling
-`ensureDestinationDir()` multiple times has no adverse effect.
+See: `src/output.ts:50-56`
 
 ### `validateDestinationPath()`
 
@@ -208,9 +202,9 @@ This documentation covers {N} pages.
 
 The TOC supports two generation modes:
 
-1. **AI-generated index with procedural TOC**: The `IndexAgent` generates an
+1. **AI-generated index with procedural TOC**: The [IndexAgent](../inter-agent-communication/index-agent.md) generates an
    `index.md` file containing narrative content and a `<!-- TOC -->` placeholder.
-   The `replaceTocPlaceholder()` function at `src/output.ts:294-304` replaces
+   The `replaceTocPlaceholder()` function at `src/output.ts:277-287` replaces
    this placeholder with the procedurally generated link list.
 
 2. **Fallback**: If the AI-generated content does not contain `<!-- TOC -->`,
@@ -237,7 +231,7 @@ with acronym awareness:
 | `cli-entry-point.md` | CLI Entry Point |
 | `opencode-sdk-usage.md` | OpenCode SDK Usage |
 
-The `ACRONYM_MAP` constant at `src/output.ts:330-341` defines these mappings:
+The `ACRONYM_MAP` constant at `src/output.ts:313-322` defines these mappings:
 
 | Key | Replacement |
 |---|---|
@@ -246,14 +240,12 @@ The `ACRONYM_MAP` constant at `src/output.ts:330-341` defines these mappings:
 | `sdk` | `SDK` |
 | `sse` | `SSE` |
 | `mcp` | `MCP` |
-| `tsg` | `TSG` |
-| `tsgs` | `TSGs` |
 | `api` | `API` |
 | `ui` | `UI` |
 | `opencode` | `OpenCode` |
 
 **How to extend with new domain-specific terms**: Add new entries to the
-`ACRONYM_MAP` object in `src/output.ts:330-341`. The key must be the lowercase
+`ACRONYM_MAP` object in `src/output.ts:313-322`. The key must be the lowercase
 version of the word as it appears in kebab-case filenames. The value is the
 canonical casing to use in titles. For example, to add support for "GraphQL":
 
@@ -264,9 +256,14 @@ const ACRONYM_MAP: Record<string, string> = {
 };
 ```
 
-The `dirToHeading()` function uses the same kebab-to-title approach for
-directory names but does not use the acronym map. Directory headings use simple
-first-letter capitalization.
+The `dirToHeading()` function converts kebab-case directory names to section
+headings using simple first-letter capitalization only. Unlike `fileToTitle()`,
+it does **not** consult the `ACRONYM_MAP`. This means directory names like
+`api-reference` become "Api Reference" (not "API Reference"). To get
+acronym-aware directory headings, the acronym map lookup would need to be added
+to `dirToHeading()`.
+
+See: `src/output.ts:299-304`
 
 ## Architecture overview writing
 
@@ -331,5 +328,8 @@ flowchart TD
   `isPathWithin()` used for path validation, and uses fast-glob for source scanning
 - [Discovery Shared Types](../discovery-and-grouping/shared-types.md) -- `FileInfo` and `FileGroup` types that flow through the pipeline
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- post-processing agent that triggers `removeEmptyDirs()` cleanup
+- [Index Agent](../inter-agent-communication/index-agent.md) -- post-processing agent that generates `index.md` with the `<!-- TOC -->` placeholder
 - [Decision Queue](../inter-agent-communication/decision-queue.md) -- uses `fs.watch` on the same destination directory for MERGE/DELETE sequencing
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- agent that writes files to the destination directory
+- [Changelog Management](../incremental-generation/changelog-management.md) -- how `detectChangedDocs()` uses `git status` on the destination directory to record which files changed
+- [Incremental Generation](../incremental-generation/overview.md) -- pipeline-level overview of how destination directory state drives incremental runs

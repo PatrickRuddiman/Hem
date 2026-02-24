@@ -108,7 +108,7 @@ grouping pipeline but owned by other modules:
 - **`GenerationContext`**: Contains `allGroups` field that carries group
   summaries to the [documentation agent](../exploration-and-documentation/documentation-agent.md#cross-group-context).
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline overview](./overview.md) -- How these types flow through the pipeline
 - [File discovery](./file-discovery.md) -- Module that creates `FileInfo` objects

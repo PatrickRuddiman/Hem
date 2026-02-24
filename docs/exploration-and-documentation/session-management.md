@@ -174,7 +174,7 @@ Trade-offs:
 
 The timeout ceiling (`maxTimeoutMs`) can also be overridden, defaulting to `MAX_PROMPT_TIMEOUT_MS` (30 minutes).
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline Overview](./overview.md) -- End-to-end pipeline architecture and error handling
 - [Exploration Agent](./exploration-agent.md) -- How the exploration agent uses `promptAndWait()` and `extractJSON()`
@@ -185,3 +185,5 @@ The timeout ceiling (`maxTimeoutMs`) can also be overridden, defaulting to `MAX_
 - [Shared Type Definitions (Discovery)](../discovery-and-grouping/shared-types.md) -- `FileInfo` and `FileGroup` types that flow into session prompts
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- Uses `SessionClient` methods and SSE subscription for parallel coordination
 - [Message Routing](../inter-agent-communication/message-routing.md) -- SSE event interception that shares the `event.subscribe()` pattern
+- [Incremental Generation](../incremental-generation/overview.md) -- Pipeline-level retry and session recovery that interacts with changelog writes
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging SSE relay, orphaned sessions, and auth expiration during organization

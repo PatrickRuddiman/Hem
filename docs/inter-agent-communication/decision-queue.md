@@ -148,7 +148,6 @@ The timeout is configurable via the `timeoutMs` constructor option.
 See: `src/decision-queue.ts:39` and `src/decision-queue.ts:300-302`
 
 ## Lifecycle
-
 The `DecisionQueue` is instantiated once per `runParallel()` invocation:
 
 1. **Construction** -- The queue is created with the destination path, a relay

@@ -85,14 +85,14 @@ The pipeline executes these phases in order:
 
 | # | Phase | Dashboard label | Description |
 |---|---|---|---|
-| 1 | `discovery` | `[discovery]` | Scan source files |
-| 2 | `grouping` | `[grouping]` | Cluster files into feature/layer groups |
-| 3 | `exploration` | `[exploration]` | LLM reads code, discovers questions and integrations |
-| 4 | `generation` | `[generation]` | LLM writes documentation files |
-| 5 | `organization` | `[organization]` | Deduplication and restructuring |
+| 1 | `discovery` | `[discovery]` | Scan source files ([File Discovery](../discovery-and-grouping/file-discovery.md)) |
+| 2 | `grouping` | `[grouping]` | Cluster files into feature/layer groups ([Heuristic Grouping](../discovery-and-grouping/heuristic-grouping.md), [LLM Grouping](../discovery-and-grouping/llm-grouping-agent.md)) |
+| 3 | `exploration` | `[exploration]` | LLM reads code, discovers questions and integrations ([Exploration Agent](../exploration-and-documentation/exploration-agent.md)) |
+| 4 | `generation` | `[generation]` | LLM writes documentation files ([Documentation Agent](../exploration-and-documentation/documentation-agent.md)) |
+| 5 | `organization` | `[organization]` | Deduplication and restructuring ([Organization Agent](../inter-agent-communication/organization-agent.md)) |
 | 6 | `crossref` | `[cross-references]` | Inter-document link injection |
 | 7 | `architecture` | `[architecture]` | Architecture overview generation |
-| 8 | `indexing` | `[indexing]` | Landing page and TOC generation |
+| 8 | `indexing` | `[indexing]` | Landing page and TOC generation ([Index Agent](../inter-agent-communication/index-agent.md)) |
 
 Two terminal states also exist: `complete` and `error`.
 
@@ -114,3 +114,5 @@ field drives conditional rendering.
 - [Session Management](../exploration-and-documentation/session-management.md) -- `SessionTracker` and `promptAndWait` whose lifecycle drives `GroupStatus` transitions
 - [File Discovery](../discovery-and-grouping/file-discovery.md) -- discovery phase that populates `totalFiles` in `ProgressState`
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- the `organization` phase that the dashboard renders
+- [Incremental Generation](../incremental-generation/overview.md) -- how the pipeline decides which files to process, affecting what the dashboard displays
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging the parallel organization pass visible in the dashboard
