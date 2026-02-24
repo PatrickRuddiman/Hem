@@ -78,6 +78,14 @@ import {
   ensureDestinationDir,
   removeEmptyDirs,
 } from "./output.js";
+import {
+  readLastSHA,
+  computeChangedFiles,
+  getCurrentSHA,
+  detectChangedDocs,
+  writeChangelogEntry,
+} from "./changelog.js";
+import { scopeToChangedFiles } from "./diff-scope.js";
 
 // ── Version ────────────────────────────────────────────────────────────
 
@@ -114,6 +122,12 @@ export interface Dependencies {
   scanDocFiles: typeof scanDocFiles;
   ensureDestinationDir: typeof ensureDestinationDir;
   removeEmptyDirs: typeof removeEmptyDirs;
+  readLastSHA: typeof readLastSHA;
+  computeChangedFiles: typeof computeChangedFiles;
+  getCurrentSHA: typeof getCurrentSHA;
+  detectChangedDocs: typeof detectChangedDocs;
+  writeChangelogEntry: typeof writeChangelogEntry;
+  scopeToChangedFiles: typeof scopeToChangedFiles;
 }
 
 /** Default (production) dependency bag. */
@@ -141,6 +155,12 @@ export const defaultDeps: Dependencies = {
   scanDocFiles,
   ensureDestinationDir,
   removeEmptyDirs,
+  readLastSHA,
+  computeChangedFiles,
+  getCurrentSHA,
+  detectChangedDocs,
+  writeChangelogEntry,
+  scopeToChangedFiles,
 };
 
 // ── Handlers ───────────────────────────────────────────────────────────
@@ -184,6 +204,7 @@ export async function handleGenerate(
     apiKey?: string;
     name?: string;
     verbose?: boolean;
+    full?: boolean;
   },
   deps: Dependencies = defaultDeps,
 ): Promise<CLIOptions | null> {
@@ -206,6 +227,7 @@ export async function handleGenerate(
     apiKey: opts.apiKey,
     name: opts.name,
     verbose: opts.verbose ?? false,
+    full: opts.full ?? false,
     command: "generate",
     authAction: undefined,
     authTarget: undefined,
@@ -361,7 +383,7 @@ export async function handleGenerate(
       cliOptions.files,
       absoluteDestination,
     );
-    const textFiles = allFiles.filter((f) => !f.isBinary);
+    let textFiles = allFiles.filter((f) => !f.isBinary);
     const binaryCount = allFiles.length - textFiles.length;
 
     if (textFiles.length === 0) {
@@ -376,6 +398,68 @@ export async function handleGenerate(
 
     if (cliOptions.verbose) {
       process.stderr.write(`[discovery] Found ${allFiles.length} files (${binaryCount} binary skipped)\n`);
+    }
+
+    // ── Step 10a′: Diff-scoped incremental generation ──────────────────
+    // When a previous run's SHA exists in changelog.md (and --full is not
+    // set), narrow textFiles to only those that changed since the last run.
+    let prevSHA: string | null = null;
+    try {
+      prevSHA = await deps.readLastSHA(absoluteDestination);
+    } catch {
+      // changelog.md unreadable — treat as first run
+    }
+
+    if (cliOptions.full) {
+      // Check if docs already exist to warn about unpredictable behavior
+      const existingDocs = await deps.scanDocFiles(absoluteDestination);
+      if (existingDocs.length > 0) {
+        process.stderr.write(
+          "Warning: --full forces complete re-generation. " +
+          "Behavior may be unpredictable when docs already exist.\n",
+        );
+      }
+    } else if (prevSHA) {
+      try {
+        const changedPaths = deps.computeChangedFiles(
+          absoluteSource,
+          prevSHA,
+        );
+
+        if (changedPaths.length === 0) {
+          process.stderr.write(
+            "No source changes since last run — skipping generation.\n",
+          );
+          process.exitCode = 0;
+          await waitUntilExit();
+          return cliOptions;
+        }
+
+        textFiles = deps.scopeToChangedFiles(textFiles, changedPaths);
+
+        if (cliOptions.verbose) {
+          process.stderr.write(
+            `[diff-scope] ${changedPaths.length} source files changed since ${prevSHA.slice(0, 8)}; ` +
+            `${textFiles.length} match discovery filter\n`,
+          );
+        }
+
+        // If all changed files were binary or outside the glob, skip
+        if (textFiles.length === 0) {
+          process.stderr.write(
+            "Changed files do not match the discovery filter — skipping generation.\n",
+          );
+          process.exitCode = 0;
+          await waitUntilExit();
+          return cliOptions;
+        }
+      } catch (diffError: unknown) {
+        // Git failure (e.g., SHA no longer exists after rebase) — fall back to full scan
+        const msg = diffError instanceof Error ? diffError.message : String(diffError);
+        process.stderr.write(
+          `Warning: Could not compute diff (${msg}). Falling back to full generation.\n`,
+        );
+      }
     }
 
     updateState({
@@ -467,7 +551,7 @@ export async function handleGenerate(
       // Collect all doc files from disk (not from agent results, which may
       // under-report when sessions time out but still write files).
       let allDocFiles = await deps.scanDocFiles(absoluteDestination);
-      allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
+      allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md" && f !== "changelog.md");
 
       // ── Step 10f: Organization phase ──────────────────────────────────
       try {
@@ -485,7 +569,7 @@ export async function handleGenerate(
 
         // Re-scan disk to discover what files exist after organization
         allDocFiles = await deps.scanDocFiles(absoluteDestination);
-        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md" && f !== "changelog.md");
       } catch (orgError: unknown) {
         if (orgError instanceof AuthExpiredError) {
           throw orgError;
@@ -513,7 +597,7 @@ export async function handleGenerate(
 
         // Re-scan disk to discover what files exist after cross-referencing
         allDocFiles = await deps.scanDocFiles(absoluteDestination);
-        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md");
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md" && f !== "changelog.md");
       } catch (xrefError: unknown) {
         if (xrefError instanceof AuthExpiredError) {
           throw xrefError;
@@ -548,7 +632,7 @@ export async function handleGenerate(
 
         // Re-scan disk to discover what files exist after architecture overview
         allDocFiles = await deps.scanDocFiles(absoluteDestination);
-        allDocFiles = allDocFiles.filter(f => f !== "index.md");
+        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "changelog.md");
       } catch (archErr: unknown) {
         if (archErr instanceof AuthExpiredError) {
           throw archErr;
@@ -646,8 +730,35 @@ export async function handleGenerate(
     // Final disk scan to get the actual page count (includes all agent output).
     // This runs AFTER orchestrator shutdown — it's just a filesystem call.
     const finalDocFiles = await deps.scanDocFiles(absoluteDestination);
+
+    // ── Step 10l: Write changelog entry ────────────────────────────────
+    // Detect which doc files were created/updated via git status, then
+    // record a changelog entry with the current HEAD SHA.
+    try {
+      const currentSHA = deps.getCurrentSHA(absoluteSource);
+      const changedDocs = deps.detectChangedDocs(absoluteDestination);
+      await deps.writeChangelogEntry(
+        absoluteDestination,
+        currentSHA,
+        changedDocs,
+        prevSHA === null,
+      );
+      if (cliOptions.verbose) {
+        process.stderr.write(
+          `[changelog] Recorded entry at ${currentSHA.slice(0, 8)} ` +
+          `(${changedDocs.length} doc${changedDocs.length === 1 ? "" : "s"} changed)\n`,
+        );
+      }
+    } catch (changelogError: unknown) {
+      // Changelog is best-effort — don't fail the pipeline
+      const msg = changelogError instanceof Error ? changelogError.message : String(changelogError);
+      if (cliOptions.verbose) {
+        process.stderr.write(`[changelog] Warning: Could not write changelog (${msg})\n`);
+      }
+    }
+
     const totalPages = finalDocFiles.filter(
-      (f) => f !== "index.md",
+      (f) => f !== "index.md" && f !== "changelog.md",
     ).length;
 
     const completedAt = Date.now();
@@ -737,6 +848,7 @@ export async function handleAuth(
     apiKey: undefined,
     name: undefined,
     verbose: false,
+    full: false,
     command: "auth",
     authAction: (action as CLIOptions["authAction"]) ?? undefined,
     authTarget: target,
@@ -833,6 +945,11 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
       "Show detailed logs and LLM output on stderr",
       false,
     )
+    .option(
+      "--full",
+      "Force full re-generation of all docs (behavior may be unpredictable when docs already exist)",
+      false,
+    )
     .action(async (opts) => {
       await handleGenerate(opts, deps);
     });
@@ -865,5 +982,7 @@ const isDirectRun =
 
 if (isDirectRun) {
   const prog = buildProgram();
-  prog.parseAsync(process.argv);
+  prog.parseAsync(process.argv).then(() => {
+    process.exit(process.exitCode ?? 0);
+  });
 }

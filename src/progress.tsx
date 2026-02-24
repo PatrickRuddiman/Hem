@@ -1083,6 +1083,13 @@ export function renderDashboard(initialState: ProgressState, verbose?: boolean):
         stateUpdater(partial);
       }
     },
-    waitUntilExit: () => instance.waitUntilExit(),
+    waitUntilExit: async () => {
+      // Allow React to commit the final state update and Ink to render
+      // the completed frame (spinners → checkmarks) before tearing down.
+      // Ink throttles renders to ~16ms, so 32ms covers two frames.
+      await new Promise((resolve) => setTimeout(resolve, 32));
+      instance.unmount();
+      return instance.waitUntilExit();
+    },
   };
 }

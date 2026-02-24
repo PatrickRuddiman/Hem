@@ -251,10 +251,10 @@ The output module imports these specific functions from `node:fs/promises`:
 
 | Function | Usage | Location |
 |---|---|---|
-| `mkdir` | Create destination and `tsgs/` directories | `src/output.ts:56-57` |
-| `writeFile` | Write `index.md` and `architecture.md` | `src/output.ts:384`, `src/output.ts:401` |
-| `readdir` | List directory contents during cleanup | `src/output.ts:425` |
-| `rmdir` | Remove empty directories | `src/output.ts:441` |
+| `mkdir` | Create destination directory | `src/output.ts:55` |
+| `writeFile` | Write `index.md` and `architecture.md` | `src/output.ts:365`, `src/output.ts:382` |
+| `readdir` | List directory contents during cleanup | `src/output.ts:406` |
+| `rmdir` | Remove empty directories | `src/output.ts:422` |
 
 ### Filesystem permissions required
 
@@ -276,7 +276,7 @@ If the destination is on a read-only filesystem:
 ### File encoding
 
 All documentation files are written with explicit `"utf-8"` encoding. This is
-specified in the `writeFile()` call at `src/output.ts:384`. Node.js defaults to
+specified in the `writeFile()` call at `src/output.ts:365`. Node.js defaults to
 `"utf-8"` for string writes, but Hem specifies it explicitly for clarity and
 to prevent issues if the Node.js default changes in a future version.
 

@@ -42,9 +42,8 @@ export function toKebabCase(name: string): string {
 }
 
 /**
- * Ensures the destination directory and the `tsgs/` subdirectory exist,
- * creating them if necessary. All other subdirectories are created
- * dynamically by the doc agents — only `tsgs/` is prescribed.
+ * Ensures the destination directory exists, creating it if necessary.
+ * Subdirectories are created dynamically by the doc agents.
  *
  * @param destinationPath - Path to the destination directory.
  */
@@ -54,7 +53,6 @@ export async function ensureDestinationDir(
   const absoluteDestination = resolve(destinationPath);
 
   await mkdir(absoluteDestination, { recursive: true });
-  await mkdir(join(absoluteDestination, "tsgs"), { recursive: true });
 }
 
 /**
@@ -147,8 +145,7 @@ export async function scanDocFiles(
  *
  * Scans the provided file list and produces a navigable index grouped by
  * subdirectory. Directory names are auto-converted to section headers
- * (e.g., `auth/` → "## Auth"). The `tsgs/` directory always renders as
- * "## Troubleshooting Guides". Top-level files (excluding `index.md` and
+ * (e.g., `auth/` → "## Auth"). Top-level files (excluding `index.md` and
  * `architecture.md`) are listed under "## Overview" if present.
  *
  * @param projectName     - The project name for the title.
@@ -190,7 +187,6 @@ export function generateTableOfContents(
  * Produces:
  *   - Quick Navigation (link to architecture.md, if present)
  *   - Subdirectory sections (alphabetical)
- *   - Troubleshooting Guides section
  *   - Overview section (top-level non-special files)
  *
  * @param projectName - The project name (unused currently, reserved for future heading customization).
@@ -235,12 +231,10 @@ export function generateTocLinkList(
     files.sort();
   }
 
-  // Render TSGs first (dedicated section name), then other subdirectories
-  // alphabetically, then top-level files last.
-  const tsgFiles = buckets.get("tsgs") ?? [];
+  // Render subdirectories alphabetically, then top-level files last.
   const topLevel = buckets.get("") ?? [];
   const otherDirs = [...buckets.keys()]
-    .filter((k) => k !== "tsgs" && k !== "")
+    .filter((k) => k !== "")
     .sort();
 
   // Subdirectory sections (alphabetical)
@@ -249,17 +243,6 @@ export function generateTocLinkList(
     lines.push(`## ${dirToHeading(dir)}`);
     lines.push("");
     for (const file of files) {
-      const name = fileToTitle(file);
-      lines.push(`- [${name}](./${file})`);
-    }
-    lines.push("");
-  }
-
-  // TSG section (always "Troubleshooting Guides")
-  if (tsgFiles.length > 0) {
-    lines.push("## Troubleshooting Guides");
-    lines.push("");
-    for (const file of tsgFiles) {
       const name = fileToTitle(file);
       lines.push(`- [${name}](./${file})`);
     }
@@ -333,8 +316,6 @@ const ACRONYM_MAP: Record<string, string> = {
   sdk: "SDK",
   sse: "SSE",
   mcp: "MCP",
-  tsg: "TSG",
-  tsgs: "TSGs",
   api: "API",
   ui: "UI",
   opencode: "OpenCode",

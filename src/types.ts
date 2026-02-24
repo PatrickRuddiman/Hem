@@ -243,6 +243,12 @@ export interface CLIOptions {
   authTarget: string | undefined;
   /** Enable verbose logging to stderr. */
   verbose: boolean;
+  /**
+   * Force full re-generation even when a changelog exists.
+   * Bypasses diff-scoping and re-documents all source files.
+   * Behavior may be unpredictable when docs already exist.
+   */
+  full: boolean;
 }
 
 // ── Exploration ────────────────────────────────────────────────────────
@@ -259,8 +265,7 @@ export interface CodeQuestion {
   category:
     | "operational"
     | "conceptual"
-    | "architectural"
-    | "troubleshooting";
+    | "architectural";
   /** Where the answer might be found. */
   suggestedSource?: string;
 }
@@ -352,7 +357,6 @@ export interface ExplorationFindings {
 }
 
 // (Removed: MergeDecision — merge is now handled inline by the doc agent.)
-// (Removed: TSGPage — TSGs are written by the doc agent as needed.)
 
 // ── Agent Permissions ──────────────────────────────────────────────────
 
@@ -370,5 +374,3 @@ export interface AgentPermissionConfig {
   webfetch: "allow" | "deny";
 }
 
-// (Removed: TSGPage, PageTemplateData, TSGTemplateData — agents write
-// files directly and own their own template/structure decisions.)

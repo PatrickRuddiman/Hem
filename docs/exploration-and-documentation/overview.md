@@ -1,6 +1,6 @@
 # Exploration & Documentation Pipeline
 
-## What It Is
+## What it is
 
 The exploration-and-documentation pipeline is Hem's two-phase LLM-driven system
 for generating documentation that answers the questions code asks. Phase 1
@@ -10,7 +10,7 @@ writing agent to produce Markdown files that answer every discovered question.
 Both phases share a common session management layer that handles async prompting,
 completion tracking, and response extraction.
 
-## Source Files
+## Source files
 
 - `src/session.ts` -- Session management, tracking, and response extraction
 - `src/agents/exploration-agent.ts` -- ExplorationAgent class
@@ -18,7 +18,7 @@ completion tracking, and response extraction.
 - `src/types.ts` -- Shared type definitions (ExplorationFindings, GenerationContext, etc.)
 - `src/orchestrator.ts` -- OpenCode server lifecycle and agent permission configuration
 
-## How the Pipeline Works End to End
+## How the pipeline works end to end
 
 The pipeline executes in two sequential phases within a single OpenCode server process:
 
@@ -68,7 +68,7 @@ sequenceDiagram
     Disk-->>Orch: list of generated .md files
 ```
 
-## Cross-Group Context
+## Cross-group context
 
 Each documentation agent receives context about all other groups, not just those with declared cross-dependencies. This design decision is intentional:
 
@@ -78,7 +78,7 @@ Each documentation agent receives context about all other groups, not just those
 
 For details on how cross-group context is assembled, see [Documentation Agent -- Cross-Group Context](./documentation-agent.md#cross-group-context).
 
-## File Discovery After Generation
+## File discovery after generation
 
 The documentation agent's `run()` method returns `void`. It does not produce a manifest or list of files it created. This is by design:
 
@@ -86,7 +86,7 @@ The documentation agent's `run()` method returns `void`. It does not produce a m
 - After all doc agents complete, the orchestrator calls `scanExistingDocs()` to discover what was produced by scanning the destination directory for `.md` files.
 - This scan-based approach avoids coupling the pipeline to any specific file naming convention and makes it resilient to agents that create unexpected directory structures.
 
-## Error Handling and Retry Semantics
+## Error handling and retry semantics
 
 The pipeline handles failures at multiple levels:
 
@@ -97,7 +97,7 @@ The pipeline handles failures at multiple levels:
 - **Doc agent retry**: The orchestrator provides one automatic retry for doc agent failures. On the second failure, the group is marked as permanently failed.
 - **Transient poll errors**: Non-auth status poll errors are silently skipped; the next poll cycle retries automatically.
 
-## OpenCode Server Integration
+## OpenCode server integration
 
 The orchestrator starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`. Key configuration:
 
@@ -106,7 +106,7 @@ The orchestrator starts the OpenCode server via `createOpencode()` from `@openco
 - **Per-agent overrides**: Each agent type gets specific permissions. See [Exploration Agent -- Permissions](./exploration-agent.md#agent-permissions) and [Documentation Agent -- Permissions](./documentation-agent.md#agent-permissions).
 - **SSE event stream**: The `SessionTracker` subscribes to `event.subscribe()` for real-time `session.created` events to detect subagent spawning. See [Session Management -- SSE Subscription](./session-management.md#sse-subscription-and-graceful-degradation). This same SSE subscription mechanism is used by the [inter-agent communication layer](../inter-agent-communication/message-routing.md#sse-event-schema) for broadcast relay.
 
-## Streaming Pipeline Architecture
+## Streaming pipeline architecture
 
 The documentation phase uses a streaming architecture with per-group gate promises, meaning groups can begin documentation as soon as their exploration completes rather than waiting for all explorations to finish. The orchestrator in `generateDocumentation()` coordinates this:
 
@@ -114,7 +114,7 @@ The documentation phase uses a streaming architecture with per-group gate promis
 - Doc agent sessions for a group are launched as soon as that group's exploration findings are available.
 - A centralized `SessionTracker` monitors all concurrent sessions via a single poll loop and SSE subscription.
 
-## Related Documentation
+## Related documentation
 
 - [Session Management](./session-management.md) -- SessionClient interface, SessionTracker lifecycle, polling, timeouts
 - [Exploration Agent](./exploration-agent.md) -- ExplorationAgent behavior, hem-explore configuration, prompt structure
@@ -124,3 +124,5 @@ The documentation phase uses a streaming architecture with per-group gate promis
 - [Shared Types (UI)](../terminal-ui-and-progress/shared-types.md) -- `ExplorationFindings`, `GenerationContext`, `GenerationResult`
 - [Terminal UI & Progress Reporting](../terminal-ui-and-progress/overview.md) -- Real-time dashboard during pipeline execution
 - [Inter-Agent Communication](../inter-agent-communication/overview.md) -- Post-generation organization pass that restructures documentation output
+- [Incremental Generation](../incremental-generation/overview.md) -- How diff-scoping narrows the file set before exploration begins
+- [Diff Scoping](../incremental-generation/diff-scoping.md) -- How `scopeToChangedFiles()` filters discovered files to only changed sources

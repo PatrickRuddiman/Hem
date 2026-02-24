@@ -168,7 +168,7 @@ The module also exports helper functions used by the [LLM grouping agent](./llm-
 - **`commonDirectory(files)`** (`src/grouping.ts:132`): Computes the common
   parent directory for a set of `FileInfo` objects.
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline overview](./overview.md) -- How heuristic grouping fits into the discovery pipeline
 - [File discovery](./file-discovery.md) -- Produces the `FileInfo[]` that this module consumes

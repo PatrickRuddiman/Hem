@@ -10,8 +10,6 @@
  *     many files to create per group.
  *   - The agent writes files directly — Hem does NOT write files.
  *   - If existing docs are provided, the agent merges inline.
- *   - If troubleshooting-worthy patterns are found, the agent writes
- *     TSG files inline.
  */
 
 import {
@@ -248,7 +246,6 @@ export class DocumentationAgent {
       `Guidelines for file organization:`,
       `- Choose a directory layout that reflects how the codebase is actually organized`,
       `- You may use flat files, subdirectories, or nested structures — whatever fits best`,
-      `- **Exception**: Troubleshooting guides MUST go in the \`tsgs/\` subdirectory`,
       `- Use \`.md\` extension for all files`,
       "",
     );
@@ -283,11 +280,9 @@ export class DocumentationAgent {
       `2. **WHAT/WHY/HOW structure**:`,
       `   - Overview pages: convey WHAT the application is and WHY it exists`,
       `   - Module/component pages: convey WHAT it does, WHY it exists, and HOW it works`,
-      `   - TSG pages: convey WHAT the problem is, HOW to diagnose, HOW to fix`,
       "",
       `3. **No verbatim source code (FR-006 / FR-007)**: Reference source files by`,
-      `   path link only. You MAY include operational commands and diagnostic scripts`,
-      `   in TSG pages only.`,
+      `   path link only.`,
       "",
       `4. **Google Markdown style guide**: ATX-style headings, single H1 per page,`,
       `   informative link titles, 4-space indent for nested lists, Markdown over HTML.`,
@@ -433,11 +428,7 @@ export class DocumentationAgent {
       `   the destination directory. Do NOT return Markdown in your response text.`,
       `4. **Generate diagrams**: If exploration findings include complexity signals,`,
       `   generate Mermaid diagrams.`,
-      `5. **Write TSGs inline**: If you encounter troubleshooting-worthy patterns`,
-      `   (common errors, failure modes, operational issues), write a TSG file in the`,
-      `   \`tsgs/\` subdirectory. This is the ONLY prescribed directory — all other`,
-      `   directory choices are yours.`,
-      `6. **Link to related pages**: Use relative paths to link to other documentation`,
+      `5. **Link to related pages**: Use relative paths to link to other documentation`,
       `   pages listed in the group summaries below.`,
       "",
     );

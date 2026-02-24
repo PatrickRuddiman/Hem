@@ -241,7 +241,6 @@ describe("ExplorationAgent.buildPrompt", () => {
     expect(prompt).toContain("operational");
     expect(prompt).toContain("conceptual");
     expect(prompt).toContain("architectural");
-    expect(prompt).toContain("troubleshooting");
   });
 
   it("should include quality standard #1: answer the questions code asks", () => {
@@ -265,7 +264,7 @@ describe("ExplorationAgent.buildPrompt", () => {
     const group = makeGroup();
     const prompt = ExplorationAgent.buildPrompt(group, "/project/src", makeAllGroups());
 
-    expect(prompt).toContain("Categorize each question as `operational`, `conceptual`, `architectural`");
+    expect(prompt).toContain("Categorize each question as `operational`, `conceptual`, or `architectural`");
     expect(prompt).toContain("`category` field");
   });
 
@@ -299,7 +298,6 @@ describe("ExplorationAgent.buildPrompt", () => {
     expect(prompt).toContain("`operational` — accessing, querying, monitoring, rotating credentials");
     expect(prompt).toContain("`conceptual` — understanding design choices, patterns, limitations");
     expect(prompt).toContain("`architectural` — system-level fit, dependencies, failure impact");
-    expect(prompt).toContain("`troubleshooting` — diagnosing failures, reading logs, recovery steps");
   });
 
   // ── FR-006: No Verbatim Source Code Prohibition (T019) ──

@@ -63,6 +63,7 @@ sequenceDiagram
 | [Arbiter Agent](arbiter-agent.md) | `src/agents/arbiter-agent.ts` | Lightweight coordinator that issues DECISION directives |
 | [Decision Queue](decision-queue.md) | `src/decision-queue.ts` | Sequences MERGE/DELETE operations with filesystem watching |
 | [Message Routing](message-routing.md) | (within organization-agent.ts) | Asymmetric routing rules for worker and arbiter messages |
+| [Index Agent](index-agent.md) | `src/agents/index-agent.ts` | Generates `index.md` with a `<!-- TOC -->` placeholder (runs after organization) |
 
 ## Parallel vs. single-agent mode
 
@@ -103,8 +104,11 @@ See: `src/orchestrator.ts` (agent definitions and permission overrides)
 
 ## Related documentation
 
-- [Exploration & Documentation Generation](../exploration-and-documentation/) -- upstream pipeline that produces the files this layer organizes
+- [Exploration & Documentation Generation](../exploration-and-documentation/overview.md) -- upstream pipeline that produces the files this layer organizes
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()`, `SessionTracker`, and SSE subscription used by this layer
-- [File Discovery & Grouping](../discovery-and-grouping/) -- pipeline phase that produces `FileGroup` objects processed upstream
+- [File Discovery & Grouping](../discovery-and-grouping/overview.md) -- pipeline phase that produces `FileGroup` objects processed upstream
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI that displays the `organization` phase status
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- post-organization file scanning and cleanup
+- [Troubleshooting](troubleshooting.md) -- operational debugging for the parallel organization pass
+- [Incremental Generation](../incremental-generation/overview.md) -- how diff-scoping determines which files enter the documentation pipeline before this layer runs
+- [Terminal UI Overview](../terminal-ui-and-progress/overview.md) -- the progress reporting layer that visualizes pipeline phases including organization

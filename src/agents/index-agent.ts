@@ -193,7 +193,6 @@ export class IndexAgent {
       "",
       `4. **Reading guide**: Help readers navigate the documentation. For example:`,
       `   - "New to the project? Start with [Architecture Overview](./architecture.md)."`,
-      `   - "Looking for troubleshooting? See the Troubleshooting Guides section below."`,
       `   - Group documentation into logical themes and explain what each covers.`,
       "",
       `5. **The \`<!-- TOC -->\` placeholder**: Place this where you want the`,

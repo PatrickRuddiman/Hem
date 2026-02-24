@@ -122,7 +122,7 @@ describe("orchestrator", () => {
         "features/auth.md",
         "features/billing.md",
         "layers/api.md",
-        "tsgs/database-connectivity.md",
+        "guides/database-connectivity.md",
       ];
       mockFg.mockResolvedValue(files);
       mockReadFile.mockImplementation(async (path: string) =>

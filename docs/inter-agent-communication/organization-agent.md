@@ -61,6 +61,31 @@ not edit files, so its resource footprint is minimal.
 
 See: `src/agents/organization-agent.ts:36-41` and `src/resources.ts`
 
+### `computeMaxConcurrency()` details
+
+The `computeMaxConcurrency()` function in `src/resources.ts` calculates a
+resource-aware concurrency ceiling:
+
+```
+maxConcurrency = min(freemem / 512MB, cpuCount / 2)
+```
+
+The result is always at least 1, ensuring at least one worker can run regardless
+of system resources. Both `freemem` and `cpuCount` are read from the `os`
+module at call time.
+
+**User override behavior**: If the user passes a `--concurrency` flag, the
+user's value is **clamped** to the computed maximum -- it can lower but never
+exceed the resource-based ceiling. This prevents users from requesting more
+workers than the system can support, which would cause memory pressure or
+excessive context switching.
+
+The arbiter session is excluded from the concurrency count because it does not
+edit files and has a minimal resource footprint (it only reads broadcast
+messages and issues short DECISION responses).
+
+See: `src/resources.ts:1-67`
+
 ## File assignment algorithm
 
 `assignFilesToWorkers()` distributes files using alphabetical sort + round-robin:
@@ -123,6 +148,53 @@ The `runParallel()` method follows this sequence:
 14. **Cleanup** (finally block) -- stop DecisionQueue, stop SSE relay
 
 See: `src/agents/organization-agent.ts:194-625`
+
+## Auth expiration detection
+
+During `runParallel()`, auth expiration is checked at step 9 after all workers
+complete. The `isAuthExpired()` function from `src/auth.ts` recognizes several
+patterns:
+
+| Detection method | Patterns matched |
+|-----------------|------------------|
+| HTTP status codes | `401`, `403` |
+| String error codes | `unauthorized`, `forbidden`, `authentication_error`, `invalid_api_key`, `expired_token` |
+| Message substrings | Case-insensitive matching against the error message text |
+
+If any worker's rejection matches these patterns, the orchestrator throws an
+`AuthExpiredError` with the provider name. This error propagates to the
+top-level pipeline, which can prompt the user to re-authenticate.
+
+The `promptAndWait()` function also performs its own auth checks internally at
+every API boundary (session creation, prompt send, status poll, message read),
+so auth errors are typically caught before the worker promise rejects.
+
+See: `src/auth.ts` and `src/agents/organization-agent.ts:537-547`
+
+## Path validation and symlink behavior
+
+The organization agent operates on files within the destination directory. Path
+confinement relies on two functions from the output and discovery modules:
+
+- **`resolveOutputPath()`** (from `src/output.ts`) -- Validates that a resolved
+  path stays within the destination directory using `path.resolve()`,
+  `path.normalize()`, and `path.relative()`.
+- **`isPathWithin()`** (from `src/discovery.ts`) -- Checks whether one path is
+  within another using `path.resolve()` followed by a string prefix comparison.
+
+**Symlink limitation**: `isPathWithin()` uses `path.resolve()`, which resolves
+`.` and `..` segments but does **not** follow symbolic links (it does not call
+`fs.realpath()`). This means:
+
+- A symlink inside the destination directory that points outside it would pass
+  the `isPathWithin()` check, because the check operates on the logical path,
+  not the physical target.
+- In practice, this is acceptable because the destination directory is typically
+  a freshly created directory without symlinks. The OpenCode permission system
+  provides an additional layer of confinement that prevents agents from writing
+  outside allowed directories.
+
+See: `src/discovery.ts` and `src/output.ts:69-84`
 
 ## SSE event subscription
 
@@ -243,5 +315,8 @@ See: `src/agents/organization-agent.ts:748-817`
 - [Troubleshooting](troubleshooting.md) -- operational debugging
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()`, `SessionTracker`, and `SessionClient` interface used throughout
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- upstream agent whose output this layer reorganizes
+- [Index Agent](index-agent.md) -- downstream post-processing agent that generates `index.md` after organization completes
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- file scanning and cleanup after organization completes
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- renders the `organization` phase in the terminal UI
+- [Incremental Generation](../incremental-generation/overview.md) -- how diff-scoping determines the file set before generation; the organization agent may encounter stale docs from [deleted source files](../incremental-generation/overview.md#stale-documentation-for-deleted-files)
+- [Shared Type Definitions](../terminal-ui-and-progress/shared-types.md) -- `CLIOptions`, `GenerationResult`, and other types referenced by this agent

@@ -52,6 +52,7 @@ The documentation is organized into four sections, each covering a major subsyst
 - [Arbiter Agent](./inter-agent-communication/arbiter-agent.md)
 - [Broadcast MCP Server](./inter-agent-communication/broadcast-mcp-server.md)
 - [Decision Queue](./inter-agent-communication/decision-queue.md)
+- [Index Agent](./inter-agent-communication/index-agent.md)
 - [Message Routing](./inter-agent-communication/message-routing.md)
 - [Organization Agent](./inter-agent-communication/organization-agent.md)
 - [Overview](./inter-agent-communication/overview.md)

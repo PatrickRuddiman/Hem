@@ -167,6 +167,7 @@ describe("CLI entry point — handleGenerate", () => {
         apiKey: undefined,
         name: "mock-project",
         verbose: false,
+        full: false,
         command: "generate",
         authAction: undefined,
         authTarget: undefined,

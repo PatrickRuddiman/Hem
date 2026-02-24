@@ -126,7 +126,6 @@ Categories:
 - `operational` — How to run, configure, or monitor something
 - `conceptual` — Why something works the way it does
 - `architectural` — How components relate to each other
-- `troubleshooting` — How to diagnose and fix problems
 
 **`IntegrationDiscovery`** (`src/types.ts:271-289`): An external dependency.
 Types:

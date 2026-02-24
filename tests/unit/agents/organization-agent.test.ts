@@ -314,13 +314,6 @@ describe("OrganizationAgent", () => {
       expect(prompt).not.toContain("```json");
     });
 
-    it('should contain "tsgs/" rule', () => {
-      const params = makeParams();
-
-      const prompt = OrganizationAgent.buildPrompt(params);
-
-      expect(prompt).toContain("tsgs/");
-    });
   });
 
   // ── buildWorkerPrompt (parallel worker) ────────────────────────────────

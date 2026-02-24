@@ -1,6 +1,6 @@
 # LLM Grouping Agent
 
-## What It Does
+## What it does
 
 The `GroupingAgent` class (`src/agents/grouping-agent.ts`) uses an OpenCode LLM
 session to analyze source files and produce semantically meaningful documentation
@@ -8,7 +8,7 @@ groups. It reads file contents, extracts import dependency graphs, constructs a
 structured prompt, sends it to an LLM, and maps the response back to validated
 [`FileGroup[]`](./shared-types.md#filegroup) objects.
 
-## Why It Exists
+## Why it exists
 
 Heuristic grouping (see [heuristic grouping](./heuristic-grouping.md)) works
 well for codebases that follow standard naming conventions. However, many
@@ -18,9 +18,9 @@ agent understands code semantics -- it can recognize that two files in different
 directories are part of the same feature based on their imports, content, and
 naming.
 
-## How It Works
+## How it works
 
-### Full Pipeline
+### Full pipeline
 
 ```mermaid
 sequenceDiagram
@@ -46,7 +46,7 @@ sequenceDiagram
     GA-->>CLI: FileGroup[] or null
 ```
 
-### Step 1: Read File Contents
+### Step 1: Read file contents
 
 `GroupingAgent.readFiles()` at `src/agents/grouping-agent.ts:209-232` reads every
 discovered file sequentially using `fs.readFile()` with UTF-8 encoding.
@@ -74,12 +74,12 @@ memory. For Hem's use case, files larger than a few MB are unlikely to be
 meaningful source files, and the 40-line truncation in the prompt builder limits
 the impact of large files on the LLM prompt.
 
-### Step 2: Analyze Imports
+### Step 2: Analyze imports
 
 `GroupingAgent.analyzeImports()` at `src/agents/grouping-agent.ts:247-287`
 extracts import relationships between files using regex patterns.
 
-#### Tracked Import Patterns
+#### Tracked import patterns
 
 | Pattern | Example |
 |---------|---------|
@@ -88,7 +88,7 @@ extracts import relationships between files using regex patterns.
 | Dynamic import | `import("./dynamic.js")` |
 | CommonJS require | `require("./cjs.js")` |
 
-#### Why Only Relative Imports?
+#### Why only relative imports?
 
 The import analysis intentionally ignores `node_modules` dependencies
 (`src/agents/grouping-agent.ts:259-263`). The regex patterns only match
@@ -105,7 +105,7 @@ decision:
   `node_modules` import edges would inflate the prompt without improving
   grouping quality.
 
-#### Import Resolution
+#### Import resolution
 
 The `resolveImportPath()` helper at `src/agents/grouping-agent.ts:469-504`
 resolves relative specifiers to known file paths, handling:
@@ -114,7 +114,7 @@ resolves relative specifiers to known file paths, handling:
 - `.js` to `.ts`/`.tsx` extension mapping (TypeScript convention)
 - Path resolution with `..` segments
 
-### Step 3: Build Prompt
+### Step 3: Build prompt
 
 `GroupingAgent.buildPrompt()` at `src/agents/grouping-agent.ts:295-376` constructs
 a structured prompt containing:
@@ -129,7 +129,7 @@ a structured prompt containing:
 6. **Output schema**: Expected JSON format with `id`, `label`, `type`, `files`,
    and `rationale` fields.
 
-#### Prompt Size and Token Limits
+#### Prompt size and token limits
 
 The 40-line-per-file truncation at `src/agents/grouping-agent.ts:311-313` is a
 practical trade-off between providing enough context for meaningful grouping and
@@ -149,14 +149,14 @@ limits are determined by the underlying LLM model. If the prompt exceeds the
 model's context window, the session will return an error, and `GroupingAgent`
 will fall back to heuristic grouping.
 
-### Step 4: Create Session and Send Prompt
+### Step 4: Create session and send prompt
 
 The agent creates an OpenCode session via the SDK
 (`src/agents/grouping-agent.ts:99-101`) and sends the prompt using
 [`promptAndWait()`](../exploration-and-documentation/session-management.md#promptandwait) from `src/session.ts`. The session is titled
 `"Hem: grouping — {projectName}"` for identification in the OpenCode UI.
 
-### Step 5: Parse and Validate Response
+### Step 5: Parse and validate response
 
 `GroupingAgent.parseResponse()` at `src/agents/grouping-agent.ts:386-418` extracts
 and validates JSON from the LLM response:
@@ -168,7 +168,7 @@ and validates JSON from the LLM response:
    `rationale` (string).
 4. Returns `null` if validation fails at any point.
 
-### Step 6: Map to FileGroups (Hallucination Guard)
+### Step 6: Map to FileGroups (hallucination guard)
 
 `GroupingAgent.mapToFileGroups()` at `src/agents/grouping-agent.ts:427-458`
 performs the critical hallucination-guard step, mapping LLM output back to known [`FileInfo`](./shared-types.md#fileinfo) objects:
@@ -179,7 +179,7 @@ performs the critical hallucination-guard step, mapping LLM output back to known
 3. Skip any file paths not found in the known set (LLM hallucinations).
 4. Skip any group with fewer than 2 resolved files.
 
-#### Handling Near-Miss Paths
+#### Handling near-miss paths
 
 The hallucination guard uses strict exact matching
 (`src/agents/grouping-agent.ts:437-438`). If the LLM returns a path that is close
@@ -198,7 +198,7 @@ If all file paths in a group are near-misses, the group is dropped entirely.
 If all groups are dropped, the agent returns `null` and the pipeline falls back
 to heuristic grouping.
 
-#### The 2-File Minimum and Prompt Constraints
+#### The 2-file minimum and prompt constraints
 
 The LLM prompt requests 2-6 files per group (`src/agents/grouping-agent.ts:345`),
 and the validation in `mapToFileGroups()` enforces a minimum of 2 resolved files
@@ -210,9 +210,9 @@ and the validation in `mapToFileGroups()` enforces a minimum of 2 resolved files
 - This means the effective minimum is 2 files per group, matching the [heuristic
   grouping module's](./heuristic-grouping.md#single-file-feature-promotion) behavior for consistency.
 
-## Error Handling
+## Error handling
 
-### Graceful Failure
+### Graceful failure
 
 The `run()` method at `src/agents/grouping-agent.ts:53-201` wraps the entire
 pipeline in a try-catch. On any non-auth error, it logs the error (if verbose)
@@ -227,7 +227,7 @@ Specific failure points that return `null`:
 | JSON parse (`line 158`) | LLM returned invalid/non-JSON output | Fall back to heuristic |
 | Group mapping (`line 177`) | All groups had unrecognized file paths | Fall back to heuristic |
 
-### Authentication Expiry
+### Authentication expiry
 
 `AuthExpiredError` is the only error that is **not** swallowed. If the OpenCode
 session creation fails due to expired credentials
@@ -243,7 +243,7 @@ This is handled in two places:
 Both paths check `isAuthExpired()` from `src/auth.ts` and throw
 `AuthExpiredError` with a descriptive message.
 
-### Cost Considerations
+### Cost considerations
 
 Each `GroupingAgent` run creates one OpenCode session and sends one prompt. The
 cost scales with the total prompt size (driven by the number of files and their
@@ -251,7 +251,7 @@ content). For a typical codebase of 50-200 files, this is one LLM call with a
 moderate-sized prompt. The agent does not create additional sessions for retries
 -- a single failure triggers the heuristic fallback instead.
 
-## Deciding Between LLM and Heuristic Grouping
+## Deciding between LLM and heuristic grouping
 
 The pipeline always attempts LLM grouping first. The decision flow is:
 
@@ -267,7 +267,7 @@ Users cannot currently opt-out of LLM grouping explicitly. If LLM calls are
 undesired, using a model configuration that is not authenticated will trigger
 the fallback.
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline overview](./overview.md) -- How LLM grouping fits into the fallback strategy
 - [File discovery](./file-discovery.md) -- Produces the `FileInfo[]` input

@@ -1,6 +1,6 @@
 # File Discovery
 
-## What It Does
+## What it does
 
 The file discovery module (`src/discovery.ts`) scans a source directory to
 produce a complete inventory of source files as [`FileInfo[]`](./shared-types.md#fileinfo) objects. It handles:
@@ -10,16 +10,16 @@ produce a complete inventory of source files as [`FileInfo[]`](./shared-types.md
 - Destination directory exclusion to prevent recursive documentation (FR-015)
 - Project name detection from manifest files
 
-## Why It Exists
+## Why it exists
 
 Before Hem can group and document source files, it needs to know what files
 exist. The discovery module provides a single entry point (`discoverFiles()`)
 that produces a deterministic, sorted `FileInfo[]` array that downstream modules
 can rely on. See the [pipeline overview](./overview.md) for how discovery fits into the full pipeline.
 
-## How It Works
+## How it works
 
-### File Scanning
+### File scanning
 
 The `discoverFiles()` function at `src/discovery.ts:155` accepts three arguments:
 
@@ -37,7 +37,7 @@ The function:
 4. Iterates over matches, stats each file, classifies it as binary or text.
 5. Returns a [`FileInfo[]`](./shared-types.md#fileinfo) sorted by relative path.
 
-### Glob Pattern Support
+### Glob pattern support
 
 Hem uses [fast-glob](https://github.com/mrmlnc/fast-glob), which implements
 glob matching via [micromatch](https://github.com/micromatch/micromatch). The
@@ -65,7 +65,7 @@ nesting depth. With `dot: true` enabled, this also includes dotfiles (e.g.,
 | Python | `**/*.py` | Focus on Python source files |
 | Mixed/Monorepo | `**/*` (default) | Let binary detection filter out non-text files |
 
-### Binary File Detection
+### Binary file detection
 
 Binary detection uses a two-tier strategy defined at `src/discovery.ts:120-135`:
 
@@ -79,7 +79,7 @@ Binary detection uses a two-tier strategy defined at `src/discovery.ts:120-135`:
    scanned for null bytes (`0x00`). The presence of any null byte triggers
    binary classification.
 
-#### How the Binary Heuristic Handles UTF-16 Files
+#### How the binary heuristic handles UTF-16 files
 
 The null-byte heuristic at `src/discovery.ts:96-98` **will misclassify UTF-16
 encoded files as binary**. UTF-16 text uses two bytes per character, and ASCII
@@ -96,7 +96,7 @@ detection heuristic. In practice, this rarely causes problems because:
    so they are visible in file counts and warnings -- they are simply excluded
    from documentation [grouping](./heuristic-grouping.md).
 
-#### Why the Binary Extension List Is Hardcoded
+#### Why the binary extension list is hardcoded
 
 The `BINARY_EXTENSIONS` set at `src/discovery.ts:52-80` is hardcoded rather than
 configurable for the following reasons:
@@ -120,7 +120,7 @@ If you encounter a systematic issue with a file type being misclassified, the
 recommended approach is to open a pull request adding the extension to the
 `BINARY_EXTENSIONS` set.
 
-### Destination Directory Exclusion (FR-015)
+### Destination directory exclusion (FR-015)
 
 When the documentation destination directory overlaps with or is inside the
 source directory, Hem must avoid documenting its own output. This is handled
@@ -136,7 +136,7 @@ at two levels (`src/discovery.ts:168-195`):
    where fast-glob's ignore might miss files (e.g., due to symlinks or race
    conditions).
 
-#### Symlink Behavior for Destination Exclusion
+#### Symlink behavior for destination exclusion
 
 The `isPathWithin()` function at `src/discovery.ts:30-43` uses `path.resolve()`,
 which does **not** resolve symlinks (it only resolves `.` and `..` segments). This
@@ -157,7 +157,7 @@ means:
 - **Recommendation**: Avoid placing the destination directory as a symlink
   pointing into the source tree. Use a direct path instead.
 
-### Symlink Cycle Handling by fast-glob
+### Symlink cycle handling by fast-glob
 
 fast-glob's `followSymbolicLinks` option (which defaults to `true`) controls
 whether symlink directories are traversed when expanding `**` patterns. When
@@ -179,12 +179,12 @@ the `absolute: true` option is used. In Hem's configuration, `absolute: true`
 is set, so such paths could appear in results. They will pass through the
 pipeline normally as long as they are readable.
 
-## Project Name Detection
+## Project name detection
 
 The `detectProjectName()` function at `src/discovery.ts:365` infers the project
 name by walking up from the source directory and inspecting manifest files.
 
-### Detection Priority
+### Detection priority
 
 The function checks manifest files in this order (first match wins):
 
@@ -195,7 +195,7 @@ The function checks manifest files in this order (first match wins):
 3. `pyproject.toml` -- `[project] name` or `[tool.poetry] name`
 4. `go.mod` -- last segment of the module path
 
-### Walk Strategy
+### Walk strategy
 
 1. Start at the **parent** of the source path (since the source path itself is
    typically `src/` or similar).
@@ -203,7 +203,7 @@ The function checks manifest files in this order (first match wins):
 3. At each level, try all manifest detectors.
 4. Stop early if a `.git` directory is found (indicates the repository root).
 
-### Monorepo Handling
+### Monorepo handling
 
 In monorepos with multiple `package.json` files at different levels, the
 detection strategy finds the **nearest ancestor's** manifest first:
@@ -221,7 +221,7 @@ To override auto-detection in monorepos or other complex setups, use the
 hem generate --source packages/frontend/src --name my-frontend-app
 ```
 
-### Fallback Chain
+### Fallback chain
 
 If no manifest is found within the walk depth:
 
@@ -234,7 +234,7 @@ The `GENERIC_DIR_NAMES` set at `src/discovery.ts:238-250` contains names like
 `src`, `lib`, `app`, `source`, `packages`, etc. that are skipped as project
 name candidates because they are too generic.
 
-## Related Documentation
+## Related documentation
 
 - [Pipeline overview](./overview.md) -- How discovery feeds into the grouping and documentation pipeline
 - [Heuristic grouping](./heuristic-grouping.md) -- Deterministic grouping of discovered files by feature/layer
