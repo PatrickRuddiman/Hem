@@ -31,6 +31,7 @@ vi.mock("../../../src/resources.js", async (importOriginal) => {
   return {
     ...actual,
     computeMaxConcurrency: vi.fn().mockReturnValue(10),
+    computeOrgWorkers: vi.fn().mockReturnValue(7),
   };
 });
 
@@ -1075,8 +1076,8 @@ describe("OrganizationAgent", () => {
       expect(PARALLEL_THRESHOLD).toBe(8);
     });
 
-    it("should have MAX_WORKERS = 4", () => {
-      expect(MAX_WORKERS).toBe(4);
+    it("should have MAX_WORKERS = 7", () => {
+      expect(MAX_WORKERS).toBe(7);
     });
 
     it("should have BROADCAST_TOOL_NAME defined", () => {

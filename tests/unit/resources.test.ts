@@ -11,6 +11,7 @@ import {
   computeMaxConcurrency,
   describeResourceLimits,
   computeAgentsPerGroup,
+  computeOrgWorkers,
   LARGE_PROJECT_THRESHOLD,
 } from "../../src/resources.js";
 
@@ -127,6 +128,53 @@ describe("resources", () => {
     it("shows clamped note when user value exceeds ceiling", () => {
       const desc = describeResourceLimits(20);
       expect(desc).toContain("clamped");
+    });
+  });
+
+  // ── computeOrgWorkers ───────────────────────────────────────────────
+
+  describe("computeOrgWorkers", () => {
+    it("should return 1 for file count at or below parallel threshold (8)", () => {
+      expect(computeOrgWorkers(8, 10)).toBe(1);
+      expect(computeOrgWorkers(5, 10)).toBe(1);
+    });
+
+    it("should return 4 (minimum) for 9 files", () => {
+      expect(computeOrgWorkers(9, 10)).toBe(4);
+    });
+
+    it("should return 7 (maximum) for 50+ files", () => {
+      expect(computeOrgWorkers(50, 10)).toBe(7);
+      expect(computeOrgWorkers(100, 10)).toBe(7);
+    });
+
+    it("should scale linearly between 9 and 50 files", () => {
+      const at9 = computeOrgWorkers(9, 10);
+      const at30 = computeOrgWorkers(30, 10);
+      const at50 = computeOrgWorkers(50, 10);
+      expect(at9).toBe(4);
+      expect(at30).toBeGreaterThanOrEqual(4);
+      expect(at30).toBeLessThanOrEqual(7);
+      expect(at50).toBe(7);
+      // Monotonically non-decreasing
+      expect(at30).toBeGreaterThanOrEqual(at9);
+      expect(at50).toBeGreaterThanOrEqual(at30);
+    });
+
+    it("should clamp to resource ceiling", () => {
+      // Resource ceiling of 2 should cap workers at 2
+      expect(computeOrgWorkers(50, 2)).toBe(2);
+    });
+
+    it("should return at least 1 even with tiny resource ceiling", () => {
+      expect(computeOrgWorkers(50, 1)).toBe(1);
+    });
+
+    it("should use computeMaxConcurrency when no ceiling provided", () => {
+      // This depends on the actual system resources, so just verify it returns a number >= 1
+      const result = computeOrgWorkers(50);
+      expect(result).toBeGreaterThanOrEqual(1);
+      expect(result).toBeLessThanOrEqual(7);
     });
   });
 });

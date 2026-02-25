@@ -23,7 +23,7 @@ import {
 import { AuthExpiredError } from "../auth.js";
 import { BaseAgent } from "./base-agent.js";
 import { ArbiterAgent } from "./arbiter-agent.js";
-import { computeMaxConcurrency } from "../resources.js";
+import { computeMaxConcurrency, computeOrgWorkers } from "../resources.js";
 import {
   DecisionQueue,
   parseDecision,
@@ -36,10 +36,10 @@ export const PARALLEL_THRESHOLD = 8;
 
 /**
  * Hard ceiling on parallel org workers.  The actual worker count is
- * `min(MAX_WORKERS, computeMaxConcurrency(), fileCount)`.
+ * `min(MAX_WORKERS, computeOrgWorkers(fileCount), computeMaxConcurrency())`.
  * The arbiter is excluded from this cap (it is lightweight).
  */
-export const MAX_WORKERS = 4;
+export const MAX_WORKERS = 7;
 
 /**
  * MCP tool name as it appears in SSE events.
@@ -172,13 +172,13 @@ export class OrganizationAgent extends BaseAgent {
     const tag = "org-parallel";
     const { projectName, destinationPath, allDocFiles } = params;
 
-    // 1. Compute effective worker count from resource limits (arbiter excluded)
-    const resourceCap = computeMaxConcurrency();
-    const effectiveMaxWorkers = Math.min(MAX_WORKERS, resourceCap);
+    // 1. Compute effective worker count — scales with file count, capped by resources
+    const dynamicWorkers = computeOrgWorkers(allDocFiles.length);
+    const effectiveMaxWorkers = Math.min(MAX_WORKERS, dynamicWorkers);
     const assignments = assignFilesToWorkers(allDocFiles, effectiveMaxWorkers);
 
     if (verbose) {
-      verbose(`[${tag}] Resource cap: ${resourceCap} sessions (arbiter excluded)`);
+      verbose(`[${tag}] Resource cap: ${effectiveMaxWorkers} sessions (arbiter excluded)`);
       verbose(`[${tag}] Splitting ${allDocFiles.length} files across ${assignments.length} workers + 1 arbiter`);
       for (const a of assignments) {
         verbose(`[${tag}]   ${a.label}: ${a.files.length} files`);
