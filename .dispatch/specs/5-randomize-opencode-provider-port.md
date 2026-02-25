@@ -85,7 +85,7 @@ Follow the project's existing test patterns: Vitest, `vi.fn()` mocks, `vi.spyOn(
 
 - [ ] (P) Add tests for `uncaughtException` and `unhandledRejection` cleanup in `tests/unit/server-utils.test.ts`. Verify that tracked cleanup functions are called when these events fire.
 
-- [ ] (P) Add tests for the retry utility in `tests/unit/server-utils.test.ts`. Cover: succeeds on first attempt, succeeds after EADDRINUSE retry, exhausts all retries and throws, non-EADDRINUSE errors propagate immediately.
+- [x] (P) Add tests for the retry utility in `tests/unit/server-utils.test.ts`. Cover: succeeds on first attempt, succeeds after EADDRINUSE retry, exhausts all retries and throws, non-EADDRINUSE errors propagate immediately.
 
 - [ ] (S) Update orchestrator tests in `tests/unit/orchestrator/create-orchestrator.test.ts` to reflect the retry integration. Verify that `EADDRINUSE` on all retries still produces the enhanced error message.
 

@@ -344,6 +344,30 @@ describe("orchestrator", () => {
         expect(ports).toEqual([11111, 22222]);
         expect(findPort).toHaveBeenCalledTimes(2);
       });
+
+      it("produces enhanced error message when EADDRINUSE exhausts all retries", async () => {
+        const findPort = vi.fn().mockResolvedValue(55555);
+        const factory = vi.fn()
+          .mockRejectedValue(new Error("EADDRINUSE: address already in use")) as unknown as CreateOpencodeFn;
+
+        let caughtError: Error | undefined;
+        try {
+          await createOrchestrator(makeModel(), makeOptions(), factory, findPort);
+        } catch (err) {
+          caughtError = err as Error;
+        }
+
+        expect(caughtError).toBeDefined();
+        // All 3 retry attempts were exhausted
+        expect(factory).toHaveBeenCalledTimes(3);
+        // findPort called fresh on each attempt
+        expect(findPort).toHaveBeenCalledTimes(3);
+        // Enhanced error message includes all expected parts
+        const msg = caughtError!.message;
+        expect(msg).toContain("Failed to start OpenCode server: EADDRINUSE: address already in use");
+        expect(msg).toContain("\n  A process is already using this port.");
+        expect(msg).toContain("\n  Run with --verbose for detailed logs.");
+      });
     });
   });
 });
