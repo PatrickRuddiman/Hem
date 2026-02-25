@@ -21,7 +21,7 @@ import {
 import type {
   ExplorationFindings,
 } from "../types.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -52,11 +52,10 @@ export interface ArchPromptParams {
  * Writes `architecture.md` directly via the edit tool. The pipeline
  * discovers what was written by scanning disk afterward.
  */
-export class ArchitectureAgent {
-  constructor(
-    private client: SessionClient,
-    private tracker: SessionTracker,
-  ) {}
+export class ArchitectureAgent extends BaseAgent {
+  constructor(client: SessionClient, tracker: SessionTracker) {
+    super(client, tracker);
+  }
 
   /**
    * Run the architecture overview generation pipeline.
@@ -78,33 +77,7 @@ export class ArchitectureAgent {
     }
 
     // 2. Create a new session
-    let createResult: Awaited<
-      ReturnType<typeof this.client.session.create>
-    >;
-    try {
-      createResult = await this.client.session.create({
-        body: { title: `Hem: architecture overview` },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (createResult.error || !createResult.data) {
-      if (isAuthExpired(createResult.error)) {
-        throw new AuthExpiredError(
-          "the configured provider",
-          createResult.error,
-        );
-      }
-      throw new Error(
-        `Failed to create session for architecture overview: ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    const sessionId = createResult.data.id;
+    const sessionId = await this.createSession("Hem: architecture overview");
     if (verbose) {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }

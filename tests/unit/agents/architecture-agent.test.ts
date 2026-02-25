@@ -570,7 +570,7 @@ describe("ArchitectureAgent.run", () => {
 
     await expect(
       new ArchitectureAgent(client, mockTracker).run(params),
-    ).rejects.toThrow("Failed to create session for architecture overview");
+    ).rejects.toThrow("Failed to create session: ");
   });
 
   it("should throw when session creation throws", async () => {
