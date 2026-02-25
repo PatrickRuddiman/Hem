@@ -48,7 +48,7 @@ afterEach(() => {
 describe("progress — Header", () => {
   it("renders the version string", () => {
     const { lastFrame } = render(
-      <Header modelLabel="anthropic/claude-sonnet-4" />,
+      <Header modelLabel="anthropic/claude-sonnet-4" providerLabel="Anthropic" />,
     );
     const frame = lastFrame()!;
 
@@ -57,7 +57,7 @@ describe("progress — Header", () => {
 
   it("renders the model label", () => {
     const { lastFrame } = render(
-      <Header modelLabel="anthropic/claude-sonnet-4" />,
+      <Header modelLabel="anthropic/claude-sonnet-4" providerLabel="Anthropic" />,
     );
     const frame = lastFrame()!;
 
@@ -66,7 +66,7 @@ describe("progress — Header", () => {
 
   it("renders the separator dot", () => {
     const { lastFrame } = render(
-      <Header modelLabel="opencode/gpt-5-nano" />,
+      <Header modelLabel="opencode/gpt-5-nano" providerLabel="OpenCode Zen" />,
     );
     const frame = lastFrame()!;
 
@@ -75,7 +75,7 @@ describe("progress — Header", () => {
 
   it("renders different model labels correctly", () => {
     const { lastFrame } = render(
-      <Header modelLabel="opencode/gpt-5-nano" />,
+      <Header modelLabel="opencode/gpt-5-nano" providerLabel="OpenCode Zen" />,
     );
     const frame = lastFrame()!;
 
@@ -426,6 +426,7 @@ describe("progress — App", () => {
 
     expect(frame).toContain("Hem v1.0.0");
     expect(frame).toContain("anthropic/claude-sonnet-4");
+    expect(frame).toContain("Anthropic");
   });
 
   it("renders all pipeline phase rows", () => {
@@ -858,7 +859,7 @@ describe("progress — active session counter in App (T031)", () => {
 
 describe("progress — dashboard type exports", () => {
   it("exports HeaderProps interface", () => {
-    const props: HeaderProps = { modelLabel: "test" };
+    const props: HeaderProps = { modelLabel: "test", providerLabel: "Test Provider" };
     expect(props.modelLabel).toBe("test");
   });
 

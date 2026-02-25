@@ -557,17 +557,20 @@ function phaseIndex(phase: ProgressState["phase"]): number {
 export interface HeaderProps {
   /** Display label for the active model. */
   modelLabel: string;
+  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  providerLabel: string;
 }
 
 /**
  * Header component.
  */
-export function Header({ modelLabel }: HeaderProps): React.ReactElement {
+export function Header({ modelLabel, providerLabel }: HeaderProps): React.ReactElement {
   return (
     <Box marginBottom={1}>
-      <Text bold>
-        Hem v1.0.0 {"\u00B7"} {modelLabel}
-      </Text>
+      <Text bold>Hem v1.0.0</Text>
+      <Text> {"\u00B7"} </Text>
+      <Text bold>{providerLabel}</Text>
+      <Text dimColor> / {modelLabel}</Text>
     </Box>
   );
 }
@@ -836,7 +839,7 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
 
   return (
     <Box flexDirection="column">
-      <Header modelLabel={state.modelLabel} />
+      <Header modelLabel={state.modelLabel} providerLabel={state.providerLabel} />
 
       {PIPELINE_PHASES.map((phase) => {
         const idx = phaseIndex(phase.key);
@@ -913,6 +916,7 @@ export class LogDashboard {
     this.state = { ...initialState };
     this.log = log;
     this.verbose = verbose;
+    this.log(`[info] Provider: ${this.state.providerLabel}, Model: ${this.state.modelLabel}`);
   }
 
   updateState(partial: Partial<ProgressState>): void {

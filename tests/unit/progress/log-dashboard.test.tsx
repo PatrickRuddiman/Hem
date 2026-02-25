@@ -295,6 +295,7 @@ describe("progress — LogDashboard (T049)", () => {
       createProgressState({ phase: "discovery" }),
       log,
     );
+    log.mockClear();
 
     dashboard.updateState({ totalFiles: 10 });
 
@@ -368,6 +369,7 @@ describe("progress — LogDashboard (T049)", () => {
     });
 
     expect(log.mock.calls.map((c) => c[0])).toEqual([
+      "[info] Provider: Anthropic, Model: anthropic/claude-sonnet-4",
       "[discovery] Found 47 files (3 binary skipped)",
       "[grouping] 12 groups (8 feature, 4 layer)",
       "[exploration] Starting X Group...",
@@ -398,7 +400,7 @@ describe("progress — LogDashboard (T049)", () => {
     expect(log).toHaveBeenCalledWith("[generation] Starting A...");
     expect(log).toHaveBeenCalledWith("[generation] Starting B...");
     expect(log).toHaveBeenCalledWith("[generation] Completed C");
-    expect(log).toHaveBeenCalledTimes(3);
+    expect(log).toHaveBeenCalledTimes(4);
   });
 
   it("returns same interface shape as Ink dashboard", () => {
@@ -440,6 +442,7 @@ describe("progress — LogDashboard (T049)", () => {
       log,
       true, // verbose
     );
+    log.mockClear();
 
     dashboard.updateState({
       phase: "grouping",
@@ -757,6 +760,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
     });
 
     expect(log.mock.calls.map((c) => c[0])).toEqual([
+      "[info] Provider: Anthropic, Model: anthropic/claude-sonnet-4",
       "[discovery] Found 47 files",
       "[grouping] 12 groups (8 feature, 4 layer)",
       "[exploration] Starting A Group...",
