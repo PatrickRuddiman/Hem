@@ -224,7 +224,7 @@ export interface CLIOptions {
   destination: string;
   /** Glob pattern for file matching. Default: `"**\/*"`. */
   files: string;
-  /** Max parallel sessions. Default: `5`. */
+  /** Max parallel sessions. Default: auto-detected from system resources via `computeMaxConcurrency()`. */
   concurrency: number;
   /** Model override (e.g., `"opencode/gpt-5-nano"`). */
   model: string | undefined;
