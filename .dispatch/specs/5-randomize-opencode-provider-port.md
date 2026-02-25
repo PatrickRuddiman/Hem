@@ -81,7 +81,7 @@ Follow the project's existing test patterns: Vitest, `vi.fn()` mocks, `vi.spyOn(
 
 - [x] (S) Update `handleGenerate()` and `handleAuth()` in `src/index.ts` to use the retry utility for auth server creation, replacing the current single-attempt `findFreePort()` + `createOpencode()` sequence. Ensure the `Dependencies` interface is updated if needed to support injection of the retry utility for testing.
 
-- [ ] (P) Add tests for the `SIGHUP` signal handler in `tests/unit/server-utils.test.ts`, following the existing `SIGINT`/`SIGTERM` test patterns (mock `process.kill`, emit signal, verify cleanup called and signal re-raised).
+- [x] (P) Add tests for the `SIGHUP` signal handler in `tests/unit/server-utils.test.ts`, following the existing `SIGINT`/`SIGTERM` test patterns (mock `process.kill`, emit signal, verify cleanup called and signal re-raised).
 
 - [ ] (P) Add tests for `uncaughtException` and `unhandledRejection` cleanup in `tests/unit/server-utils.test.ts`. Verify that tracked cleanup functions are called when these events fire.
 
