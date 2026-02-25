@@ -218,6 +218,8 @@ export interface GroupStatus {
   status: "queued" | "generating" | "completed" | "failed";
   /** Failure reason (populated when `status` is `"failed"`). */
   error?: string;
+  /** Sub-agent progress for multi-agent exploration/generation. */
+  subAgentProgress?: { completed: number; total: number };
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────

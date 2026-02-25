@@ -641,7 +641,11 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
             {" "}
             <Text>{group.groupId}</Text>
             {"  "}
-            <Text dimColor>Generating...</Text>
+            <Text dimColor>
+              {group.subAgentProgress && group.subAgentProgress.total > 1
+                ? `Generating... (${group.subAgentProgress.completed}/${group.subAgentProgress.total} agents)`
+                : "Generating..."}
+            </Text>
           </Text>
         </Box>
       );
@@ -659,14 +663,21 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
       );
     case "failed":
       return (
-        <Box marginLeft={2}>
-          <Text>
-            <Text color="red">{"\u2717"}</Text>
-            {" "}
-            <Text>{group.groupId}</Text>
-            {"  "}
-            <Text color="red">Failed</Text>
-          </Text>
+        <Box flexDirection="column">
+          <Box marginLeft={2}>
+            <Text>
+              <Text color="red">{"\u2717"}</Text>
+              {" "}
+              <Text>{group.groupId}</Text>
+              {"  "}
+              <Text color="red">Failed</Text>
+            </Text>
+          </Box>
+          {group.error && (
+            <Box marginLeft={4}>
+              <Text dimColor>{group.error}</Text>
+            </Box>
+          )}
         </Box>
       );
     case "queued":
@@ -857,6 +868,17 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
           status = "pending";
         }
 
+        // Override exploration phase status based on the explicit completion flag
+        // rather than phase-index comparison, because the streaming pipeline may
+        // advance to "generation" while exploration is still running.
+        if (phase.key === "exploration") {
+          if (state.explorationComplete) {
+            status = "done";
+          } else if (state.explorationStatuses.length > 0) {
+            status = "active";
+          }
+        }
+
         return (
           <PhaseRow
             key={phase.key}
@@ -867,7 +889,7 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
         );
       })}
 
-      {state.phase === "exploration" && state.explorationStatuses.length > 0 && (
+      {!state.explorationComplete && state.explorationStatuses.length > 0 && (
         <ExplorationDashboard
           explorationStatuses={state.explorationStatuses}
         />
@@ -1038,7 +1060,11 @@ export class LogDashboard {
         group.status === "failed" &&
         !this.loggedExplorationCompletions.has(group.groupId)
       ) {
-        this.log(`[exploration] Failed ${group.label}`);
+        this.log(
+          group.error
+            ? `[exploration] Failed ${group.label}: ${group.error}`
+            : `[exploration] Failed ${group.label}`,
+        );
         this.loggedExplorationCompletions.add(group.groupId);
       }
     }

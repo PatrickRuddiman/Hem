@@ -184,3 +184,19 @@ export function makeMockExplorationAgentWithRetry(options: {
     run: ReturnType<typeof vi.fn>;
   };
 }
+
+/**
+ * Create a group with many files (for testing multi-agent exploration paths).
+ */
+export function makeLargeGroup(
+  id: string,
+  label: string,
+  fileCount: number,
+  type: "vertical" | "horizontal" = "vertical",
+): FileGroup {
+  const filePaths = Array.from(
+    { length: fileCount },
+    (_, i) => `${id}/file-${String(i + 1).padStart(3, "0")}.ts`,
+  );
+  return makeGroup(id, label, type, filePaths);
+}
