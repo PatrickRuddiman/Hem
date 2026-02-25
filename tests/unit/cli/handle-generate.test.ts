@@ -502,7 +502,7 @@ describe("CLI entry point — handleGenerate", () => {
       expect(initialState.providerLabel).toBe("Anthropic");
     });
 
-    it("should use 'Default' as providerLabel when no model is resolved", async () => {
+    it("should use fallback model labels when no model is resolved from flag or preferences", async () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: true,
@@ -525,7 +525,8 @@ describe("CLI entry point — handleGenerate", () => {
       );
 
       const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
-      expect(initialState.providerLabel).toBe("Default");
+      expect(initialState.providerLabel).toBe("Opencode");
+      expect(initialState.modelLabel).toBe("opencode/default");
     });
 
     it("should use 'OpenCode Zen' for opencode provider when matched", async () => {

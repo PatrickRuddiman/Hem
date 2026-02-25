@@ -325,16 +325,17 @@ export async function handleGenerate(
     untrackServer();
   }
 
+  // ── Fallback model assignment ──────────────────────────────────────
+  if (!resolvedModel) {
+    resolvedModel = { providerID: "opencode", modelID: "default" };
+  }
+
   if (cliOptions.verbose) {
-    if (resolvedModel) {
-      const modelDesc =
-        resolvedModel.modelID === "default"
-          ? `${resolvedModel.providerID} (server default)`
-          : `${resolvedModel.providerID}/${resolvedModel.modelID}`;
-      process.stderr.write(`[auth] Provider: ${resolvedModel.providerID}, Model: ${modelDesc}\n`);
-    } else {
-      process.stderr.write(`[auth] Provider: none, Model: none (will use server default)\n`);
-    }
+    const modelDesc =
+      resolvedModel.modelID === "default"
+        ? `${resolvedModel.providerID} (server default)`
+        : `${resolvedModel.providerID}/${resolvedModel.modelID}`;
+    process.stderr.write(`[auth] Provider: ${resolvedModel.providerID}, Model: ${modelDesc}\n`);
   }
 
   // ── Step 8: Resolve absolute paths ─────────────────────────────────
@@ -491,9 +492,6 @@ export async function handleGenerate(
     });
 
     // ── Step 10b: Start orchestrator ─────────────────────────────────────
-    if (!resolvedModel) {
-      resolvedModel = { providerID: "opencode", modelID: "default" };
-    }
 
     let orchestrator: Awaited<ReturnType<typeof deps.createOrchestrator>>;
     try {
