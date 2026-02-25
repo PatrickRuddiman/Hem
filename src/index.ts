@@ -64,7 +64,7 @@ import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { createSessionTracker } from "./session.js";
 import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
-import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
+import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD, computeAgentsPerGroup } from "./resources.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
@@ -553,6 +553,34 @@ export async function handleGenerate(
         status: "queued" as const,
       })),
     });
+
+    // ── Scaling detection ──────────────────────────────────────────────
+    const totalFileCount = textFiles.length;
+    const isLargeProject = totalFileCount > LARGE_PROJECT_THRESHOLD;
+
+    if (cliOptions.verbose) {
+      const agentsPerGroup = isLargeProject
+        ? computeAgentsPerGroup(totalFileCount)
+        : 1;
+      const maxConcurrency = computeMaxConcurrency(cliOptions.concurrency);
+
+      process.stderr.write(
+        `[scaling] ${totalFileCount} source files, threshold=${LARGE_PROJECT_THRESHOLD}` +
+          ` → ${isLargeProject ? "multi-agent" : "single-agent"} mode\n`,
+      );
+
+      if (isLargeProject) {
+        process.stderr.write(
+          `[scaling] Exploration & documentation: ${agentsPerGroup} agents per group, ` +
+            `${groups.length} groups, concurrency=${maxConcurrency}\n`,
+        );
+        process.stderr.write(
+          `[scaling] Post-processing: organization (dynamic workers), ` +
+            `cross-references (parallel if >8 docs), ` +
+            `architecture & index (chunked if needed)\n`,
+        );
+      }
+    }
 
     // ── Step 10d+e: Exploration + Documentation phases ──────────────────
     let results: GenerationResult[];
