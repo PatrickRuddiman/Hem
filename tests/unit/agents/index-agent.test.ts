@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   IndexAgent,
+  INDEX_CHUNK_THRESHOLD,
   type IndexPromptParams,
+  type IndexChunkSummary,
 } from "../../../src/agents/index-agent.js";
 import type { ArchGroupSummary } from "../../../src/agents/architecture-agent.js";
 import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
@@ -272,6 +274,212 @@ describe("IndexAgent.buildPrompt", () => {
   });
 });
 
+// ── chunkInputs ─────────────────────────────────────────────────────────
+
+describe("IndexAgent.chunkInputs", () => {
+  it("should return a single chunk when inputs are small", () => {
+    const params = makeParams({
+      allFindings: [makeFindings()],
+      allGroupSummaries: [makeGroupSummary()],
+    });
+
+    const chunks = IndexAgent.chunkInputs(params);
+
+    expect(chunks.length).toBe(1);
+    expect(chunks[0]!.findings).toHaveLength(1);
+    expect(chunks[0]!.summaries).toHaveLength(1);
+  });
+
+  it("should split into multiple chunks when inputs are large", () => {
+    // Create many findings with long summaries to exceed the threshold
+    const manyFindings = Array.from({ length: 50 }, (_, i) =>
+      makeFindings({
+        groupId: `group-${i}`,
+        summary: "A".repeat(2000),
+      }),
+    );
+    const manySummaries = Array.from({ length: 50 }, (_, i) =>
+      makeGroupSummary({
+        id: `group-${i}`,
+        label: `Group ${i}`,
+        files: Array.from({ length: 20 }, (_, j) => `src/file-${i}-${j}.ts`),
+      }),
+    );
+
+    const params = makeParams({
+      allFindings: manyFindings,
+      allGroupSummaries: manySummaries,
+    });
+
+    const chunks = IndexAgent.chunkInputs(params);
+
+    expect(chunks.length).toBeGreaterThan(1);
+
+    // All findings and summaries should be distributed across chunks
+    const totalFindings = chunks.reduce((sum, c) => sum + c.findings.length, 0);
+    const totalSummaries = chunks.reduce((sum, c) => sum + c.summaries.length, 0);
+    expect(totalFindings).toBe(50);
+    expect(totalSummaries).toBe(50);
+  });
+
+  it("should not produce empty chunks", () => {
+    const params = makeParams({
+      allFindings: [makeFindings(), makeFindings({ groupId: "g2" })],
+      allGroupSummaries: [makeGroupSummary()],
+    });
+
+    const chunks = IndexAgent.chunkInputs(params);
+
+    for (const chunk of chunks) {
+      expect(chunk.findings.length + chunk.summaries.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ── buildChunkPrompt ────────────────────────────────────────────────────
+
+describe("IndexAgent.buildChunkPrompt", () => {
+  it("should include chunk number and total in the prompt", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildChunkPrompt(
+      params,
+      [makeFindings()],
+      [makeGroupSummary()],
+      2,
+      5,
+    );
+
+    expect(prompt).toContain("chunk 2");
+    expect(prompt).toContain("5");
+  });
+
+  it("should instruct the agent NOT to write files", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildChunkPrompt(
+      params,
+      [makeFindings()],
+      [makeGroupSummary()],
+      1,
+      3,
+    );
+
+    expect(prompt).toContain("Do NOT write any files");
+    expect(prompt).toContain("Do NOT use the edit tool");
+  });
+
+  it("should include the response format with JSON structure", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildChunkPrompt(
+      params,
+      [makeFindings()],
+      [makeGroupSummary()],
+      1,
+      1,
+    );
+
+    expect(prompt).toContain("narrative");
+    expect(prompt).toContain("keyConcepts");
+    expect(prompt).toContain("readingGuideEntries");
+  });
+
+  it("should include chunk findings and summaries", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildChunkPrompt(
+      params,
+      [makeFindings({ groupId: "my-chunk-group" })],
+      [makeGroupSummary({ id: "my-chunk-group", label: "Chunk Group" })],
+      1,
+      1,
+    );
+
+    expect(prompt).toContain("my-chunk-group");
+    expect(prompt).toContain("Chunk Group");
+  });
+
+  it("should limit doc file listing to 20 entries", () => {
+    const manyDocFiles = Array.from({ length: 30 }, (_, i) => `doc-${i}.md`);
+    const params = makeParams({ allDocFiles: manyDocFiles });
+    const prompt = IndexAgent.buildChunkPrompt(
+      params,
+      [makeFindings()],
+      [makeGroupSummary()],
+      1,
+      1,
+    );
+
+    expect(prompt).toContain("doc-0.md");
+    expect(prompt).toContain("doc-19.md");
+    expect(prompt).not.toContain("doc-20.md");
+    expect(prompt).toContain("and 10 more files");
+  });
+});
+
+// ── buildSynthesisPrompt ────────────────────────────────────────────────
+
+describe("IndexAgent.buildSynthesisPrompt", () => {
+  it("should include chunk summaries in the synthesis prompt", () => {
+    const params = makeParams();
+    const summaries: IndexChunkSummary[] = [
+      {
+        narrative: "This chunk covers authentication.",
+        keyConcepts: ["OAuth2", "JWT"],
+        readingGuideEntries: ["Start with auth overview"],
+      },
+      {
+        narrative: "This chunk covers the API layer.",
+        keyConcepts: ["REST", "GraphQL"],
+        readingGuideEntries: ["See API docs for endpoints"],
+      },
+    ];
+
+    const prompt = IndexAgent.buildSynthesisPrompt(params, summaries);
+
+    expect(prompt).toContain("Chunk 1");
+    expect(prompt).toContain("Chunk 2");
+    expect(prompt).toContain("This chunk covers authentication.");
+    expect(prompt).toContain("OAuth2, JWT");
+    expect(prompt).toContain("Start with auth overview");
+    expect(prompt).toContain("This chunk covers the API layer.");
+  });
+
+  it("should include the TOC placeholder instruction", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildSynthesisPrompt(params, []);
+
+    expect(prompt).toContain("<!-- TOC -->");
+  });
+
+  it("should include instructions to write via edit tool", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildSynthesisPrompt(params, []);
+
+    expect(prompt).toContain("write files directly using the edit tool");
+  });
+
+  it("should include destination path", () => {
+    const params = makeParams({ destinationPath: "/my/docs" });
+    const prompt = IndexAgent.buildSynthesisPrompt(params, []);
+
+    expect(prompt).toContain("/my/docs/index.md");
+  });
+
+  it("should include generated doc files for context", () => {
+    const params = makeParams({ allDocFiles: ["arch.md", "features/login.md"] });
+    const prompt = IndexAgent.buildSynthesisPrompt(params, []);
+
+    expect(prompt).toContain("arch.md");
+    expect(prompt).toContain("features/login.md");
+  });
+
+  it("should include quality standards", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildSynthesisPrompt(params, []);
+
+    expect(prompt).toContain("## Quality standards");
+    expect(prompt).toContain("Google Markdown style guide");
+  });
+});
+
 // ── run() ───────────────────────────────────────────────────────────────
 
 describe("IndexAgent.run", () => {
@@ -341,7 +549,7 @@ describe("IndexAgent.run", () => {
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
-    expect(calls.some((c) => c.includes("Prompt"))).toBe(true);
+    expect(calls.some((c) => c.includes("Full prompt"))).toBe(true);
     expect(calls.some((c) => c.includes("Session created"))).toBe(true);
     expect(calls.some((c) => c.includes("Agent completed"))).toBe(true);
   });
@@ -372,5 +580,133 @@ describe("IndexAgent.run", () => {
     const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
     const promptText = parts[0].text;
     expect(promptText).toContain("Controllers");
+  });
+});
+
+// ── run() — chunked mode ────────────────────────────────────────────────
+
+describe("IndexAgent.run — chunked mode", () => {
+  beforeEach(() => {
+    vi.mocked(promptAndWait).mockClear();
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: '{"narrative":"test","keyConcepts":[],"readingGuideEntries":[]}' },
+    ] as MessagePart[]);
+  });
+
+  it("should use single session when prompt is under threshold", async () => {
+    const params = makeParams();
+    const client = makeClient();
+
+    await new IndexAgent(client, mockTracker).run(params);
+
+    // Single session: one call to promptAndWait
+    expect(promptAndWait).toHaveBeenCalledTimes(1);
+    expect(client.session.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("should use chunked mode when prompt exceeds threshold", async () => {
+    // Create params that produce a prompt over INDEX_CHUNK_THRESHOLD
+    const manyFindings = Array.from({ length: 50 }, (_, i) =>
+      makeFindings({
+        groupId: `group-${i}`,
+        summary: "X".repeat(2000),
+      }),
+    );
+    const manySummaries = Array.from({ length: 50 }, (_, i) =>
+      makeGroupSummary({
+        id: `group-${i}`,
+        label: `Group ${i}`,
+        files: Array.from({ length: 20 }, (_, j) => `src/file-${i}-${j}.ts`),
+      }),
+    );
+
+    const params = makeParams({
+      allFindings: manyFindings,
+      allGroupSummaries: manySummaries,
+    });
+
+    // Verify the full prompt would exceed threshold
+    const fullPrompt = IndexAgent.buildPrompt(params);
+    expect(fullPrompt.length).toBeGreaterThan(INDEX_CHUNK_THRESHOLD);
+
+    const client = makeClient();
+    await new IndexAgent(client, mockTracker).run(params);
+
+    // Should have created multiple sessions (chunks + synthesis)
+    expect((client.session.create as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
+    expect(vi.mocked(promptAndWait).mock.calls.length).toBeGreaterThan(1);
+  });
+
+  it("should handle invalid JSON from chunk responses gracefully", async () => {
+    const manyFindings = Array.from({ length: 50 }, (_, i) =>
+      makeFindings({
+        groupId: `group-${i}`,
+        summary: "X".repeat(2000),
+      }),
+    );
+    const manySummaries = Array.from({ length: 50 }, (_, i) =>
+      makeGroupSummary({
+        id: `group-${i}`,
+        label: `Group ${i}`,
+        files: Array.from({ length: 20 }, (_, j) => `src/file-${i}-${j}.ts`),
+      }),
+    );
+
+    const params = makeParams({
+      allFindings: manyFindings,
+      allGroupSummaries: manySummaries,
+    });
+
+    // Mock: chunk sessions return non-JSON, synthesis returns normal
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: "Not valid JSON at all" },
+    ] as MessagePart[]);
+
+    const client = makeClient();
+    const verbose = vi.fn();
+
+    // Should not throw — falls back gracefully
+    await expect(
+      new IndexAgent(client, mockTracker).run(params, verbose),
+    ).resolves.toBeUndefined();
+
+    // Verbose callback should mention fallback
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("not valid JSON"))).toBe(true);
+  });
+
+  it("should call verbose callback with chunk progress", async () => {
+    const manyFindings = Array.from({ length: 50 }, (_, i) =>
+      makeFindings({
+        groupId: `group-${i}`,
+        summary: "X".repeat(2000),
+      }),
+    );
+    const manySummaries = Array.from({ length: 50 }, (_, i) =>
+      makeGroupSummary({
+        id: `group-${i}`,
+        label: `Group ${i}`,
+        files: Array.from({ length: 20 }, (_, j) => `src/file-${i}-${j}.ts`),
+      }),
+    );
+
+    const params = makeParams({
+      allFindings: manyFindings,
+      allGroupSummaries: manySummaries,
+    });
+
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: '{"narrative":"test","keyConcepts":[],"readingGuideEntries":[]}' },
+    ] as MessagePart[]);
+
+    const client = makeClient();
+    const verbose = vi.fn();
+
+    await new IndexAgent(client, mockTracker).run(params, verbose);
+
+    const calls = verbose.mock.calls.map((c) => c[0] as string);
+    expect(calls.some((c) => c.includes("Chunking"))).toBe(true);
+    expect(calls.some((c) => c.includes("Synthesis prompt"))).toBe(true);
+    expect(calls.some((c) => c.includes("chunked:"))).toBe(true);
   });
 });
