@@ -144,4 +144,32 @@ describe("trackServer / untrackServer", () => {
 
     killSpy.mockRestore();
   });
+
+  it("should call cleanup on uncaughtException", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+
+    process.emit("uncaughtException", new Error("boom"));
+
+    expect(closeFn).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
+
+  it("should call cleanup on unhandledRejection", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+
+    const rejected = Promise.reject(new Error("rejected"));
+    rejected.catch(() => {}); // Prevent unhandled rejection in test runner
+    process.emit("unhandledRejection", new Error("rejected"), rejected);
+
+    expect(closeFn).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
 });

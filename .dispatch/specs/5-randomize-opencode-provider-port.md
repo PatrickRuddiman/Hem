@@ -73,7 +73,7 @@ Follow the project's existing test patterns: Vitest, `vi.fn()` mocks, `vi.spyOn(
 
 - [x] (P) Add `SIGHUP` handler to `ensureHandlers()` in `src/server-utils.ts`, following the existing `SIGINT`/`SIGTERM` pattern (call `onExit()`, remove listener, re-raise signal). This closes the cleanup gap for terminal disconnects.
 
-- [ ] (P) Add `uncaughtException` and `unhandledRejection` handlers to `ensureHandlers()` in `src/server-utils.ts`. These should call `onExit()` to clean up the child process, then exit the process with a non-zero code (or re-throw for `uncaughtException`) to preserve crash semantics. Keep handlers minimal — cleanup only, no error swallowing.
+- [x] (P) Add `uncaughtException` and `unhandledRejection` handlers to `ensureHandlers()` in `src/server-utils.ts`. These should call `onExit()` to clean up the child process, then exit the process with a non-zero code (or re-throw for `uncaughtException`) to preserve crash semantics. Keep handlers minimal — cleanup only, no error swallowing.
 
 - [ ] (P) Create a retry utility function in `src/server-utils.ts` (e.g., `startWithRetry`) that accepts a factory callback (the `findFreePort` + `createOpencode` sequence), attempts it up to 3 times, and retries on `EADDRINUSE`-like errors. Non-port-conflict errors should propagate immediately without retry. Export this function for use in `orchestrator.ts` and `index.ts`.
 
