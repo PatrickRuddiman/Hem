@@ -1,11 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { generateDocumentation } from "../../../src/orchestrator.js";
+import {
+  generateDocumentation,
+  LARGE_PROJECT_THRESHOLD,
+} from "../../../src/orchestrator.js";
 import type { FileGroup, GenerationContext } from "../../../src/types.js";
 import type { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
+import type { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
 import {
   makeGroup,
+  makeLargeGroup,
   makeCLIOptions,
   makeMockAgent,
+  makeMockExplorationAgent,
   type ProgressState,
 } from "./_fixtures.js";
 
@@ -483,6 +489,237 @@ describe("orchestrator", () => {
       );
 
       expect(results.map((r) => r.groupId)).toEqual(["alpha", "beta", "gamma"]);
+    });
+  });
+
+  // ── Multi-agent documentation ───────────────────────────────────────
+  describe("multi-agent documentation", () => {
+    let progressUpdates: Array<Partial<ProgressState>>;
+    let onProgress: (state: Partial<ProgressState>) => void;
+
+    beforeEach(() => {
+      vi.clearAllMocks();
+      progressUpdates = [];
+      onProgress = (state) => progressUpdates.push(state);
+    });
+
+    it("partitions large groups and calls agent multiple times", async () => {
+      // Create groups whose total file count exceeds LARGE_PROJECT_THRESHOLD
+      // Each group needs enough files for partitioning (>= MIN_FILES_PER_AGENT * 2 = 6)
+      const group1 = makeLargeGroup("feature-a", "Feature A", 120);
+      const group2 = makeLargeGroup("feature-b", "Feature B", 120);
+      const groups = [group1, group2];
+      const opts = makeCLIOptions();
+      const mockAgent = makeMockAgent();
+
+      const { results } = await generateDocumentation(
+        mockAgent,
+        groups,
+        opts,
+        onProgress,
+      );
+
+      // Both groups should succeed
+      expect(results).toHaveLength(2);
+      expect(results.every((r) => r.status === "generated")).toBe(true);
+
+      // Agent should be called more than 2 times (once per sub-group, not once per group)
+      expect(mockAgent.run.mock.calls.length).toBeGreaterThan(2);
+    });
+
+    it("reports subAgentProgress in group statuses for large projects", async () => {
+      const group = makeLargeGroup("feature-a", "Feature A", LARGE_PROJECT_THRESHOLD + 50);
+      const groups = [group];
+      const opts = makeCLIOptions();
+      const mockAgent = makeMockAgent();
+
+      await generateDocumentation(mockAgent, groups, opts, onProgress);
+
+      // Find progress updates that include subAgentProgress
+      const subProgressUpdates = progressUpdates.filter(
+        (u) => u.groupStatuses?.some((g) => g.subAgentProgress),
+      );
+      expect(subProgressUpdates.length).toBeGreaterThanOrEqual(1);
+
+      // The final subAgentProgress should have completed === total
+      const lastWithSubProgress = subProgressUpdates[subProgressUpdates.length - 1]!;
+      const groupStatus = lastWithSubProgress.groupStatuses!.find(
+        (g) => g.groupId === "feature-a",
+      );
+      expect(groupStatus).toBeDefined();
+      expect(groupStatus!.subAgentProgress).toBeDefined();
+      expect(groupStatus!.subAgentProgress!.completed).toBe(
+        groupStatus!.subAgentProgress!.total,
+      );
+      expect(groupStatus!.subAgentProgress!.total).toBeGreaterThan(1);
+    });
+
+    it("does not use multi-agent path below threshold", async () => {
+      // Total files below LARGE_PROJECT_THRESHOLD
+      const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
+      const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
+      const groups = [group1, group2];
+      const opts = makeCLIOptions();
+      const mockAgent = makeMockAgent();
+
+      await generateDocumentation(mockAgent, groups, opts, onProgress);
+
+      // Should call agent exactly once per group (no partitioning)
+      expect(mockAgent.run).toHaveBeenCalledTimes(2);
+
+      // No subAgentProgress should be present
+      const subProgressUpdates = progressUpdates.filter(
+        (u) => u.groupStatuses?.some((g) => g.subAgentProgress),
+      );
+      expect(subProgressUpdates).toHaveLength(0);
+    });
+
+    it("handles partial sub-agent failures gracefully", async () => {
+      // Two groups totalling > threshold
+      const group1 = makeLargeGroup("feature-a", "Feature A", 120);
+      const group2 = makeLargeGroup("feature-b", "Feature B", 120);
+      const groups = [group1, group2];
+      const opts = makeCLIOptions();
+
+      // Make agent fail for specific sub-group IDs
+      let callCount = 0;
+      const mockAgent = {
+        run: vi.fn(
+          async (
+            group: FileGroup,
+            _context: GenerationContext,
+          ): Promise<void> => {
+            callCount++;
+            // Fail the first sub-agent call (both attempts) for feature-a
+            if (group.id === "feature-a:sub-1") {
+              throw new Error(`Sub-agent failed for "${group.id}"`);
+            }
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
+
+      const { results } = await generateDocumentation(
+        mockAgent,
+        groups,
+        opts,
+        onProgress,
+      );
+
+      // Both groups should still succeed since not ALL sub-agents failed
+      expect(results).toHaveLength(2);
+      expect(results.every((r) => r.status === "generated")).toBe(true);
+    });
+
+    it("marks group as failed when all sub-agents fail", async () => {
+      // Single group exceeding threshold
+      const group = makeLargeGroup("feature-a", "Feature A", LARGE_PROJECT_THRESHOLD + 50);
+      const groups = [group];
+      const opts = makeCLIOptions();
+
+      // Make agent always fail
+      const mockAgent = {
+        run: vi.fn().mockRejectedValue(new Error("always fails")),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
+
+      const { results } = await generateDocumentation(
+        mockAgent,
+        groups,
+        opts,
+        onProgress,
+      );
+
+      expect(results).toHaveLength(1);
+      expect(results[0]!.status).toBe("failed");
+      expect(results[0]!.error).toContain("All");
+      expect(results[0]!.error).toContain("sub-agents failed");
+
+      // Check group status was marked as failed
+      const groupUpdates = progressUpdates.filter((u) => u.groupStatuses);
+      const lastGroupUpdate = groupUpdates[groupUpdates.length - 1]!;
+      expect(lastGroupUpdate.groupStatuses![0]!.status).toBe("failed");
+    });
+
+    it("multi-agent doc respects exploration gate (streaming pattern)", async () => {
+      // Create large groups to trigger multi-agent doc path
+      const group1 = makeLargeGroup("feature-a", "Feature A", 120);
+      const group2 = makeLargeGroup("feature-b", "Feature B", 120);
+      const groups = [group1, group2];
+      const opts = makeCLIOptions();
+
+      // Track the order of exploration and doc agent calls
+      const callOrder: string[] = [];
+
+      const mockExplorationAgent = {
+        run: vi.fn(
+          async (
+            group: FileGroup,
+            _sourceRoot: string,
+            _allGroups: Array<{ id: string; label: string; files: string[] }>,
+          ) => {
+            callOrder.push(`explore:${group.id}`);
+            // Add a small delay to simulate real exploration work
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return {
+              groupId: group.id,
+              questions: [],
+              integrations: [],
+              complexitySignals: [],
+              crossGroupDependencies: [],
+              styleGuides: [],
+              summary: `Exploration findings for ${group.id}`,
+            };
+          },
+        ),
+      } as unknown as ExplorationAgent & { run: ReturnType<typeof vi.fn> };
+
+      const mockDocAgent = {
+        run: vi.fn(
+          async (
+            group: FileGroup,
+            _context: GenerationContext,
+          ): Promise<void> => {
+            callOrder.push(`doc:${group.id}`);
+          },
+        ),
+      } as unknown as DocumentationAgent & { run: ReturnType<typeof vi.fn> };
+
+      await generateDocumentation(
+        mockDocAgent,
+        groups,
+        opts,
+        onProgress,
+        mockExplorationAgent,
+      );
+
+      // Doc agents should have been called (sub-agents of the groups)
+      expect(mockDocAgent.run).toHaveBeenCalled();
+
+      // All exploration calls should come before their group's doc agent calls
+      // (the gate ensures doc waits for exploration)
+      // Note: multi-agent exploration creates sub-groups like "feature-a:sub-1",
+      // and mergeExplorationFindings resolves the gate for the original group ID
+      // only after all sub-agents complete. So the last exploration sub-agent
+      // call for a group must come before any doc call for that group.
+      for (const group of groups) {
+        // Find ALL exploration calls for this group (including sub-groups)
+        const exploreIdxes = callOrder
+          .map((c, idx) => (c.startsWith(`explore:${group.id}`) ? idx : -1))
+          .filter((idx) => idx >= 0);
+        const docIdxes = callOrder
+          .map((c, idx) => (c.startsWith(`doc:${group.id}`) ? idx : -1))
+          .filter((idx) => idx >= 0);
+
+        // At least one exploration call should exist for this group
+        expect(exploreIdxes.length).toBeGreaterThan(0);
+
+        // The last exploration call for this group
+        const lastExploreIdx = Math.max(...exploreIdxes);
+
+        // all doc agent calls for this group should come after the last exploration
+        for (const docIdx of docIdxes) {
+          expect(docIdx).toBeGreaterThan(lastExploreIdx);
+        }
+      }
     });
   });
 });

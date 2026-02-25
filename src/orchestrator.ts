@@ -1301,88 +1301,60 @@ export async function generateDocumentation(
 
   const docConcurrency = computeMaxConcurrency(options.concurrency);
 
+  // ── Multi-agent documentation detection ──────────────────────────
+  const totalFiles = groups.reduce((sum, g) => sum + g.files.length, 0);
+  const docAgentsPerGroup = computeAgentsPerGroup(totalFiles);
+  const isMultiAgentDoc = docAgentsPerGroup > 1;
+
   if (verbose) {
-    verbose(`[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}`);
+    verbose(
+      `[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}` +
+        (isMultiAgentDoc ? `, multi-agent=${docAgentsPerGroup} agents/group` : ""),
+    );
   }
 
   const limit = pLimit(docConcurrency);
 
   const results = await Promise.allSettled(
-    groups.map((group, i) =>
-      limit(async (): Promise<GenerationResult> => {
-        // Wait for this group's exploration to finish (or resolve immediately)
-        const groupFindings = await groupGatePromises.get(group.id);
+    groups.map((group, i) => {
+      if (!isMultiAgentDoc) {
+        // ── Single-agent path (existing behavior) ──────────────────
+        return limit(async (): Promise<GenerationResult> => {
+          // Wait for this group's exploration to finish (or resolve immediately)
+          const groupFindings = await groupGatePromises.get(group.id);
 
-        const session = sessions[i]!;
+          const session = sessions[i]!;
 
-        session.status = "active";
-        session.startedAt = Date.now();
-        groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+          session.status = "active";
+          session.startedAt = Date.now();
+          groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
 
-        onProgress({
-          groupStatuses: [...groupStatuses],
-        });
+          onProgress({
+            groupStatuses: [...groupStatuses],
+          });
 
-        // Build per-group context with accumulated findings at this point
-        // Filter existing docs to the most relevant subset for this group
-        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
-          existingDocs,
-          group,
-          groupFindings,
-        );
-
-        const groupContext: GenerationContext = {
-          projectName,
-          sourceRoot: resolve(options.source),
-          destinationPath,
-          allGroups: groups.map((g) => ({
-            id: g.id,
-            label: g.label,
-            files: g.files.map((f) => f.path),
-          })),
-          explorationFindings: [...allFindings],
-          existingDocs: relevantDocs,
-          mentionedDocPaths: mentionedPaths,
-          groupFindings,
-        };
-
-        try {
-          const result = await runDocAgent(
-            agent,
+          // Build per-group context with accumulated findings at this point
+          // Filter existing docs to the most relevant subset for this group
+          const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+            existingDocs,
             group,
-            groupContext,
-            verbose,
+            groupFindings,
           );
 
-          session.status = "completed";
-          session.completedAt = Date.now();
-          completedSessions++;
-
-          groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
-
-          onProgress({
-            groupStatuses: [...groupStatuses],
-            completedSessions,
-            failedSessions,
-          });
-
-          return result;
-        } catch (firstError: unknown) {
-          if (firstError instanceof AuthExpiredError) {
-            throw firstError;
-          }
-
-          // First attempt failed — retry once
-          session.status = "retrying";
-          session.retryCount = 1;
-          if (verbose) {
-            verbose(`[orchestrator] Retrying "${group.id}" (attempt 2)...`);
-          }
-
-          groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
-          onProgress({
-            groupStatuses: [...groupStatuses],
-          });
+          const groupContext: GenerationContext = {
+            projectName,
+            sourceRoot: resolve(options.source),
+            destinationPath,
+            allGroups: groups.map((g) => ({
+              id: g.id,
+              label: g.label,
+              files: g.files.map((f) => f.path),
+            })),
+            explorationFindings: [...allFindings],
+            existingDocs: relevantDocs,
+            mentionedDocPaths: mentionedPaths,
+            groupFindings,
+          };
 
           try {
             const result = await runDocAgent(
@@ -1405,34 +1377,256 @@ export async function generateDocumentation(
             });
 
             return result;
-          } catch (retryError: unknown) {
-            const retryMessage =
-              retryError instanceof Error
-                ? retryError.message
-                : String(retryError);
+          } catch (firstError: unknown) {
+            if (firstError instanceof AuthExpiredError) {
+              throw firstError;
+            }
 
-            session.status = "failed";
-            session.completedAt = Date.now();
-            session.error = retryMessage;
-            failedSessions++;
+            // First attempt failed — retry once
+            session.status = "retrying";
+            session.retryCount = 1;
+            if (verbose) {
+              verbose(`[orchestrator] Retrying "${group.id}" (attempt 2)...`);
+            }
 
-            groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
-
+            groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
             onProgress({
               groupStatuses: [...groupStatuses],
-              completedSessions,
-              failedSessions,
             });
 
-            return {
-              groupId: group.id,
-              status: "failed",
-              error: retryMessage,
-            };
+            try {
+              const result = await runDocAgent(
+                agent,
+                group,
+                groupContext,
+                verbose,
+              );
+
+              session.status = "completed";
+              session.completedAt = Date.now();
+              completedSessions++;
+
+              groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+              onProgress({
+                groupStatuses: [...groupStatuses],
+                completedSessions,
+                failedSessions,
+              });
+
+              return result;
+            } catch (retryError: unknown) {
+              const retryMessage =
+                retryError instanceof Error
+                  ? retryError.message
+                  : String(retryError);
+
+              session.status = "failed";
+              session.completedAt = Date.now();
+              session.error = retryMessage;
+              failedSessions++;
+
+              groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+
+              onProgress({
+                groupStatuses: [...groupStatuses],
+                completedSessions,
+                failedSessions,
+              });
+
+              return {
+                groupId: group.id,
+                status: "failed",
+                error: retryMessage,
+              };
+            }
+          }
+        });
+      }
+
+      // ── Multi-agent path (totalFiles >= LARGE_PROJECT_THRESHOLD) ──
+      const subGroups = partitionGroupFiles(group, docAgentsPerGroup);
+      const subAgentCount = subGroups.length;
+
+      // Update status with sub-agent count
+      groupStatuses[i] = {
+        ...groupStatuses[i]!,
+        status: "generating",
+        subAgentProgress: { completed: 0, total: subAgentCount },
+      };
+
+      if (verbose) {
+        verbose(
+          `[orchestrator] Doc group "${group.id}": ${group.files.length} files → ${subAgentCount} sub-agent(s)`,
+        );
+      }
+
+      return (async (): Promise<GenerationResult> => {
+        // Wait for this group's exploration to finish (or resolve immediately)
+        const groupFindings = await groupGatePromises.get(group.id);
+
+        const session = sessions[i]!;
+        session.status = "active";
+        session.startedAt = Date.now();
+
+        onProgress({
+          groupStatuses: [...groupStatuses],
+        });
+
+        // Build per-group context (shared across all sub-agents for this group)
+        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+          existingDocs,
+          group,
+          groupFindings,
+        );
+
+        const groupContext: GenerationContext = {
+          projectName,
+          sourceRoot: resolve(options.source),
+          destinationPath,
+          allGroups: groups.map((g) => ({
+            id: g.id,
+            label: g.label,
+            files: g.files.map((f) => f.path),
+          })),
+          explorationFindings: [...allFindings],
+          existingDocs: relevantDocs,
+          mentionedDocPaths: mentionedPaths,
+          groupFindings,
+        };
+
+        let subAgentsCompleted = 0;
+
+        /**
+         * Run a single doc sub-agent with retry logic.
+         * Returns the result on success, or throws on double failure.
+         */
+        const runSubDocAgent = async (subGroup: FileGroup): Promise<GenerationResult> => {
+          try {
+            return await runDocAgent(agent, subGroup, groupContext, verbose);
+          } catch (firstError: unknown) {
+            if (firstError instanceof AuthExpiredError) throw firstError;
+
+            if (verbose) {
+              const msg = firstError instanceof Error ? firstError.message : String(firstError);
+              verbose(`[orchestrator] Doc sub-agent failed for "${subGroup.id}": ${msg}`);
+              verbose(`[orchestrator] Retrying doc sub-agent "${subGroup.id}" (attempt 2)...`);
+            }
+
+            try {
+              return await runDocAgent(agent, subGroup, groupContext, verbose);
+            } catch (retryError: unknown) {
+              if (retryError instanceof AuthExpiredError) throw retryError;
+
+              if (verbose) {
+                const msg = retryError instanceof Error ? retryError.message : String(retryError);
+                verbose(`[orchestrator] Doc sub-agent retry failed for "${subGroup.id}": ${msg}`);
+              }
+              throw retryError;
+            }
+          }
+        };
+
+        const subResults = await Promise.allSettled(
+          subGroups.map((subGroup) =>
+            limit(async () => {
+              const result = await runSubDocAgent(subGroup);
+              subAgentsCompleted++;
+              groupStatuses[i] = {
+                ...groupStatuses[i]!,
+                subAgentProgress: { completed: subAgentsCompleted, total: subAgentCount },
+              };
+              onProgress({
+                groupStatuses: [...groupStatuses],
+              });
+              return result;
+            }),
+          ),
+        );
+
+        // Check for AuthExpiredError in sub-results
+        for (const sub of subResults) {
+          if (sub.status === "rejected" && sub.reason instanceof AuthExpiredError) {
+            throw sub.reason;
           }
         }
-      }),
-    ),
+
+        // Collect successful sub-results
+        const successfulResults: GenerationResult[] = [];
+        const subWarnings: string[] = [];
+
+        for (let j = 0; j < subResults.length; j++) {
+          const sub = subResults[j]!;
+          if (sub.status === "fulfilled") {
+            successfulResults.push(sub.value);
+          } else {
+            const subGroupId = subGroups[j]!.id;
+            const errorMsg =
+              sub.reason instanceof Error ? sub.reason.message : String(sub.reason);
+            subWarnings.push(`Doc sub-agent failed for "${subGroupId}": ${errorMsg}`);
+          }
+        }
+
+        if (subWarnings.length > 0 && verbose) {
+          for (const w of subWarnings) {
+            verbose(`[orchestrator] WARNING: ${w}`);
+          }
+        }
+
+        // If ALL sub-agents failed, mark the group as failed
+        if (successfulResults.length === 0) {
+          session.status = "failed";
+          session.completedAt = Date.now();
+          session.error = `All ${subAgentCount} doc sub-agents failed`;
+          failedSessions++;
+
+          groupStatuses[i] = {
+            ...groupStatuses[i]!,
+            status: "failed",
+            error: `All ${subAgentCount} doc sub-agents failed`,
+          };
+          onProgress({
+            groupStatuses: [...groupStatuses],
+            completedSessions,
+            failedSessions,
+          });
+
+          return {
+            groupId: group.id,
+            status: "failed",
+            error: `All ${subAgentCount} doc sub-agents failed`,
+          };
+        }
+
+        // At least one sub-agent succeeded — mark the group as completed
+        session.status = "completed";
+        session.completedAt = Date.now();
+        completedSessions++;
+
+        groupStatuses[i] = {
+          ...groupStatuses[i]!,
+          status: "completed",
+          subAgentProgress: { completed: subAgentsCompleted, total: subAgentCount },
+        };
+        onProgress({
+          groupStatuses: [...groupStatuses],
+          completedSessions,
+          failedSessions,
+        });
+
+        if (verbose) {
+          verbose(
+            `[orchestrator] Doc group "${group.id}": ${successfulResults.length}/${subAgentCount} sub-agents completed`,
+          );
+        }
+
+        return {
+          groupId: group.id,
+          status: "generated",
+          error: undefined,
+        };
+      })();
+    }),
   );
 
   // ── Wait for exploration to fully settle ────────────────────────
