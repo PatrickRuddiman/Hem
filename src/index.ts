@@ -29,6 +29,7 @@ import { realpathSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type {
+  AuthState,
   CLIOptions,
   ModelSelection,
   GenerationResult,
@@ -263,6 +264,7 @@ export async function handleGenerate(
   });
   trackServer(() => server.close());
 
+  let authState: AuthState | undefined;
   try {
     // ── Step 5: Inject API key if provided ─────────────────────────────
     if (cliOptions.apiKey && cliOptions.model) {
@@ -270,7 +272,7 @@ export async function handleGenerate(
     }
 
     // ── Step 6: Detect auth state ──────────────────────────────────────
-    const authState = await deps.detectAuthState(client as any);
+    authState = await deps.detectAuthState(client as any);
 
     if (cliOptions.verbose) {
       const providers = authState.connectedProviders.length > 0
@@ -357,12 +359,26 @@ export async function handleGenerate(
     ? `${resolvedModel.providerID}/${resolvedModel.modelID}`
     : "default";
 
+  let providerLabel = "Default";
+  if (resolvedModel) {
+    const match = authState?.connectedProviders.find(
+      (p) => p.id === resolvedModel!.providerID,
+    );
+    if (match) {
+      providerLabel = match.name;
+    } else {
+      providerLabel =
+        resolvedModel.providerID.charAt(0).toUpperCase() +
+        resolvedModel.providerID.slice(1);
+    }
+  }
+
   // ── Step 9: Start Ink dashboard ────────────────────────────────────
   const startedAt = Date.now();
   const initialState: ProgressState = {
     phase: "discovery",
     modelLabel,
-    providerLabel: "Default",
+    providerLabel,
     totalFiles: 0,
     binaryFilesSkipped: 0,
     totalGroups: 0,

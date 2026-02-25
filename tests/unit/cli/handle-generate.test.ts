@@ -38,7 +38,7 @@ vi.mock("../../../src/agents/grouping-agent.js", () => ({
 }));
 
 import { handleGenerate } from "../../../src/index.js";
-import type { AuthState, ModelSelection, UserPreferences } from "../../../src/types.js";
+import type { AuthState, ModelSelection, ProgressState, UserPreferences } from "../../../src/types.js";
 import {
   createMockDeps,
   createMockClient,
@@ -444,6 +444,115 @@ describe("CLI entry point — handleGenerate", () => {
 
       // Should NOT trigger first-run because model is set
       expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── providerLabel population ────────────────────────────────────────
+
+  describe("providerLabel population", () => {
+    it("should use ConnectedProvider.name when providerID matches a connected provider", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Anthropic");
+    });
+
+    it("should capitalize raw providerID when no matching connected provider exists", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Anthropic");
+    });
+
+    it("should use 'Default' as providerLabel when no model is resolved", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Default");
+    });
+
+    it("should use 'OpenCode Zen' for opencode provider when matched", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("OpenCode Zen");
     });
   });
 
