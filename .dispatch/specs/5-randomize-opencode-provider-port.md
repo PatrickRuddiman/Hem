@@ -83,7 +83,7 @@ Follow the project's existing test patterns: Vitest, `vi.fn()` mocks, `vi.spyOn(
 
 - [x] (P) Add tests for the `SIGHUP` signal handler in `tests/unit/server-utils.test.ts`, following the existing `SIGINT`/`SIGTERM` test patterns (mock `process.kill`, emit signal, verify cleanup called and signal re-raised).
 
-- [ ] (P) Add tests for `uncaughtException` and `unhandledRejection` cleanup in `tests/unit/server-utils.test.ts`. Verify that tracked cleanup functions are called when these events fire.
+- [x] (P) Add tests for `uncaughtException` and `unhandledRejection` cleanup in `tests/unit/server-utils.test.ts`. Verify that tracked cleanup functions are called when these events fire.
 
 - [x] (P) Add tests for the retry utility in `tests/unit/server-utils.test.ts`. Cover: succeeds on first attempt, succeeds after EADDRINUSE retry, exhausts all retries and throws, non-EADDRINUSE errors propagate immediately.
 
