@@ -134,6 +134,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
       server: mockServer,
     }),
     findFreePort: vi.fn().mockResolvedValue(54321),
+    startWithRetry: vi.fn().mockImplementation(async (factory: () => Promise<any>) => factory()),
     loadPreferences: vi.fn().mockResolvedValue(null),
     detectAuthState: vi.fn().mockResolvedValue({
       hasCredentials: true,

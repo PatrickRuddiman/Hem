@@ -714,6 +714,7 @@ describe("CLI entry point — defaultDeps", () => {
     expect(defaultDeps).toBeDefined();
     expect(typeof defaultDeps.createOpencode).toBe("function");
     expect(typeof defaultDeps.findFreePort).toBe("function");
+    expect(typeof defaultDeps.startWithRetry).toBe("function");
     expect(typeof defaultDeps.loadPreferences).toBe("function");
     expect(typeof defaultDeps.detectAuthState).toBe("function");
     expect(typeof defaultDeps.injectApiKey).toBe("function");

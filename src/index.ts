@@ -51,7 +51,7 @@ import {
   ZenCatalogError,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
-import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
 import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
 import { GroupingAgent } from "./agents/grouping-agent.js";
@@ -101,6 +101,7 @@ const { version } = require("../package.json") as { version: string };
 export interface Dependencies {
   createOpencode: typeof createOpencode;
   findFreePort: typeof findFreePort;
+  startWithRetry: typeof startWithRetry;
   loadPreferences: typeof loadPreferences;
   detectAuthState: typeof detectAuthState;
   injectApiKey: typeof injectApiKey;
@@ -134,6 +135,7 @@ export interface Dependencies {
 export const defaultDeps: Dependencies = {
   createOpencode,
   findFreePort,
+  startWithRetry,
   loadPreferences,
   detectAuthState,
   injectApiKey,
@@ -255,8 +257,10 @@ export async function handleGenerate(
   }
 
   // ── Step 4: Start OpenCode server ──────────────────────────────────
-  const authPort = await deps.findFreePort();
-  const { client, server } = await deps.createOpencode({ port: authPort });
+  const { client, server } = await deps.startWithRetry(async () => {
+    const port = await deps.findFreePort();
+    return deps.createOpencode({ port });
+  });
   trackServer(() => server.close());
 
   try {
@@ -854,8 +858,10 @@ export async function handleAuth(
     authTarget: target,
   };
 
-  const authPort = await deps.findFreePort();
-  const { client, server } = await deps.createOpencode({ port: authPort });
+  const { client, server } = await deps.startWithRetry(async () => {
+    const port = await deps.findFreePort();
+    return deps.createOpencode({ port });
+  });
   trackServer(() => server.close());
 
   try {
