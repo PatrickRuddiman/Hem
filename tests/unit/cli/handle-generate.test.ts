@@ -529,6 +529,24 @@ describe("CLI entry point — handleGenerate", () => {
       expect(initialState.modelLabel).toBe("opencode/default");
     });
 
+    it("should receive correct fallback labels when no --model flag and no preferences exist", async () => {
+      const deps = createMockDeps();
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Opencode");
+      expect(initialState.modelLabel).toBe("opencode/default");
+    });
+
     it("should use 'OpenCode Zen' for opencode provider when matched", async () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue({
