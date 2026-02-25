@@ -90,7 +90,7 @@ Create an **abstract base class** `BaseAgent` in a new file `src/agents/base-age
 
 - [x] Update existing agent tests to remove redundant session-creation/auth-error tests — since these are now centrally tested on `BaseAgent`, per-agent tests that only verify the session-creation error path can be simplified or removed. Keep tests that verify agent-specific behavior (prompt construction, response parsing, unique lifecycle methods like `wrapUp()`).
 
-- [ ] Run `npm test && npm run lint` to verify all tests pass and the codebase remains clean after refactoring.
+- [x] Run `npm test && npm run lint` to verify all tests pass and the codebase remains clean after refactoring.
 
 ## References
 
