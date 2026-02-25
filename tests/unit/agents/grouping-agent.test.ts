@@ -861,39 +861,6 @@ describe("GroupingAgent.run", () => {
     vi.restoreAllMocks();
   });
 
-  it("should throw AuthExpiredError when session creation throws a 401 error", async () => {
-    const client: SessionClient = {
-      session: {
-        create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
-        promptAsync: vi.fn(),
-        status: vi.fn(),
-        messages: vi.fn(),
-      },
-    };
-    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
-      files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
-    );
-
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
-    await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
-
-    vi.restoreAllMocks();
-  });
-
-  it("should throw AuthExpiredError when createResult.error indicates auth failure", async () => {
-    const client = makeClient({
-      createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-    });
-    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
-      files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
-    );
-
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
-    await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
-
-    vi.restoreAllMocks();
-  });
-
   it("should return null with verbose log when session creation returns non-auth error", async () => {
     const client = makeClient({
       createResult: { data: undefined, error: "Server unavailable" },

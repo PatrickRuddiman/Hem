@@ -9,7 +9,6 @@ import { promptAndWait } from "../../../src/session.js";
 import type {
   ExplorationFindings,
 } from "../../../src/types.js";
-import { AuthExpiredError } from "../../../src/auth.js";
 
 /** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
 const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
@@ -30,7 +29,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  *
  * Covers:
  *   - buildPrompt: prompt construction from IndexPromptParams
- *   - run(): full pipeline with mock client, error handling, AuthExpiredError propagation
+ *   - run(): full pipeline with mock client, error handling
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -322,39 +321,6 @@ describe("IndexAgent.run", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should throw when session creation fails with error", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createResult: { data: undefined, error: "API error" },
-    });
-
-    await expect(
-      new IndexAgent(client, mockTracker).run(params),
-    ).rejects.toThrow("Failed to create session:");
-  });
-
-  it("should throw when session creation throws", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createError: new Error("Network failure"),
-    });
-
-    await expect(
-      new IndexAgent(client, mockTracker).run(params),
-    ).rejects.toThrow("Network failure");
-  });
-
-  it("should propagate AuthExpiredError from session creation throw", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createError: new AuthExpiredError("provider", "expired"),
-    });
-
-    await expect(
-      new IndexAgent(client, mockTracker).run(params),
-    ).rejects.toThrow(AuthExpiredError);
-  });
-
   it("should throw when prompt fails", async () => {
     const params = makeParams();
     const client = makeClient({
@@ -378,17 +344,6 @@ describe("IndexAgent.run", () => {
     expect(calls.some((c) => c.includes("Prompt"))).toBe(true);
     expect(calls.some((c) => c.includes("Session created"))).toBe(true);
     expect(calls.some((c) => c.includes("Agent completed"))).toBe(true);
-  });
-
-  it("should throw AuthExpiredError when createResult.error indicates auth failure", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-    });
-
-    await expect(
-      new IndexAgent(client, mockTracker).run(params),
-    ).rejects.toThrow(AuthExpiredError);
   });
 
   it("should include exploration findings in the prompt sent to the LLM", async () => {

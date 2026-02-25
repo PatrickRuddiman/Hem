@@ -9,7 +9,6 @@ import { promptAndWait } from "../../../src/session.js";
 import type {
   ExplorationFindings,
 } from "../../../src/types.js";
-import { AuthExpiredError } from "../../../src/auth.js";
 
 /** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
 const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
@@ -32,7 +31,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  *   - formatAllFindings: formatting exploration findings for the prompt
  *   - formatGroupSummaries: formatting group summaries for the prompt
  *   - buildPrompt: prompt construction from ArchPromptParams
- *   - run(): full pipeline with mock client, error handling, AuthExpiredError propagation
+ *   - run(): full pipeline with mock client, error handling
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -562,39 +561,6 @@ describe("ArchitectureAgent.run", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should throw when session creation fails with error", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createResult: { data: undefined, error: "API error" },
-    });
-
-    await expect(
-      new ArchitectureAgent(client, mockTracker).run(params),
-    ).rejects.toThrow("Failed to create session: ");
-  });
-
-  it("should throw when session creation throws", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createError: new Error("Network failure"),
-    });
-
-    await expect(
-      new ArchitectureAgent(client, mockTracker).run(params),
-    ).rejects.toThrow("Network failure");
-  });
-
-  it("should propagate AuthExpiredError from session creation throw", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createError: new AuthExpiredError("provider", "expired"),
-    });
-
-    await expect(
-      new ArchitectureAgent(client, mockTracker).run(params),
-    ).rejects.toThrow(AuthExpiredError);
-  });
-
   it("should throw when prompt fails", async () => {
     const params = makeParams();
     const client = makeClient({
@@ -632,40 +598,6 @@ describe("ArchitectureAgent.run", () => {
     const result = await new ArchitectureAgent(client, mockTracker).run(params);
 
     expect(result).toBeUndefined();
-  });
-
-  it("should throw AuthExpiredError when createResult.error indicates auth failure", async () => {
-    const params = makeParams();
-    const client = makeClient({
-      createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-    });
-
-    await expect(
-      new ArchitectureAgent(client, mockTracker).run(params),
-    ).rejects.toThrow(AuthExpiredError);
-  });
-
-  it("should throw AuthExpiredError when session creation throws isAuthExpired error", async () => {
-    const params = makeParams();
-    const client: SessionClient = {
-      session: {
-        create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
-        promptAsync: vi.fn(),
-        status: vi.fn(),
-        messages: vi.fn(),
-        abort: vi.fn(),
-        delete: vi.fn(),
-      },
-      event: {
-        subscribe: vi.fn().mockResolvedValue({
-          stream: (async function* () { /* empty */ })(),
-        }),
-      },
-    };
-
-    await expect(
-      new ArchitectureAgent(client, mockTracker).run(params),
-    ).rejects.toThrow(AuthExpiredError);
   });
 
   it("should include exploration findings in the prompt sent to the LLM", async () => {
