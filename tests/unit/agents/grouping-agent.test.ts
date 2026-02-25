@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   GroupingAgent,
   type GroupingResult,
+  GROUPING_CHUNK_THRESHOLD,
+  FILES_PER_CHUNK,
 } from "../../../src/agents/grouping-agent.js";
 import type { FileInfo } from "../../../src/types.js";
 import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
@@ -954,6 +956,302 @@ describe("GroupingAgent.run", () => {
     expect(result).toBeNull();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
     expect(calls.some((c) => c.includes("No valid groups"))).toBe(true);
+
+    vi.restoreAllMocks();
+  });
+});
+
+// ── splitIntoChunks ─────────────────────────────────────────────────────
+
+describe("GroupingAgent.splitIntoChunks", () => {
+  function makeContent(path: string): { path: string; content: string; size: number } {
+    return { path, content: `// ${path}`, size: 100 };
+  }
+
+  it("should return a single chunk when file count <= chunkSize", () => {
+    const files = [makeContent("a.ts"), makeContent("b.ts")];
+    const chunks = GroupingAgent.splitIntoChunks(files, 5);
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]).toHaveLength(2);
+  });
+
+  it("should split files into multiple chunks", () => {
+    const files = Array.from({ length: 7 }, (_, i) => makeContent(`file${i}.ts`));
+    const chunks = GroupingAgent.splitIntoChunks(files, 3);
+    expect(chunks).toHaveLength(3);
+    expect(chunks[0]).toHaveLength(3);
+    expect(chunks[1]).toHaveLength(3);
+    expect(chunks[2]).toHaveLength(1);
+  });
+
+  it("should return empty array for empty input", () => {
+    const chunks = GroupingAgent.splitIntoChunks([], 5);
+    expect(chunks).toHaveLength(0);
+  });
+
+  it("should handle exact multiple of chunkSize", () => {
+    const files = Array.from({ length: 6 }, (_, i) => makeContent(`file${i}.ts`));
+    const chunks = GroupingAgent.splitIntoChunks(files, 3);
+    expect(chunks).toHaveLength(2);
+    expect(chunks[0]).toHaveLength(3);
+    expect(chunks[1]).toHaveLength(3);
+  });
+});
+
+// ── mergeGroupingResults ────────────────────────────────────────────────
+
+describe("GroupingAgent.mergeGroupingResults", () => {
+  it("should pass through non-overlapping groups unchanged", () => {
+    const results: GroupingResult[] = [
+      { id: "auth", label: "Auth", type: "vertical", files: ["auth.ts", "login.ts"], rationale: "Auth files" },
+      { id: "data", label: "Data", type: "horizontal", files: ["db.ts"], rationale: "Data layer" },
+    ];
+    const merged = GroupingAgent.mergeGroupingResults(results);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]!.files).toEqual(["auth.ts", "login.ts"]);
+    expect(merged[1]!.files).toEqual(["db.ts"]);
+  });
+
+  it("should merge groups with the same normalized id", () => {
+    const results: GroupingResult[] = [
+      { id: "auth", label: "Authentication", type: "vertical", files: ["auth.ts", "login.ts"], rationale: "Auth files" },
+      { id: "auth", label: "Auth Module", type: "horizontal", files: ["login.ts", "register.ts"], rationale: "Registration" },
+    ];
+    const merged = GroupingAgent.mergeGroupingResults(results);
+    expect(merged).toHaveLength(1);
+    // Should contain union of files
+    expect(merged[0]!.files).toEqual(expect.arrayContaining(["auth.ts", "login.ts", "register.ts"]));
+    expect(merged[0]!.files).toHaveLength(3);
+    // Should keep first occurrence's label and type
+    expect(merged[0]!.label).toBe("Authentication");
+    expect(merged[0]!.type).toBe("vertical");
+  });
+
+  it("should deduplicate files across merged groups", () => {
+    const results: GroupingResult[] = [
+      { id: "core", label: "Core", type: "horizontal", files: ["types.ts", "utils.ts"], rationale: "Shared types" },
+      { id: "core", label: "Core Utils", type: "horizontal", files: ["utils.ts", "helpers.ts"], rationale: "Shared helpers" },
+    ];
+    const merged = GroupingAgent.mergeGroupingResults(results);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.files).toHaveLength(3);
+    expect(merged[0]!.files).toEqual(expect.arrayContaining(["types.ts", "utils.ts", "helpers.ts"]));
+  });
+
+  it("should concatenate different rationales", () => {
+    const results: GroupingResult[] = [
+      { id: "api", label: "API", type: "vertical", files: ["routes.ts"], rationale: "HTTP routes" },
+      { id: "api", label: "API", type: "vertical", files: ["middleware.ts"], rationale: "Request handling" },
+    ];
+    const merged = GroupingAgent.mergeGroupingResults(results);
+    expect(merged[0]!.rationale).toContain("HTTP routes");
+    expect(merged[0]!.rationale).toContain("Request handling");
+  });
+
+  it("should not duplicate identical rationales", () => {
+    const results: GroupingResult[] = [
+      { id: "auth", label: "Auth", type: "vertical", files: ["auth.ts"], rationale: "Auth files" },
+      { id: "auth", label: "Auth", type: "vertical", files: ["login.ts"], rationale: "Auth files" },
+    ];
+    const merged = GroupingAgent.mergeGroupingResults(results);
+    // The rationale should appear only once since they're identical
+    const count = merged[0]!.rationale.split("Auth files").length - 1;
+    expect(count).toBe(1);
+  });
+
+  it("should normalize ids using kebab-case for matching", () => {
+    const results: GroupingResult[] = [
+      { id: "User Auth", label: "User Auth", type: "vertical", files: ["auth.ts"], rationale: "First" },
+      { id: "user-auth", label: "User Authentication", type: "vertical", files: ["login.ts"], rationale: "Second" },
+    ];
+    const merged = GroupingAgent.mergeGroupingResults(results);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.files).toEqual(expect.arrayContaining(["auth.ts", "login.ts"]));
+  });
+
+  it("should return empty array for empty input", () => {
+    const merged = GroupingAgent.mergeGroupingResults([]);
+    expect(merged).toHaveLength(0);
+  });
+});
+
+// ── constants ───────────────────────────────────────────────────────────
+
+describe("GroupingAgent constants", () => {
+  it("should have GROUPING_CHUNK_THRESHOLD = 200", () => {
+    expect(GROUPING_CHUNK_THRESHOLD).toBe(200);
+  });
+
+  it("should have FILES_PER_CHUNK = 100", () => {
+    expect(FILES_PER_CHUNK).toBe(100);
+  });
+});
+
+// ── runChunked (via run()) ──────────────────────────────────────────────
+
+describe("GroupingAgent.run (chunked path)", () => {
+  beforeEach(() => {
+    vi.mocked(promptAndWait).mockClear();
+  });
+
+  it("should use chunked grouping when file count exceeds threshold", async () => {
+    // Create more files than the threshold
+    const fileCount = GROUPING_CHUNK_THRESHOLD + 10;
+    const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
+    const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
+
+    const client = makeClient();
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+
+    // Each chunk session returns a different group — set up AFTER makeClient
+    let callCount = 0;
+    vi.mocked(promptAndWait).mockImplementation(async () => {
+      callCount++;
+      const groups: GroupingResult[] = [
+        {
+          id: `group-${callCount}`,
+          label: `Group ${callCount}`,
+          type: "vertical" as const,
+          files: [`file${(callCount - 1) * 2}.ts`, `file${(callCount - 1) * 2 + 1}.ts`],
+          rationale: `Chunk ${callCount} group`,
+        },
+      ];
+      return [{ type: "text", text: validLlmResponse(groups) }] as MessagePart[];
+    });
+
+    const result = await agent.run(files);
+
+    // Should have created multiple sessions (one per chunk)
+    expect(promptAndWait).toHaveBeenCalledTimes(
+      Math.ceil(fileCount / FILES_PER_CHUNK),
+    );
+    expect(result).not.toBeNull();
+    expect(result!.length).toBeGreaterThan(0);
+
+    vi.restoreAllMocks();
+  });
+
+  it("should not use chunked grouping when file count is at or below threshold", async () => {
+    const fileCount = GROUPING_CHUNK_THRESHOLD;
+    const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
+    const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
+
+    const client = makeClient();
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+
+    const llmGroups: GroupingResult[] = [
+      {
+        id: "all",
+        label: "All Files",
+        type: "vertical",
+        files: ["file0.ts", "file1.ts"],
+        rationale: "Single prompt",
+      },
+    ];
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: validLlmResponse(llmGroups) },
+    ] as MessagePart[]);
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+
+    const result = await agent.run(files);
+
+    // Should use single prompt path — only 1 call to promptAndWait
+    expect(promptAndWait).toHaveBeenCalledTimes(1);
+    expect(result).not.toBeNull();
+
+    vi.restoreAllMocks();
+  });
+
+  it("should return null when all chunks fail", async () => {
+    const fileCount = GROUPING_CHUNK_THRESHOLD + 10;
+    const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
+    const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
+
+    // All chunks return unparseable responses
+    const client = makeClient();
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+
+    vi.mocked(promptAndWait).mockResolvedValue([
+      { type: "text", text: "not json" },
+    ] as MessagePart[]);
+
+    const result = await agent.run(files);
+    expect(result).toBeNull();
+
+    vi.restoreAllMocks();
+  });
+
+  it("should re-throw AuthExpiredError from chunked sessions", async () => {
+    const fileCount = GROUPING_CHUNK_THRESHOLD + 10;
+    const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
+    const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
+
+    const client = makeClient();
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+
+    vi.mocked(promptAndWait).mockRejectedValue(
+      new AuthExpiredError("provider", "expired"),
+    );
+
+    await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
+
+    vi.restoreAllMocks();
+  });
+
+  it("should merge groups with same id across chunks", async () => {
+    const fileCount = GROUPING_CHUNK_THRESHOLD + 10;
+    const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
+    const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
+
+    const client = makeClient();
+    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+
+    // Both chunks return an "auth" group with different files — set up AFTER makeClient
+    vi.mocked(promptAndWait)
+      .mockResolvedValueOnce([{
+        type: "text",
+        text: validLlmResponse([{
+          id: "auth",
+          label: "Authentication",
+          type: "vertical",
+          files: ["file0.ts", "file1.ts"],
+          rationale: "Auth core",
+        }]),
+      }] as MessagePart[])
+      .mockResolvedValueOnce([{
+        type: "text",
+        text: validLlmResponse([{
+          id: "auth",
+          label: "Auth Module",
+          type: "vertical",
+          files: ["file1.ts", "file2.ts"],
+          rationale: "Auth extended",
+        }]),
+      }] as MessagePart[])
+      .mockResolvedValue([{
+        type: "text",
+        text: validLlmResponse([{
+          id: "other",
+          label: "Other",
+          type: "horizontal",
+          files: ["file3.ts", "file4.ts"],
+          rationale: "Other stuff",
+        }]),
+      }] as MessagePart[]);
+
+    const result = await agent.run(files);
+    expect(result).not.toBeNull();
+
+    // Should have merged the two "auth" groups
+    const authGroup = result!.find((g) => g.id === "auth");
+    expect(authGroup).toBeDefined();
+    // Should contain union of files: file0.ts, file1.ts, file2.ts
+    expect(authGroup!.files.length).toBe(3);
 
     vi.restoreAllMocks();
   });
