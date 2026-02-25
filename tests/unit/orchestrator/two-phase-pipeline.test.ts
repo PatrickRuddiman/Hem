@@ -17,6 +17,7 @@ import {
   makeMockAgent,
   makeExplorationFindings,
   makeMockExplorationAgent,
+  makeMockExplorationAgentWithRetry,
   type ProgressState,
 } from "./_fixtures.js";
 
@@ -323,6 +324,123 @@ describe("orchestrator — two-phase pipeline (T008)", () => {
       expect(warningUpdates.length).toBeGreaterThanOrEqual(1);
       const lastWarnings = warningUpdates[warningUpdates.length - 1]!.warnings!;
       expect(lastWarnings).toHaveLength(2);
+    });
+
+    it("retries exploration once on failure and succeeds on second attempt", async () => {
+      const group = makeGroup("user", "User", "vertical", ["user.ts"]);
+      const groups = [group];
+      const opts = makeCLIOptions();
+      const explorationAgent = makeMockExplorationAgentWithRetry({
+        failCountByGroup: { user: 1 },
+      });
+
+      const findings = await runExploration(
+        explorationAgent,
+        groups,
+        opts,
+        onProgress,
+      );
+
+      // Should succeed after retry
+      expect(findings).toHaveLength(1);
+      expect(findings[0]!.groupId).toBe("user");
+
+      // Agent should have been called twice (1 failure + 1 retry success)
+      expect(explorationAgent.run).toHaveBeenCalledTimes(2);
+
+      // Final status should be "completed"
+      const completedUpdate = progressUpdates.findLast((u) =>
+        u.explorationStatuses?.some(
+          (s) => s.groupId === "user" && s.status === "completed",
+        ),
+      );
+      expect(completedUpdate).toBeDefined();
+
+      // No warnings should be emitted since retry succeeded
+      const warningUpdates = progressUpdates.filter((u) => u.warnings);
+      expect(warningUpdates).toHaveLength(0);
+    });
+
+    it("records error in GroupStatus when retry also fails", async () => {
+      const group = makeGroup("user", "User", "vertical", ["user.ts"]);
+      const groups = [group];
+      const opts = makeCLIOptions();
+      const explorationAgent = makeMockExplorationAgentWithRetry({
+        failCountByGroup: { user: 2 },
+      });
+
+      const findings = await runExploration(
+        explorationAgent,
+        groups,
+        opts,
+        onProgress,
+      );
+
+      // No successful findings
+      expect(findings).toEqual([]);
+
+      // Agent should have been called twice (1 failure + 1 retry failure)
+      expect(explorationAgent.run).toHaveBeenCalledTimes(2);
+
+      // Final exploration status should be "failed" with an error message
+      const failedUpdate = progressUpdates.findLast((u) =>
+        u.explorationStatuses?.some(
+          (s) => s.groupId === "user" && s.status === "failed",
+        ),
+      );
+      expect(failedUpdate).toBeDefined();
+      const failedStatus = failedUpdate!.explorationStatuses!.find(
+        (s) => s.groupId === "user" && s.status === "failed",
+      );
+      expect(failedStatus).toBeDefined();
+      expect(failedStatus!.error).toBeDefined();
+      expect(failedStatus!.error).toContain("user");
+    });
+
+    it("emits explorationComplete flag after all explorations settle", async () => {
+      const group1 = makeGroup("user", "User", "vertical", ["user.ts"]);
+      const group2 = makeGroup("order", "Order", "vertical", ["order.ts"]);
+      const groups = [group1, group2];
+      const opts = makeCLIOptions();
+      const explorationAgent = makeMockExplorationAgent({
+        failGroupIds: ["order"],
+      });
+
+      await runExploration(explorationAgent, groups, opts, onProgress);
+
+      // explorationComplete should be emitted
+      const completeUpdate = progressUpdates.find(
+        (u) => u.explorationComplete === true,
+      );
+      expect(completeUpdate).toBeDefined();
+
+      // explorationComplete should be the last progress emission
+      // (or at least after all status updates)
+      const completeIdx = progressUpdates.indexOf(completeUpdate!);
+      const lastStatusIdx = progressUpdates.reduce(
+        (maxIdx, u, idx) =>
+          u.explorationStatuses ? idx : maxIdx,
+        -1,
+      );
+      expect(completeIdx).toBeGreaterThan(lastStatusIdx);
+    });
+
+    it("does not retry AuthExpiredError during exploration", async () => {
+      const group = makeGroup("user", "User", "vertical", ["user.ts"]);
+      const groups = [group];
+      const opts = makeCLIOptions();
+
+      const explorationAgent = makeMockExplorationAgentWithRetry({
+        failCountByGroup: { user: 1 },
+        errorFactory: (groupId) => new AuthExpiredError(groupId),
+      });
+
+      await expect(
+        runExploration(explorationAgent, groups, opts, onProgress),
+      ).rejects.toThrow(AuthExpiredError);
+
+      // Agent should have been called only once — no retry for AuthExpiredError
+      expect(explorationAgent.run).toHaveBeenCalledTimes(1);
     });
   });
 

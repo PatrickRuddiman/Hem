@@ -147,3 +147,40 @@ export function makeMockExplorationAgent(options?: {
     run: ReturnType<typeof vi.fn>;
   };
 }
+
+/**
+ * Create a mock ExplorationAgent that fails a specified number of times
+ * per group before succeeding. Useful for testing retry logic.
+ */
+export function makeMockExplorationAgentWithRetry(options: {
+  /** Map of groupId to number of times it should fail before succeeding. */
+  failCountByGroup: Record<string, number>;
+  /** Optional error factory — defaults to a generic Error. */
+  errorFactory?: (groupId: string, attempt: number) => Error;
+}) {
+  const attemptCounts = new Map<string, number>();
+
+  const runFn = vi.fn(
+    async (
+      group: FileGroup,
+      _sourceRoot: string,
+      _allGroups: Array<{ id: string; label: string; files: string[] }>,
+    ): Promise<ExplorationFindings> => {
+      const current = (attemptCounts.get(group.id) ?? 0) + 1;
+      attemptCounts.set(group.id, current);
+
+      const failCount = options.failCountByGroup[group.id] ?? 0;
+      if (current <= failCount) {
+        const err =
+          options.errorFactory?.(group.id, current) ??
+          new Error(`Exploration failed for "${group.id}" (attempt ${current})`);
+        throw err;
+      }
+      return makeExplorationFindings(group.id);
+    },
+  );
+
+  return { run: runFn } as unknown as ExplorationAgent & {
+    run: ReturnType<typeof vi.fn>;
+  };
+}
