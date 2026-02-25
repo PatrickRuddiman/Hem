@@ -74,7 +74,7 @@ Create an **abstract base class** `BaseAgent` in a new file `src/agents/base-age
 
 - [x] Refactor `ArchitectureAgent` to extend `BaseAgent` — same pattern as CrossRefAgent. Remove duplicated session-creation boilerplate from `run()`.
 
-- [ ] Refactor `IndexAgent` to extend `BaseAgent` — same pattern as CrossRefAgent. Remove duplicated session-creation boilerplate from `run()`.
+- [x] Refactor `IndexAgent` to extend `BaseAgent` — same pattern as CrossRefAgent. Remove duplicated session-creation boilerplate from `run()`.
 
 - [ ] Refactor `DocumentationAgent` to extend `BaseAgent` — same pattern. Remove duplicated session-creation boilerplate from `run()`.
 

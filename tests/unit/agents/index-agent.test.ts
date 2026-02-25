@@ -330,7 +330,7 @@ describe("IndexAgent.run", () => {
 
     await expect(
       new IndexAgent(client, mockTracker).run(params),
-    ).rejects.toThrow("Failed to create session for index overview");
+    ).rejects.toThrow("Failed to create session:");
   });
 
   it("should throw when session creation throws", async () => {
