@@ -78,7 +78,7 @@ Create an **abstract base class** `BaseAgent` in a new file `src/agents/base-age
 
 - [x] Refactor `DocumentationAgent` to extend `BaseAgent` — same pattern. Remove duplicated session-creation boilerplate from `run()`.
 
-- [ ] Refactor `ExplorationAgent` to extend `BaseAgent` — same pattern. Note this agent's `run()` returns `ExplorationFindings` and has post-processing after `promptAndWait`, but the session-creation portion is identical.
+- [x] Refactor `ExplorationAgent` to extend `BaseAgent` — same pattern. Note this agent's `run()` returns `ExplorationFindings` and has post-processing after `promptAndWait`, but the session-creation portion is identical.
 
 - [ ] Refactor `GroupingAgent` to extend `BaseAgent` — call `super(client, tracker)` in the constructor and keep `projectName` as an additional private property. Remove the duplicated session-creation block from `run()`.
 

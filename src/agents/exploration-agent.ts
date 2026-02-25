@@ -17,7 +17,7 @@
 
 import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileGroup, ExplorationFindings } from "../types.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
 
 // ── Agent ───────────────────────────────────────────────────────────────
 
@@ -26,11 +26,10 @@ import { isAuthExpired, AuthExpiredError } from "../auth.js";
  * questions, integrations, complexity signals, and cross-group
  * dependencies.
  */
-export class ExplorationAgent {
-  constructor(
-    private client: SessionClient,
-    private tracker: SessionTracker,
-  ) {}
+export class ExplorationAgent extends BaseAgent {
+  constructor(client: SessionClient, tracker: SessionTracker) {
+    super(client, tracker);
+  }
 
   /**
    * Run the exploration pipeline: prompt → send → parse.
@@ -61,33 +60,7 @@ export class ExplorationAgent {
     }
 
     // 2. Create a new session
-    let createResult: Awaited<
-      ReturnType<typeof this.client.session.create>
-    >;
-    try {
-      createResult = await this.client.session.create({
-        body: { title: `Hem: explore — ${group.label}` },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (createResult.error || !createResult.data) {
-      if (isAuthExpired(createResult.error)) {
-        throw new AuthExpiredError(
-          "the configured provider",
-          createResult.error,
-        );
-      }
-      throw new Error(
-        `Failed to create session for exploration of "${group.id}": ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    const sessionId = createResult.data.id;
+    const sessionId = await this.createSession(`Hem: explore — ${group.label}`);
     if (verbose) {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }

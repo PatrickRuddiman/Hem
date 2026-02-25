@@ -826,7 +826,7 @@ describe("ExplorationAgent.run", () => {
 
     await expect(
       new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
-    ).rejects.toThrow("Failed to create session for exploration");
+    ).rejects.toThrow("Failed to create session");
   });
 
   it("should throw when session creation throws", async () => {
