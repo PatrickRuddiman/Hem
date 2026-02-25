@@ -89,7 +89,7 @@ Follow the project's existing test patterns: Vitest, `vi.fn()` mocks, `vi.spyOn(
 
 - [x] (S) Update orchestrator tests in `tests/unit/orchestrator/create-orchestrator.test.ts` to reflect the retry integration. Verify that `EADDRINUSE` on all retries still produces the enhanced error message.
 
-- [ ] (S) Run `npm test` and `npm run lint` to verify all existing and new tests pass and code style is consistent.
+- [x] (S) Run `npm test` and `npm run lint` to verify all existing and new tests pass and code style is consistent.
 
 ## References
 
