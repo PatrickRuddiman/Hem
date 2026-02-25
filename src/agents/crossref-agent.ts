@@ -16,7 +16,7 @@ import {
   type SessionClient,
   type SessionTracker,
 } from "../session.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -39,11 +39,10 @@ export interface CrossRefPromptParams {
  * Edits files directly via the edit tool. The pipeline discovers the
  * final file set by scanning disk afterward.
  */
-export class CrossRefAgent {
-  constructor(
-    private client: SessionClient,
-    private tracker: SessionTracker,
-  ) {}
+export class CrossRefAgent extends BaseAgent {
+  constructor(client: SessionClient, tracker: SessionTracker) {
+    super(client, tracker);
+  }
 
   /**
    * Run the cross-reference pass over all generated documentation.
@@ -65,33 +64,7 @@ export class CrossRefAgent {
     }
 
     // 2. Create a new session
-    let createResult: Awaited<
-      ReturnType<typeof this.client.session.create>
-    >;
-    try {
-      createResult = await this.client.session.create({
-        body: { title: `Hem: cross-references` },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (createResult.error || !createResult.data) {
-      if (isAuthExpired(createResult.error)) {
-        throw new AuthExpiredError(
-          "the configured provider",
-          createResult.error,
-        );
-      }
-      throw new Error(
-        `Failed to create session for cross-references: ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    const sessionId = createResult.data.id;
+    const sessionId = await this.createSession("Hem: cross-references");
     if (verbose) {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }

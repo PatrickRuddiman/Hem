@@ -70,7 +70,7 @@ Create an **abstract base class** `BaseAgent` in a new file `src/agents/base-age
 
 - [x] Create `src/agents/base-agent.ts` with an abstract `BaseAgent` class — define `protected client: SessionClient` and `protected tracker: SessionTracker` as constructor parameters, and implement a `protected async createSession(title: string): Promise<string>` method that encapsulates the session-creation + auth-error-handling boilerplate currently duplicated across all agents. The method should create a session via `this.client.session.create()`, handle auth-expired errors (both thrown and in `createResult.error`), handle null data, and return the session ID.
 
-- [ ] Refactor `CrossRefAgent` to extend `BaseAgent` — remove the duplicated constructor and session-creation block from `run()`, replacing them with `super(client, tracker)` and `this.createSession("Hem: cross-references")`. This is the simplest agent and serves as the template for all other refactors.
+- [x] Refactor `CrossRefAgent` to extend `BaseAgent` — remove the duplicated constructor and session-creation block from `run()`, replacing them with `super(client, tracker)` and `this.createSession("Hem: cross-references")`. This is the simplest agent and serves as the template for all other refactors.
 
 - [ ] Refactor `ArchitectureAgent` to extend `BaseAgent` — same pattern as CrossRefAgent. Remove duplicated session-creation boilerplate from `run()`.
 
