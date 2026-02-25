@@ -6,7 +6,7 @@
  *     with stale OpenCode server processes from previous runs.
  *   - `trackServer()` / `untrackServer()` — registers the active server's
  *     `close()` function for automatic cleanup on process exit or signal
- *     (SIGINT, SIGTERM), preventing zombie child processes.
+ *     (SIGINT, SIGTERM, SIGHUP), preventing zombie child processes.
  */
 
 import { createServer } from "node:net";
@@ -68,11 +68,12 @@ function ensureHandlers(): void {
   process.on("exit", onExit);
   process.on("SIGINT", () => onSignal("SIGINT"));
   process.on("SIGTERM", () => onSignal("SIGTERM"));
+  process.on("SIGHUP", () => onSignal("SIGHUP"));
 }
 
 /**
  * Register a server's `close()` function for automatic cleanup on
- * process exit or signal (SIGINT, SIGTERM).
+ * process exit or signal (SIGINT, SIGTERM, SIGHUP).
  *
  * Call this immediately after `createOpencode()` resolves.
  * Replaces any previously tracked server.

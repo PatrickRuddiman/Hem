@@ -131,4 +131,17 @@ describe("trackServer / untrackServer", () => {
 
     killSpy.mockRestore();
   });
+
+  it("should call cleanup on SIGHUP signal", () => {
+    const closeFn = vi.fn();
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    trackServer(closeFn);
+
+    process.emit("SIGHUP", "SIGHUP");
+
+    expect(closeFn).toHaveBeenCalledOnce();
+    expect(killSpy).toHaveBeenCalledWith(process.pid, "SIGHUP");
+
+    killSpy.mockRestore();
+  });
 });
