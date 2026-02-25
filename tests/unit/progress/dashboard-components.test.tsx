@@ -82,6 +82,39 @@ describe("progress — Header", () => {
     expect(frame).toContain("opencode/gpt-5-nano");
     expect(frame).toContain("Hem v1.0.0");
   });
+
+  it("renders provider label distinctly from model label", () => {
+    const { lastFrame } = render(
+      <Header modelLabel="anthropic/claude-sonnet-4" providerLabel="Anthropic" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Anthropic");
+    expect(frame).toContain("anthropic/claude-sonnet-4");
+    // Provider and model appear as separate elements with a slash separator
+    expect(frame).toContain("Anthropic");
+    expect(frame).not.toContain("Anthropicanthropic"); // not merged together
+  });
+
+  it("handles missing/default provider label gracefully", () => {
+    const { lastFrame } = render(
+      <Header modelLabel="default" providerLabel="Default" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Default");
+    expect(frame).toContain("default");
+    expect(frame).toContain("Hem v1.0.0");
+  });
+
+  it("renders the provider label", () => {
+    const { lastFrame } = render(
+      <Header modelLabel="opencode/gpt-5-nano" providerLabel="OpenCode Zen" />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("OpenCode Zen");
+  });
 });
 
 // ── PhaseRow ──────────────────────────────────────────────────────────
@@ -427,6 +460,21 @@ describe("progress — App", () => {
     expect(frame).toContain("Hem v1.0.0");
     expect(frame).toContain("anthropic/claude-sonnet-4");
     expect(frame).toContain("Anthropic");
+  });
+
+  it("passes providerLabel from state to Header", () => {
+    const state = createProgressState({
+      modelLabel: "opencode/gpt-5-nano",
+      providerLabel: "OpenCode Zen",
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("OpenCode Zen");
+    expect(frame).toContain("opencode/gpt-5-nano");
   });
 
   it("renders all pipeline phase rows", () => {

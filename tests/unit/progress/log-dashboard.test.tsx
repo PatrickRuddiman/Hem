@@ -15,6 +15,38 @@ import { createProgressState } from "./_fixtures.js";
  */
 
 describe("progress — LogDashboard (T049)", () => {
+  it("logs provider and model info line on construction", () => {
+    const log = vi.fn();
+    new LogDashboard(
+      createProgressState({
+        providerLabel: "Anthropic",
+        modelLabel: "anthropic/claude-sonnet-4",
+      }),
+      log,
+    );
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      "[info] Provider: Anthropic, Model: anthropic/claude-sonnet-4",
+    );
+  });
+
+  it("logs correct provider and model for OpenCode Zen on construction", () => {
+    const log = vi.fn();
+    new LogDashboard(
+      createProgressState({
+        providerLabel: "OpenCode Zen",
+        modelLabel: "opencode/gpt-5-nano",
+      }),
+      log,
+    );
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      "[info] Provider: OpenCode Zen, Model: opencode/gpt-5-nano",
+    );
+  });
+
   it("logs discovery phase transition with file count", () => {
     const log = vi.fn();
     const dashboard = new LogDashboard(
