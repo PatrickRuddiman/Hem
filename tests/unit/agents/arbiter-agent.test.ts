@@ -395,7 +395,7 @@ describe("ArbiterAgent", () => {
 
       await expect(
         new ArbiterAgent(client, mockTracker).run(params),
-      ).rejects.toThrow("Failed to create arbiter session");
+      ).rejects.toThrow("Failed to create session");
     });
 
     it("should throw AuthExpiredError when promptAsync throws auth error", async () => {

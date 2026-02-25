@@ -20,6 +20,7 @@ import {
   type SessionTracker,
 } from "../session.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
 import type { WorkerAssignment } from "./organization-agent.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -44,11 +45,10 @@ export interface ArbiterPromptParams {
  *
  * Does NOT edit files — directs workers to make all changes.
  */
-export class ArbiterAgent {
-  constructor(
-    private client: SessionClient,
-    private tracker: SessionTracker,
-  ) {}
+export class ArbiterAgent extends BaseAgent {
+  constructor(client: SessionClient, tracker: SessionTracker) {
+    super(client, tracker);
+  }
 
   /**
    * Create the arbiter session and send the initial prompt.
@@ -74,31 +74,7 @@ export class ArbiterAgent {
     }
 
     // 2. Create session
-    let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
-    try {
-      createResult = await this.client.session.create({
-        body: { title: "Hem: arbiter" },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (createResult.error || !createResult.data) {
-      if (isAuthExpired(createResult.error)) {
-        throw new AuthExpiredError(
-          "the configured provider",
-          createResult.error,
-        );
-      }
-      throw new Error(
-        `Failed to create arbiter session: ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    const sessionId = createResult.data.id;
+    const sessionId = await this.createSession("Hem: arbiter");
     if (verbose) {
       verbose(`[${tag}] session ${sessionId}`);
     }
