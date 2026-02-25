@@ -22,6 +22,22 @@ const BYTES_PER_SESSION = 500 * 1024 * 1024; // 500 MB
 /** CPU cores required per concurrent session. */
 const CORES_PER_SESSION = 1;
 
+// ── Large-project scaling ───────────────────────────────────────────────
+
+/**
+ * File count above which Hem activates multi-agent scaling.
+ *
+ * When a project has more files than this threshold, exploration and
+ * documentation phases distribute work across multiple agents per group.
+ */
+export const LARGE_PROJECT_THRESHOLD = 200;
+
+/** Minimum agents per group when multi-agent scaling is active. */
+const MIN_AGENTS_PER_GROUP = 4;
+
+/** Maximum agents per group when multi-agent scaling is active. */
+const MAX_AGENTS_PER_GROUP = 8;
+
 /**
  * Compute the maximum safe concurrency based on system resources.
  *
@@ -64,4 +80,47 @@ export function describeResourceLimits(userRequested?: number): string {
   }
 
   return parts.join(", ");
+}
+
+// ── Multi-agent scaling ─────────────────────────────────────────────────
+
+/**
+ * Compute the effective number of agents to run per group.
+ *
+ * For small projects (≤ {@link LARGE_PROJECT_THRESHOLD} files) this returns 1
+ * (single-agent-per-group, the current default).
+ *
+ * For larger projects the count scales linearly from
+ * {@link MIN_AGENTS_PER_GROUP} to {@link MAX_AGENTS_PER_GROUP} based on file
+ * count, then is clamped to the resource ceiling so the machine is not
+ * over-committed.
+ *
+ * @param fileCount       - Total number of source files in the project.
+ * @param resourceCeiling - Maximum concurrent sessions the system can sustain.
+ *                          Defaults to {@link computeMaxConcurrency}().
+ * @returns Agents per group — 1 for small projects, 4-8 for large ones.
+ */
+export function computeAgentsPerGroup(
+  fileCount: number,
+  resourceCeiling?: number,
+): number {
+  if (fileCount <= LARGE_PROJECT_THRESHOLD) return 1;
+
+  const ceiling =
+    resourceCeiling != null && resourceCeiling > 0
+      ? resourceCeiling
+      : computeMaxConcurrency();
+
+  // Linear interpolation: 4 at threshold, 8 at 5× threshold (1000 files).
+  const span = LARGE_PROJECT_THRESHOLD * 4; // 800 files of range
+  const ratio = Math.min(
+    1,
+    (fileCount - LARGE_PROJECT_THRESHOLD) / span,
+  );
+  const desired = Math.round(
+    MIN_AGENTS_PER_GROUP + ratio * (MAX_AGENTS_PER_GROUP - MIN_AGENTS_PER_GROUP),
+  );
+
+  // Clamp to resource ceiling, but always return at least MIN_AGENTS_PER_GROUP.
+  return Math.max(MIN_AGENTS_PER_GROUP, Math.min(desired, ceiling));
 }
