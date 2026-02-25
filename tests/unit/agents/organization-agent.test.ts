@@ -727,7 +727,7 @@ describe("OrganizationAgent", () => {
 
       await expect(
         new OrganizationAgent(client, mockTracker).runSingle(params),
-      ).rejects.toThrow("Failed to create session for organization");
+      ).rejects.toThrow("Failed to create session:");
     });
 
     it("should call verbose callback with progress messages", async () => {
