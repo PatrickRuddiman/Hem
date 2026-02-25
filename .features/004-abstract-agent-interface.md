@@ -86,7 +86,7 @@ Create an **abstract base class** `BaseAgent` in a new file `src/agents/base-age
 
 - [x] Refactor `ArbiterAgent` to extend `BaseAgent` — replace the session-creation block in `run()` with `this.createSession("Hem: arbiter")`. The `wrapUp()` method and the fire-and-forget `promptAsync` call remain in the subclass since they are unique to this agent.
 
-- [ ] Add unit tests for `BaseAgent` in `tests/unit/agents/base-agent.test.ts` — test that `createSession()` returns a session ID on success, throws `AuthExpiredError` when `session.create()` throws an auth error, throws `AuthExpiredError` when `createResult.error` indicates auth expiry, and throws a generic error when `createResult.data` is null.
+- [x] Add unit tests for `BaseAgent` in `tests/unit/agents/base-agent.test.ts` — test that `createSession()` returns a session ID on success, throws `AuthExpiredError` when `session.create()` throws an auth error, throws `AuthExpiredError` when `createResult.error` indicates auth expiry, and throws a generic error when `createResult.data` is null.
 
 - [ ] Update existing agent tests to remove redundant session-creation/auth-error tests — since these are now centrally tested on `BaseAgent`, per-agent tests that only verify the session-creation error path can be simplified or removed. Keep tests that verify agent-specific behavior (prompt construction, response parsing, unique lifecycle methods like `wrapUp()`).
 
