@@ -17,7 +17,8 @@ import { readFile } from "node:fs/promises";
 import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileInfo, FileGroup } from "../types.js";
 import { commonDirectory, toKebabCase } from "../grouping.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -36,12 +37,14 @@ export interface GroupingResult {
  * An agent that uses an LLM to group source files into cohesive
  * documentation topics.
  */
-export class GroupingAgent {
+export class GroupingAgent extends BaseAgent {
   constructor(
-    private client: SessionClient,
+    client: SessionClient,
     private projectName: string,
-    private tracker: SessionTracker,
-  ) {}
+    tracker: SessionTracker,
+  ) {
+    super(client, tracker);
+  }
 
   /**
    * Run the full grouping pipeline: read → analyze → prompt → parse → map.
@@ -92,36 +95,7 @@ export class GroupingAgent {
       }
 
       // 4. Create session
-      let createResult: Awaited<
-        ReturnType<typeof this.client.session.create>
-      >;
-      try {
-        createResult = await this.client.session.create({
-          body: { title: `Hem: grouping — ${this.projectName}` },
-        });
-      } catch (err: unknown) {
-        if (isAuthExpired(err)) {
-          throw new AuthExpiredError("the configured provider", err);
-        }
-        throw err;
-      }
-
-      if (createResult.error || !createResult.data) {
-        if (isAuthExpired(createResult.error)) {
-          throw new AuthExpiredError(
-            "the configured provider",
-            createResult.error,
-          );
-        }
-        if (verbose) {
-          verbose(
-            `[grouping-agent] Session creation failed: ${String(createResult.error ?? "unknown")}`,
-          );
-        }
-        return null;
-      }
-
-      const sessionId = createResult.data.id;
+      const sessionId = await this.createSession(`Hem: grouping — ${this.projectName}`);
       if (verbose) {
         verbose(`[grouping-agent] Session created: ${sessionId}`);
       }

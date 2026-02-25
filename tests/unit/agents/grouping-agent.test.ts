@@ -49,6 +49,7 @@ function makeClient(overrides?: {
   createResult?: { data?: { id: string }; error?: unknown };
   responseParts?: Array<{ type: string; text?: string }>;
   promptError?: unknown;
+  createError?: unknown;
 }): SessionClient {
   const sessionId = overrides?.createResult?.data?.id ?? "session-123";
 
@@ -71,9 +72,15 @@ function makeClient(overrides?: {
 
   return {
     session: {
-      create: vi.fn().mockResolvedValue(
-        overrides?.createResult ?? { data: { id: sessionId } },
-      ),
+      create: overrides?.createError
+        ? vi.fn().mockRejectedValue(
+            overrides.createError instanceof Error
+              ? overrides.createError
+              : new Error(String(overrides.createError)),
+          )
+        : vi.fn().mockResolvedValue(
+            overrides?.createResult ?? { data: { id: sessionId } },
+          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
       status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
       messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
@@ -901,7 +908,7 @@ describe("GroupingAgent.run", () => {
 
     expect(result).toBeNull();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
-    expect(calls.some((c) => c.includes("Session creation failed"))).toBe(true);
+    expect(calls.some((c) => c.includes("Failed to create session"))).toBe(true);
 
     vi.restoreAllMocks();
   });
