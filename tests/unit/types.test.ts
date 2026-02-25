@@ -216,6 +216,7 @@ describe("types", () => {
     const state: ProgressState = {
       phase: "generation",
       modelLabel: "anthropic/claude-sonnet-4",
+      providerLabel: "Anthropic",
       totalFiles: 47,
       binaryFilesSkipped: 3,
       totalGroups: 12,

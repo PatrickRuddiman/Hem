@@ -62,6 +62,7 @@ export function createProgressState(
   return {
     phase: "discovery",
     modelLabel: "anthropic/claude-sonnet-4",
+    providerLabel: "Anthropic",
     totalFiles: 0,
     binaryFilesSkipped: 0,
     totalGroups: 0,

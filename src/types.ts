@@ -174,6 +174,8 @@ export interface ProgressState {
     | "error";
   /** Display label for the active model (e.g., `anthropic/claude-sonnet-4`). */
   modelLabel: string;
+  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  providerLabel: string;
   /** Total files discovered. */
   totalFiles: number;
   /** Number of binary files skipped. */

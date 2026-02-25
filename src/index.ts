@@ -362,6 +362,7 @@ export async function handleGenerate(
   const initialState: ProgressState = {
     phase: "discovery",
     modelLabel,
+    providerLabel: "Default",
     totalFiles: 0,
     binaryFilesSkipped: 0,
     totalGroups: 0,
