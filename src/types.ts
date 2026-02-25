@@ -218,7 +218,13 @@ export interface GroupStatus {
   status: "queued" | "generating" | "completed" | "failed";
   /** Failure reason (populated when `status` is `"failed"`). */
   error?: string;
-  /** Sub-agent progress for multi-agent exploration/generation. */
+  /**
+   * Sub-agent progress for multi-agent exploration/generation.
+   * Present when the project exceeds the large-project threshold and
+   * multiple agents are used per group. `total` is the number of
+   * sub-agents assigned to this group; `completed` tracks how many
+   * have finished successfully.
+   */
   subAgentProgress?: { completed: number; total: number };
 }
 

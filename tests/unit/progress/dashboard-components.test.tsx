@@ -22,7 +22,13 @@ import type {
   DashboardHandle,
 } from "../../../src/progress.js";
 import type { ProgressState, GroupStatus } from "../../../src/types.js";
-import { createProgressState, sampleGroupStatuses, sampleExplorationStatuses } from "./_fixtures.js";
+import {
+  createProgressState,
+  sampleGroupStatuses,
+  sampleExplorationStatuses,
+  sampleMultiAgentGroupStatuses,
+  sampleMultiAgentExplorationStatuses,
+} from "./_fixtures.js";
 
 /*
  * Tests for src/progress.tsx — Pipeline Dashboard Components (T024, T031)
@@ -1586,5 +1592,223 @@ describe("progress — exploration phase status fixes (#7)", () => {
     // ExplorationDashboard should NOT be visible since there are no exploration statuses
     expect(frame).toContain("[exploration]");
     expect(frame).toContain("[generation]");
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// Multi-Agent Sub-Agent Progress Display Tests
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — GroupRow sub-agent progress", () => {
+  it("renders generating group with sub-agent count", () => {
+    const group: GroupStatus = {
+      groupId: "services-layer",
+      label: "Services",
+      status: "generating",
+      subAgentProgress: { completed: 3, total: 7 },
+    };
+    const { lastFrame } = render(<GroupRow group={group} />);
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("services-layer");
+    expect(frame).toContain("Generating... (3/7 agents)");
+  });
+
+  it("renders generating group without agent count when total is 1", () => {
+    const group: GroupStatus = {
+      groupId: "small-group",
+      label: "Small",
+      status: "generating",
+      subAgentProgress: { completed: 0, total: 1 },
+    };
+    const { lastFrame } = render(<GroupRow group={group} />);
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Generating...");
+    expect(frame).not.toContain("agents");
+  });
+
+  it("renders completed group with agent count when multi-agent", () => {
+    const group: GroupStatus = {
+      groupId: "user-feature",
+      label: "UserController, UserService",
+      status: "completed",
+      subAgentProgress: { completed: 4, total: 4 },
+    };
+    const { lastFrame } = render(<GroupRow group={group} />);
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u2713");
+    expect(frame).toContain("user-feature");
+    expect(frame).toContain("(4 agents)");
+  });
+
+  it("renders completed group without agent count when no subAgentProgress", () => {
+    const group: GroupStatus = {
+      groupId: "user-feature",
+      label: "UserController, UserService",
+      status: "completed",
+    };
+    const { lastFrame } = render(<GroupRow group={group} />);
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u2713");
+    expect(frame).toContain("user-feature");
+    expect(frame).not.toContain("agents");
+  });
+
+  it("renders queued group with planned agent count when multi-agent", () => {
+    const group: GroupStatus = {
+      groupId: "notification-feature",
+      label: "NotificationService",
+      status: "queued",
+      subAgentProgress: { completed: 0, total: 4 },
+    };
+    const { lastFrame } = render(<GroupRow group={group} />);
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("notification-feature");
+    expect(frame).toContain("Queued (4 agents)");
+  });
+
+  it("renders queued group without agent count when no subAgentProgress", () => {
+    const group: GroupStatus = {
+      groupId: "notification-feature",
+      label: "NotificationService",
+      status: "queued",
+    };
+    const { lastFrame } = render(<GroupRow group={group} />);
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Queued");
+    expect(frame).not.toContain("agents");
+  });
+});
+
+describe("progress — ExplorationDashboard sub-agent summary", () => {
+  it("shows aggregate sub-agent summary when multi-agent statuses present", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleMultiAgentExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    // Total agents: 4+4+6+4+4 = 22, completed: 4+4+3+0+2 = 13
+    expect(frame).toContain("13/22 sub-agents complete");
+  });
+
+  it("does not show sub-agent summary when no multi-agent statuses", () => {
+    const { lastFrame } = render(
+      <ExplorationDashboard explorationStatuses={sampleExplorationStatuses} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).not.toContain("sub-agents");
+  });
+});
+
+describe("progress — GenerationDashboard sub-agent summary", () => {
+  it("shows aggregate sub-agent summary when multi-agent statuses present", () => {
+    const { lastFrame } = render(
+      <GenerationDashboard
+        groupStatuses={sampleMultiAgentGroupStatuses}
+        completedSessions={2}
+        totalPages={5}
+      />,
+    );
+    const frame = lastFrame()!;
+
+    // Total agents: 4+4+6+4+4 = 22, completed: 4+4+2+0+1 = 11
+    expect(frame).toContain("11/22 sub-agents complete");
+  });
+
+  it("does not show sub-agent summary when no multi-agent statuses", () => {
+    const { lastFrame } = render(
+      <GenerationDashboard
+        groupStatuses={sampleGroupStatuses}
+        completedSessions={2}
+        totalPages={5}
+      />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).not.toContain("sub-agents");
+  });
+});
+
+describe("progress — PIPELINE_PHASES descriptions with sub-agent counts", () => {
+  it("exploration description includes sub-agent counts when multi-agent", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: [
+        { groupId: "a", label: "A", status: "completed", subAgentProgress: { completed: 4, total: 4 } },
+        { groupId: "b", label: "B", status: "generating", subAgentProgress: { completed: 2, total: 6 } },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 1/2 groups complete, 6/10 agents (1 active)");
+  });
+
+  it("exploration description omits sub-agent counts when single-agent", () => {
+    const state = createProgressState({
+      phase: "exploration",
+      explorationStatuses: [
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "generating" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Exploring: 1/2 groups complete (1 active)");
+    expect(frame).not.toContain("agents");
+  });
+
+  it("generation description includes sub-agent counts when multi-agent", () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 3,
+      completedSessions: 1,
+      groupStatuses: [
+        { groupId: "a", label: "A", status: "completed", subAgentProgress: { completed: 4, total: 4 } },
+        { groupId: "b", label: "B", status: "generating", subAgentProgress: { completed: 2, total: 6 } },
+        { groupId: "c", label: "C", status: "queued", subAgentProgress: { completed: 0, total: 4 } },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("1/3 complete, 6/14 agents (1 active)");
+  });
+
+  it("generation description omits sub-agent counts when single-agent", () => {
+    const state = createProgressState({
+      phase: "generation",
+      totalPages: 3,
+      completedSessions: 1,
+      groupStatuses: [
+        { groupId: "a", label: "A", status: "completed" },
+        { groupId: "b", label: "B", status: "generating" },
+        { groupId: "c", label: "C", status: "queued" },
+      ],
+    });
+    const onStateRef = vi.fn();
+    const { lastFrame } = render(
+      <App initialState={state} onStateRef={onStateRef} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("1/3 complete (1 active)");
+    expect(frame).not.toContain("agents");
   });
 });

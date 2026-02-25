@@ -290,6 +290,25 @@ describe("types", () => {
     expect(ok.error).toBeUndefined();
   });
 
+  it("should accept subAgentProgress on GroupStatus", () => {
+    const gs: GroupStatus = {
+      groupId: "large-group",
+      label: "LargeService",
+      status: "generating",
+      subAgentProgress: { completed: 3, total: 7 },
+    };
+    expect(gs.subAgentProgress).toEqual({ completed: 3, total: 7 });
+  });
+
+  it("should accept undefined subAgentProgress on GroupStatus", () => {
+    const gs: GroupStatus = {
+      groupId: "small-group",
+      label: "SmallService",
+      status: "completed",
+    };
+    expect(gs.subAgentProgress).toBeUndefined();
+  });
+
   // ── CLIOptions ────────────────────────────────────────────────────
 
   it("should accept a valid CLIOptions for generate command", () => {
