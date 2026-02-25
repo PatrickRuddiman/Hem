@@ -172,6 +172,38 @@ describe("trackServer / untrackServer", () => {
 
     exitSpy.mockRestore();
   });
+
+  it("should not call cleanup on uncaughtException after untrackServer()", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+    untrackServer();
+
+    process.emit("uncaughtException", new Error("boom"));
+
+    expect(closeFn).not.toHaveBeenCalled();
+    // process.exit(1) is still called by the handler even with no cleanup
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
+
+  it("should not call cleanup on unhandledRejection after untrackServer()", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+    untrackServer();
+
+    const rejected = Promise.reject(new Error("rejected"));
+    rejected.catch(() => {}); // Prevent unhandled rejection in test runner
+    process.emit("unhandledRejection", new Error("rejected"), rejected);
+
+    expect(closeFn).not.toHaveBeenCalled();
+    // process.exit(1) is still called by the handler even with no cleanup
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
 });
 
 // ── startWithRetry ──────────────────────────────────────────────────────
