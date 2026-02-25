@@ -102,3 +102,51 @@ export function trackServer(closeFn: () => void): void {
 export function untrackServer(): void {
   activeCleanup = null;
 }
+
+// ── Retry utility for port acquisition ──────────────────────────────
+
+/** Default number of retry attempts for port acquisition. */
+const DEFAULT_MAX_ATTEMPTS = 3;
+
+/** Regex to detect port-conflict errors worth retrying. */
+const PORT_CONFLICT_RE = /EADDRINUSE|port.*in use|already.*listening/i;
+
+/**
+ * Attempt a `findFreePort` + server-creation sequence with automatic retry
+ * on port-conflict errors (`EADDRINUSE` and similar).
+ *
+ * Calls `factory()` up to `maxAttempts` times. If the factory throws an
+ * error whose message matches a port-conflict pattern, the error is
+ * swallowed and the next attempt proceeds. Non-port-conflict errors
+ * propagate immediately without further retries.
+ *
+ * The factory callback is responsible for calling `findFreePort()` and
+ * passing the result to `createOpencode()` (or equivalent). This keeps
+ * the retry logic decoupled from any specific server-creation API.
+ *
+ * @param factory     - Async callback that discovers a port and creates
+ *                      the server. Called once per attempt.
+ * @param maxAttempts - Maximum number of attempts (default 3).
+ * @returns The value returned by a successful `factory()` call.
+ * @throws The last port-conflict error if all attempts are exhausted,
+ *         or any non-port-conflict error immediately.
+ */
+export async function startWithRetry<T>(
+  factory: () => Promise<T>,
+  maxAttempts: number = DEFAULT_MAX_ATTEMPTS,
+): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await factory();
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!PORT_CONFLICT_RE.test(message)) {
+        throw error;
+      }
+      lastError = error;
+      // Port conflict — retry with a fresh port on next iteration
+    }
+  }
+  throw lastError;
+}
