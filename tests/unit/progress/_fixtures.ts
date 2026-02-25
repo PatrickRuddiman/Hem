@@ -71,6 +71,7 @@ export function createProgressState(
     totalPages: 0,
     groupStatuses: [],
     explorationStatuses: [],
+    explorationComplete: false,
     indexFiles: [],
     completedSessions: 0,
     failedSessions: 0,

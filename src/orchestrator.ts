@@ -588,24 +588,64 @@ export async function runExploration(
           onGroupComplete?.(group.id, findings);
 
           return findings;
-        } catch (error: unknown) {
-          if (error instanceof AuthExpiredError) {
-            throw error;
+        } catch (firstError: unknown) {
+          if (firstError instanceof AuthExpiredError) {
+            throw firstError;
           }
 
-          const message =
-            error instanceof Error ? error.message : String(error);
+          const firstMessage =
+            firstError instanceof Error ? firstError.message : String(firstError);
 
           if (verbose) {
-            verbose(`[orchestrator] Exploration failed for "${group.id}": ${message}`);
+            verbose(`[orchestrator] Exploration failed for "${group.id}": ${firstMessage}`);
+            verbose(`[orchestrator] Retrying exploration for "${group.id}" (attempt 2)...`);
           }
 
-          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "failed" };
+          // First attempt failed — retry once
+          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
           onProgress({
             explorationStatuses: [...explorationStatuses],
           });
 
-          throw error;
+          try {
+            const findings = await explorationAgent.run(
+              group,
+              sourceRoot,
+              allGroups,
+              verbose,
+            );
+
+            explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
+            onProgress({
+              explorationStatuses: [...explorationStatuses],
+            });
+
+            onGroupComplete?.(group.id, findings);
+
+            return findings;
+          } catch (retryError: unknown) {
+            if (retryError instanceof AuthExpiredError) {
+              throw retryError;
+            }
+
+            const retryMessage =
+              retryError instanceof Error ? retryError.message : String(retryError);
+
+            if (verbose) {
+              verbose(`[orchestrator] Exploration retry failed for "${group.id}": ${retryMessage}`);
+            }
+
+            explorationStatuses[i] = {
+              ...explorationStatuses[i]!,
+              status: "failed",
+              error: retryMessage,
+            };
+            onProgress({
+              explorationStatuses: [...explorationStatuses],
+            });
+
+            throw retryError;
+          }
         }
       }),
     ),
@@ -655,6 +695,8 @@ export async function runExploration(
       `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored successfully`,
     );
   }
+
+  onProgress({ explorationComplete: true });
 
   return allFindings;
 }

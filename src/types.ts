@@ -204,6 +204,8 @@ export interface ProgressState {
   warnings: string[];
   /** Per-group status for the exploration dashboard. */
   explorationStatuses: GroupStatus[];
+  /** Whether all exploration work has finished (all groups settled). */
+  explorationComplete: boolean;
 }
 
 /** Per-group status for the Ink generation dashboard. */
@@ -214,6 +216,8 @@ export interface GroupStatus {
   label: string;
   /** Current status. */
   status: "queued" | "generating" | "completed" | "failed";
+  /** Failure reason (populated when `status` is `"failed"`). */
+  error?: string;
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────

@@ -231,6 +231,7 @@ describe("types", () => {
       completedAt: undefined,
       warnings: [],
       explorationStatuses: [],
+      explorationComplete: false,
     };
     expect(state.phase).toBe("generation");
   });
@@ -270,6 +271,23 @@ describe("types", () => {
       "failed",
     ];
     expect(statuses).toHaveLength(4);
+  });
+
+  it("should accept an optional error field on GroupStatus", () => {
+    const failed: GroupStatus = {
+      groupId: "auth-module",
+      label: "AuthController, AuthService",
+      status: "failed",
+      error: "LLM request timed out",
+    };
+    expect(failed.error).toBe("LLM request timed out");
+
+    const ok: GroupStatus = {
+      groupId: "user-feature",
+      label: "UserController",
+      status: "completed",
+    };
+    expect(ok.error).toBeUndefined();
   });
 
   // ── CLIOptions ────────────────────────────────────────────────────
