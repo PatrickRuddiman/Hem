@@ -299,6 +299,51 @@ describe("orchestrator", () => {
           createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort),
         ).rejects.toThrow(/A process is already using this port/);
       });
+
+      it("retries on EADDRINUSE and succeeds on second attempt", async () => {
+        const closeFn = vi.fn();
+        const mockClient = { session: { create: vi.fn(), promptAsync: vi.fn(), status: vi.fn(), messages: vi.fn() } };
+        const factory = vi.fn()
+          .mockRejectedValueOnce(new Error("EADDRINUSE: port already in use"))
+          .mockResolvedValueOnce({
+            client: mockClient,
+            server: { url: "http://localhost:12345", close: closeFn },
+          }) as unknown as CreateOpencodeFn;
+
+        const result = await createOrchestrator(
+          makeModel(), makeOptions(), factory, mockFindPort,
+        );
+
+        expect(result.client).toBe(mockClient);
+        // findPort called twice (once per attempt inside startWithRetry)
+        expect(mockFindPort).toHaveBeenCalledTimes(2);
+      });
+
+      it("calls findPort fresh on each retry attempt", async () => {
+        const ports: number[] = [];
+        const findPort = vi.fn()
+          .mockResolvedValueOnce(11111)
+          .mockResolvedValueOnce(22222);
+
+        const closeFn = vi.fn();
+        const factory = vi.fn()
+          .mockImplementationOnce(async (opts: any) => {
+            ports.push(opts.port);
+            throw new Error("EADDRINUSE");
+          })
+          .mockImplementationOnce(async (opts: any) => {
+            ports.push(opts.port);
+            return {
+              client: { session: { create: vi.fn(), promptAsync: vi.fn(), status: vi.fn(), messages: vi.fn() } },
+              server: { url: "http://localhost:22222", close: closeFn },
+            };
+          }) as unknown as CreateOpencodeFn;
+
+        await createOrchestrator(makeModel(), makeOptions(), factory, findPort);
+
+        expect(ports).toEqual([11111, 22222]);
+        expect(findPort).toHaveBeenCalledTimes(2);
+      });
     });
   });
 });

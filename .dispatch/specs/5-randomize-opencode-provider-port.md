@@ -77,7 +77,7 @@ Follow the project's existing test patterns: Vitest, `vi.fn()` mocks, `vi.spyOn(
 
 - [x] (P) Create a retry utility function in `src/server-utils.ts` (e.g., `startWithRetry`) that accepts a factory callback (the `findFreePort` + `createOpencode` sequence), attempts it up to 3 times, and retries on `EADDRINUSE`-like errors. Non-port-conflict errors should propagate immediately without retry. Export this function for use in `orchestrator.ts` and `index.ts`.
 
-- [ ] (S) Update `createOrchestrator()` in `src/orchestrator.ts` to use the retry utility from `server-utils.ts` instead of calling `findPort()` and `factory()` directly in a single attempt. Preserve the existing `EADDRINUSE` error message enhancement for the case where all retries are exhausted.
+- [x] (S) Update `createOrchestrator()` in `src/orchestrator.ts` to use the retry utility from `server-utils.ts` instead of calling `findPort()` and `factory()` directly in a single attempt. Preserve the existing `EADDRINUSE` error message enhancement for the case where all retries are exhausted.
 
 - [ ] (S) Update `handleGenerate()` and `handleAuth()` in `src/index.ts` to use the retry utility for auth server creation, replacing the current single-attempt `findFreePort()` + `createOpencode()` sequence. Ensure the `Dependencies` interface is updated if needed to support injection of the retry utility for testing.
 

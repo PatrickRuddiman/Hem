@@ -37,7 +37,7 @@ import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { AuthExpiredError } from "./auth.js";
-import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 
 // ── Permission Constants ────────────────────────────────────────────────
@@ -164,79 +164,81 @@ export async function createOrchestrator(
   const broadcastMcpPath = join(thisDir, "broadcast-mcp.js");
 
   try {
-    const port = await findPort();
-    const { client, server } = await factory({
-      port,
-      config: {
-        ...(modelString != null && { model: modelString }),
-        /*
-         * Register the broadcast MCP server for inter-agent communication.
-         * Org workers call the `broadcast` tool to relay messages to peers.
-         * The orchestrator intercepts these calls via SSE and routes them.
-         */
-        mcp: {
-          "hem-broadcast": {
-            type: "local" as const,
-            command: ["node", broadcastMcpPath],
-            enabled: true,
-          },
-        },
-        /*
-         * Safety: Global baseline denies all permissions. Per-agent overrides
-         * (below) grant narrowly-scoped access. Any agent name not listed
-         * here inherits the deny-all baseline.
-         */
-        permission: {
-          edit: "deny",
-          bash: "deny",
-          webfetch: "deny",
-        },
-        /*
-         * Per-agent permission overrides.
-         *
-         * Writing agents (doc, arch, xref):
-         *   - edit: "allow" — agents write documentation files directly
-         *   - external_directory: scoped to destination directory only
-         *   - bash: READ_ONLY_BASH — can inspect source files
-         *   - webfetch: "allow" — can fetch external documentation
-         *
-         * Organization agent (org):
-         *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
-         *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
-         *
-         * Read-only agents (explore, group):
-         *   - edit: "deny" — cannot write files
-         *   - bash: READ_ONLY_BASH or "deny"
-         */
-        agent: {
-          "hem-explore": {
-            permission: {
-              edit: "deny",
-              bash: READ_ONLY_BASH,
-              webfetch: "allow",
+    const { client, server } = await startWithRetry(async () => {
+      const port = await findPort();
+      return factory({
+        port,
+        config: {
+          ...(modelString != null && { model: modelString }),
+          /*
+           * Register the broadcast MCP server for inter-agent communication.
+           * Org workers call the `broadcast` tool to relay messages to peers.
+           * The orchestrator intercepts these calls via SSE and routes them.
+           */
+          mcp: {
+            "hem-broadcast": {
+              type: "local" as const,
+              command: ["node", broadcastMcpPath],
+              enabled: true,
             },
           },
-          "hem-doc": {
-            permission: writingAgentPermission,
+          /*
+           * Safety: Global baseline denies all permissions. Per-agent overrides
+           * (below) grant narrowly-scoped access. Any agent name not listed
+           * here inherits the deny-all baseline.
+           */
+          permission: {
+            edit: "deny",
+            bash: "deny",
+            webfetch: "deny",
           },
-          "hem-arch": {
-            permission: writingAgentPermission,
-          },
-          "hem-org": {
-            permission: orgAgentPermission,
-          },
-          "hem-xref": {
-            permission: writingAgentPermission,
-          },
-          "hem-group": {
-            permission: {
-              edit: "deny",
-              bash: READ_ONLY_BASH,
-              webfetch: "deny",
+          /*
+           * Per-agent permission overrides.
+           *
+           * Writing agents (doc, arch, xref):
+           *   - edit: "allow" — agents write documentation files directly
+           *   - external_directory: scoped to destination directory only
+           *   - bash: READ_ONLY_BASH — can inspect source files
+           *   - webfetch: "allow" — can fetch external documentation
+           *
+           * Organization agent (org):
+           *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
+           *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
+           *
+           * Read-only agents (explore, group):
+           *   - edit: "deny" — cannot write files
+           *   - bash: READ_ONLY_BASH or "deny"
+           */
+          agent: {
+            "hem-explore": {
+              permission: {
+                edit: "deny",
+                bash: READ_ONLY_BASH,
+                webfetch: "allow",
+              },
+            },
+            "hem-doc": {
+              permission: writingAgentPermission,
+            },
+            "hem-arch": {
+              permission: writingAgentPermission,
+            },
+            "hem-org": {
+              permission: orgAgentPermission,
+            },
+            "hem-xref": {
+              permission: writingAgentPermission,
+            },
+            "hem-group": {
+              permission: {
+                edit: "deny",
+                bash: READ_ONLY_BASH,
+                webfetch: "deny",
+              },
             },
           },
         },
-      },
+      });
     });
 
     trackServer(() => server.close());
