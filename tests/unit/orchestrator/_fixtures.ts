@@ -42,7 +42,7 @@ export function makeCLIOptions(overrides?: Partial<CLIOptions>): CLIOptions {
     source: "/project/src",
     destination: "/project/docs",
     files: "**/*",
-    concurrency: 5,
+    concurrency: 4,
     model: undefined,
     apiKey: undefined,
     name: undefined,
