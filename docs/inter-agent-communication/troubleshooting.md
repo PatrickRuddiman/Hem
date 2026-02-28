@@ -230,3 +230,7 @@ these key log lines:
 - [Session Management](../exploration-and-documentation/session-management.md) -- `SessionTracker`, `promptAndWait`, SSE subscription, and `AuthExpiredError` propagation
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- destination directory management and `removeEmptyDirs()` post-cleanup
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI rendering during the `organization` phase
+- [LLM Grouping Agent](../discovery-and-grouping/llm-grouping-agent.md) -- upstream grouping agent whose failures may affect downstream organization
+- [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- upstream agent whose session issues may surface during pipeline debugging
+- [Index Agent](index-agent.md) -- post-processing agent whose session and auth issues are covered by the same debugging patterns
+- [Integration Reference](../terminal-ui-and-progress/integration-reference.md) -- Ink and React details for debugging rendering issues during organization phase

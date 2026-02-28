@@ -1,4 +1,4 @@
-# Terminal UI & Progress Reporting
+# Terminal UI & progress reporting
 
 The terminal UI and progress reporting layer provides two capabilities that every
 Hem run depends on: real-time visual feedback during pipeline execution, and safe

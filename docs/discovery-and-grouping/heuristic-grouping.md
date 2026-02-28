@@ -1,24 +1,24 @@
 # Heuristic File Grouping
 
-## What It Does
+## What it does
 
 The heuristic grouping module (`src/grouping.ts`) assigns [discovered source
 files](./file-discovery.md) to documentation groups using a deterministic, three-pass algorithm. It
 produces [`FileGroup[]`](./shared-types.md#filegroup) arrays without requiring any LLM calls.
 
-## Why It Exists
+## Why it exists
 
 LLM-based grouping (via [`GroupingAgent`](./llm-grouping-agent.md)) produces semantically richer results
 but may be unavailable due to network issues, authentication failures, rate
-limits, or cost constraints. The heuristic grouping module serves as:
+limits, or cost constraints. During [incremental runs](../incremental-generation/overview.md), the file set passed to grouping may already be narrowed by [diff-scoping](../incremental-generation/diff-scoping.md). The heuristic grouping module serves as:
 
 1. A **reliable fallback** that always succeeds.
 2. A **zero-cost alternative** for users who prefer deterministic behavior.
 3. A **baseline** that produces reasonable results for well-structured codebases.
 
-## How It Works
+## How it works
 
-### Three-Pass Assignment Strategy
+### Three-pass assignment strategy
 
 The `groupFiles()` function at `src/grouping.ts:263` implements a multi-pass
 grouping strategy:
@@ -42,7 +42,7 @@ flowchart TD
     K --> L
 ```
 
-#### Pass 1: Feature Vertical Grouping
+#### Pass 1: Feature vertical grouping
 
 Each file's directory path is analyzed by `extractFeatureName()` at
 `src/grouping.ts:215-231`. The function walks directory segments from deepest
@@ -57,7 +57,7 @@ For example:
 
 Files with the same feature name (case-insensitive) are grouped together.
 
-#### Single-File Feature Promotion
+#### Single-file feature promotion
 
 After Pass 1, feature buckets containing only one file are dissolved
 (`src/grouping.ts:291-298`). These files are released back to the unassigned
@@ -71,7 +71,7 @@ relationships between at least two files. When a codebase has many singletons
 layer grouping pass and eventually to the "Other" catch-all group, ensuring
 no file is lost.
 
-#### Pass 2: Architectural Layer Grouping
+#### Pass 2: Architectural layer grouping
 
 Unassigned files are checked for layer membership via two detection methods:
 
@@ -90,12 +90,12 @@ detection is skipped for that file.
 Single-file layer buckets are also dissolved (`src/grouping.ts:315-322`), just
 like single-file features.
 
-#### Pass 3: Catch-All
+#### Pass 3: Catch-all
 
 Any remaining files that could not be assigned to either a feature or a layer
 group are collected into a single "Other" group (`src/grouping.ts:358-366`).
 
-### Feature vs. Layer Ambiguity
+### Feature vs. layer ambiguity
 
 When a file could belong to both a feature vertical and an architectural layer
 (e.g., a file at `user/services/auth.service.ts`), **feature grouping always
@@ -112,7 +112,7 @@ The only scenario where a file in a feature directory ends up in a layer group
 is when the feature has only one file (singleton demotion). In that case, the
 file's layer classification provides a more meaningful grouping context.
 
-## Known Layer Suffixes and Directories
+## Known layer suffixes and directories
 
 The module recognizes these architectural layers:
 
@@ -143,7 +143,7 @@ The module recognizes these architectural layers:
 | Resolvers | `.resolver` | `resolvers/` |
 | Modules | `.module` | `modules/` |
 
-## Group Output Format
+## Group output format
 
 Each group produced by `groupFiles()` has:
 
@@ -157,9 +157,9 @@ Each group produced by `groupFiles()` has:
 
 Groups are sorted in the output: vertical groups first (alphabetically), then
 horizontal groups (alphabetically), with the "Other" group always last within
-its type.
+its type. The group type breakdown is displayed in the [progress dashboard](../terminal-ui-and-progress/progress-dashboard.md) during the `grouping` phase.
 
-## Exported Utilities
+## Exported utilities
 
 The module also exports helper functions used by the [LLM grouping agent](./llm-grouping-agent.md):
 
@@ -176,3 +176,7 @@ The module also exports helper functions used by the [LLM grouping agent](./llm-
 - [Shared types](./shared-types.md) -- `FileInfo` and `FileGroup` interfaces used throughout
 - [Exploration & Documentation](../exploration-and-documentation/overview.md) -- Downstream pipeline that documents each `FileGroup`
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- Uses `FileGroup.type` to frame generated documentation
+- [Incremental Generation](../incremental-generation/overview.md) -- How diff-scoping narrows the file set before grouping runs
+- [Diff Scoping](../incremental-generation/diff-scoping.md) -- Filters `FileInfo[]` to changed files before they enter this module
+- [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- Displays group counts and type breakdown during the pipeline run
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging the post-processing organization pass that restructures grouped output

@@ -1,13 +1,13 @@
 # Shared Types: FileInfo and FileGroup
 
-## What These Types Are
+## What it does
 
 The `FileInfo` and `FileGroup` interfaces defined in `src/types.ts` are the
 core data structures that flow through Hem's file discovery and grouping
 pipeline. Every module in the pipeline -- from discovery through grouping into
 documentation generation -- operates on these types.
 
-## Why They Exist
+## Why it exists
 
 Separating type definitions into a shared module (`src/types.ts`) ensures that:
 
@@ -46,9 +46,10 @@ interface FileInfo {
 
 1. **Created by**: [`discoverFiles()`](./file-discovery.md) in `src/discovery.ts`
 2. **Filtered by**: [`groupFiles()`](./heuristic-grouping.md) and [`GroupingAgent.run()`](./llm-grouping-agent.md) (binary files excluded)
-3. **Read by**: `GroupingAgent.readFiles()` (uses `absolutePath` for fs.readFile)
-4. **Referenced by**: [`FileGroup.files`](#filegroup) array
-5. **Passed to**: [Documentation agent](../exploration-and-documentation/documentation-agent.md) prompts (uses `path` for display)
+3. **Scoped by**: [`scopeToChangedFiles()`](../incremental-generation/diff-scoping.md) during [incremental runs](../incremental-generation/overview.md) (changed files only)
+4. **Read by**: `GroupingAgent.readFiles()` (uses `absolutePath` for fs.readFile)
+5. **Referenced by**: [`FileGroup.files`](#filegroup) array
+6. **Passed to**: [Documentation agent](../exploration-and-documentation/documentation-agent.md) prompts (uses `path` for display)
 
 ## FileGroup
 
@@ -80,7 +81,8 @@ interface FileGroup {
 1. **Created by**: [`groupFiles()`](./heuristic-grouping.md) in `src/grouping.ts` or [`GroupingAgent.mapToFileGroups()`](./llm-grouping-agent.md#step-6-map-to-filegroups-hallucination-guard) in `src/agents/grouping-agent.ts`
 2. **Consumed by**: Pipeline orchestration in `src/index.ts` ([progress tracking](../terminal-ui-and-progress/progress-dashboard.md), session scheduling)
 3. **Passed to**: [Exploration agent](../exploration-and-documentation/exploration-agent.md) (for code analysis) and [documentation agent](../exploration-and-documentation/documentation-agent.md) (for page generation)
-4. **Referenced by**: `GenerationResult.groupId`, [`GroupStatus.groupId`](../terminal-ui-and-progress/shared-types.md#groupstatus-generationsession-and-generationresult), `ExplorationFindings.groupId`
+4. **Reorganized by**: [Organization agent](../inter-agent-communication/organization-agent.md) during post-processing (deduplication, restructuring)
+5. **Referenced by**: `GenerationResult.groupId`, [`GroupStatus.groupId`](../terminal-ui-and-progress/shared-types.md#groupstatus-generationsession-and-generationresult), `ExplorationFindings.groupId`
 
 ### Vertical vs. Horizontal Types
 
@@ -116,3 +118,7 @@ grouping pipeline but owned by other modules:
 - [LLM grouping agent](./llm-grouping-agent.md) -- Alternative module that creates `FileGroup` objects
 - [Terminal UI Shared Types](../terminal-ui-and-progress/shared-types.md) -- `ProgressState`, `GroupStatus`, `ExplorationFindings`, and other types from `src/types.ts`
 - [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- Produces `ExplorationFindings` that reference these types
+- [Organization Agent](../inter-agent-communication/organization-agent.md) -- Post-processing agent that reorganizes `FileGroup` output
+- [Incremental Generation](../incremental-generation/overview.md) -- How diff-scoping filters `FileInfo[]` before grouping
+- [Diff Scoping](../incremental-generation/diff-scoping.md) -- `scopeToChangedFiles()` filters `FileInfo[]` to changed files
+- [Output Management](../terminal-ui-and-progress/output-management.md) -- Destination directory management for documentation produced from `FileGroup` data

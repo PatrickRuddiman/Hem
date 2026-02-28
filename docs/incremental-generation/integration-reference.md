@@ -198,6 +198,58 @@ All three produce standard `Error` objects that Hem catches with try-catch
 blocks. The error message is extracted via `error.message` and logged as a
 warning.
 
+### `maxBuffer` limits
+
+`execSync` has a default `maxBuffer` of 1,048,576 bytes (1 MB). If the
+git command's stdout output exceeds this limit, the child process is killed
+and `execSync` throws an error with `error.killed = true`.
+
+Hem does **not** override the default `maxBuffer` for any of its `execSync`
+calls. In practice, this is sufficient because:
+
+| Command | Output characteristics | Risk of exceeding 1 MB |
+|---|---|---|
+| `git diff --name-only` | One line per changed file (~80 bytes/line) | Low -- would require ~13,000 changed files between runs |
+| `git rev-parse --show-toplevel` | Single line (repo root path) | Effectively zero |
+| `git rev-parse HEAD` | Single line (40-char SHA) | Effectively zero |
+| `git status --porcelain` | One line per changed/untracked file | Low -- limited to files in the destination directory |
+
+**When it could be exceeded**: A monorepo with tens of thousands of changed
+files between Hem runs could exceed the 1 MB buffer for `git diff --name-only`.
+If this occurs, the catch block at `src/index.ts:479-485` handles it identically
+to other git failures -- Hem falls back to a full documentation run.
+
+**Diagnosing a maxBuffer failure**: The error message will include "maxBuffer
+length exceeded" or similar text. If verbose mode is enabled, this appears as:
+`Warning: Could not compute diff (maxBuffer length exceeded). Falling back to
+full generation.`
+
+**Workaround for very large diffs**: If the `maxBuffer` limit is consistently
+hit, consider running Hem more frequently (smaller diffs between runs) or
+resetting the changelog to force a full run with `--full`.
+
+### Monitoring stderr from git subprocesses
+
+By default, `execSync` inherits the parent process's stderr. This means any
+git error messages or warnings (e.g., "warning: LF will be replaced by CRLF")
+are written directly to the terminal. Hem does not capture or suppress stderr
+from git commands.
+
+To observe git stderr output:
+
+```bash
+# Run Hem with verbose mode to see Hem's own logging alongside git stderr
+hem --verbose 2>stderr.log
+
+# Or redirect only stderr to inspect git messages
+hem 2>&1 | grep -i 'fatal\|error\|warning'
+```
+
+If a git command fails, the `Error` object thrown by `execSync` includes a
+`stderr` property containing the captured error output. Hem extracts the
+error via `error.message` (which includes the stderr text) and logs it as
+a warning.
+
 ## Node.js filesystem (fs/promises)
 
 - **Source locations**: `src/changelog.ts:15`, `src/changelog.ts:46`,
@@ -240,7 +292,41 @@ cat docs/changelog.md
 | `writeFile` (write changelog) | Write on directory | `EACCES` or `EROFS` |
 
 Permission errors during changelog write are caught by the try-catch at
-`src/index.ts:752-758` and logged as warnings without failing the pipeline.
+`src/index.ts:800-806` and logged as warnings without failing the pipeline.
+
+### Troubleshooting filesystem permission errors
+
+**Symptom**: Hem completes documentation generation but warns
+`Could not write changelog` (visible in verbose mode), or the pipeline fails
+with `EACCES` during the documentation phase when agents try to write to the
+destination directory.
+
+**Diagnosing the issue**:
+
+```bash
+# Check ownership and permissions on the destination directory
+ls -la docs/
+
+# Check if the directory is writable by the current user
+test -w docs/ && echo "Writable" || echo "Not writable"
+
+# Check if the filesystem is mounted read-only
+mount | grep "$(df docs/ --output=source | tail -1)"
+```
+
+**Common causes and fixes**:
+
+| Cause | Error | Fix |
+|---|---|---|
+| Destination dir owned by another user | `EACCES` | `chown -R $(whoami) docs/` or run Hem as the owning user |
+| Directory permissions too restrictive | `EACCES` | `chmod u+rwx docs/` |
+| Read-only filesystem (e.g., Docker volume) | `EROFS` | Remount as read-write or use a writable destination |
+| SELinux/AppArmor policy blocking writes | `EACCES` | Adjust security policy or use an allowed directory |
+| `changelog.md` marked read-only | `EACCES` on write | `chmod u+w docs/changelog.md` |
+
+**Note**: Changelog read failures (`readFile` returning `EACCES`) are handled
+gracefully -- `readLastSHA()` returns `null`, and Hem treats the run as an
+initial run. The documentation itself is unaffected.
 
 ### Recovering from write failures
 
@@ -262,7 +348,7 @@ Hem.
   read/write operations
 - [Diff Scoping](./diff-scoping.md) -- How changed paths filter discovered
   files
-- [Discovery Integrations](../discovery-and-grouping/integrations.md) --
+- [Discovery Integration Reference](../discovery-and-grouping/integration-reference.md) --
   Integration reference for the file discovery layer
 - [Terminal UI Integration Reference](../terminal-ui-and-progress/integration-reference.md) --
   Integration reference for the terminal UI layer

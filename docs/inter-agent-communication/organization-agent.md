@@ -1,4 +1,4 @@
-# Organization Agent
+# Organization agent
 
 The `OrganizationAgent` is the top-level orchestrator for Hem's post-generation
 documentation organization pass. It reviews all generated documentation files,
@@ -26,9 +26,9 @@ See: `src/agents/organization-agent.ts`
 The agent automatically selects execution mode:
 
 - **Single-agent mode** (`runSingle`): 8 or fewer files. One session handles
-  everything sequentially. No broadcast, arbiter, or decision queue.
+  everything sequentially. No broadcast, arbiter, or [decision queue](decision-queue.md).
 - **Parallel mode** (`runParallel`): More than 8 files. Work is split across
-  N workers with an arbiter coordinator.
+  N workers with an [arbiter](arbiter-agent.md) coordinator.
 
 The threshold is defined by `PARALLEL_THRESHOLD = 8` at
 `src/agents/organization-agent.ts:34`.
@@ -165,7 +165,7 @@ If any worker's rejection matches these patterns, the orchestrator throws an
 `AuthExpiredError` with the provider name. This error propagates to the
 top-level pipeline, which can prompt the user to re-authenticate.
 
-The `promptAndWait()` function also performs its own auth checks internally at
+The `promptAndWait()` function (see [Session Management](../exploration-and-documentation/session-management.md#promptandwait)) also performs its own auth checks internally at
 every API boundary (session creation, prompt send, status poll, message read),
 so auth errors are typically caught before the worker promise rejects.
 
@@ -318,5 +318,7 @@ See: `src/agents/organization-agent.ts:748-817`
 - [Index Agent](index-agent.md) -- downstream post-processing agent that generates `index.md` after organization completes
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- file scanning and cleanup after organization completes
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- renders the `organization` phase in the terminal UI
+- [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- upstream read-only agent whose findings drive the documentation that this layer organizes
+- [Diff Scoping](../incremental-generation/diff-scoping.md) -- how `scopeToChangedFiles()` narrows the source file set before generation begins
 - [Incremental Generation](../incremental-generation/overview.md) -- how diff-scoping determines the file set before generation; the organization agent may encounter stale docs from [deleted source files](../incremental-generation/overview.md#stale-documentation-for-deleted-files)
 - [Shared Type Definitions](../terminal-ui-and-progress/shared-types.md) -- `CLIOptions`, `GenerationResult`, and other types referenced by this agent

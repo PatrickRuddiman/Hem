@@ -61,6 +61,24 @@ The normalization uses a simple `replace(/\\/g, "/")` regex rather than
 - It does not alter the path structure (no `.` or `..` resolution needed, since
   both inputs are already relative to the source root).
 
+### Windows-specific edge cases
+
+The backslash-to-forward-slash normalization handles the primary cross-platform
+concern, but some Windows-specific path scenarios deserve attention:
+
+| Edge case | Handled? | Details |
+|---|---|---|
+| Standard Windows paths (`src\foo\bar.ts`) | Yes | The `replace(/\\/g, "/")` normalization converts these correctly. |
+| UNC paths (`\\server\share\repo\src\file.ts`) | Not applicable | UNC paths would appear in absolute paths, but both `FileInfo.path` and `changedPaths` are relative to the source root. Relative paths do not use UNC prefixes. |
+| Long paths (> 260 characters) | Partially | Node.js 14+ and git for Windows handle long paths when `core.longpaths` is enabled. The normalization itself is unaffected by path length, but `git diff` may fail if `core.longpaths` is not set. |
+| Junction points / symlinks | Depends on git config | If the source directory is accessed through a junction point, `path.relative()` and `git rev-parse --show-toplevel` may resolve to different physical paths, causing prefix stripping to fail in `computeChangedFiles()`. Use canonical (non-junction) paths for `--source`. |
+| Mixed separators in a single path (`src/foo\bar.ts`) | Yes | The global regex replaces all backslashes regardless of position. |
+| Drive letter case (`C:\` vs `c:\`) | Not applicable | Relative paths do not include drive letters. |
+
+**Recommendation for Windows users**: Use forward slashes in the `--source`
+CLI argument and ensure `git config core.longpaths true` is set for
+repositories with deeply nested files.
+
 ### How `FileInfo.path` is set
 
 `FileInfo.path` is a relative path from the source root, produced by
@@ -111,7 +129,11 @@ At this point:
 
 After scoping, the pipeline checks whether any files remain
 (`src/index.ts:448`). If the scoped set is empty (all changes were binary or
-outside the glob pattern), the pipeline exits early with code 0.
+outside the glob pattern), the pipeline exits early with code 0. Otherwise, the
+scoped files proceed to the [grouping phase](../discovery-and-grouping/overview.md),
+where they may be clustered by the
+[LLM grouping agent](../discovery-and-grouping/llm-grouping-agent.md) or
+the [heuristic fallback](../discovery-and-grouping/heuristic-grouping.md).
 
 ## Edge cases
 
@@ -150,5 +172,13 @@ only the changes within `./src`.
   `FileInfo` interface definition
 - [Heuristic Grouping](../discovery-and-grouping/heuristic-grouping.md) --
   How filtered files are clustered into groups after diff-scoping narrows the set
+- [LLM Grouping Agent](../discovery-and-grouping/llm-grouping-agent.md) --
+  Semantic grouping that may process the scoped file set
 - [Exploration & Documentation Pipeline](../exploration-and-documentation/overview.md) --
   The downstream pipeline that consumes the scoped `FileInfo[]` array
+- [Organization Agent](../inter-agent-communication/organization-agent.md) --
+  Post-processing agent that may clean up stale documentation from deleted files
+- [Output Management](../terminal-ui-and-progress/output-management.md) --
+  File scanning and empty directory cleanup after generation and organization
+- [Shared Type Definitions (UI)](../terminal-ui-and-progress/shared-types.md) --
+  `CLIOptions` and `GenerationResult` types referenced in the pipeline

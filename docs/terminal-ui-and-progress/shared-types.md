@@ -28,6 +28,10 @@ The types are organized into these logical sections:
 | Auth | `AuthState`, `ConnectedProvider`, `ModelSelection`, `UserPreferences`, `FreeModelInfo` | `auth.ts`, `progress.tsx`, `index.ts` |
 | Discovery | `FileInfo` | [`discovery.ts`](../discovery-and-grouping/file-discovery.md), [`grouping.ts`](../discovery-and-grouping/heuristic-grouping.md) |
 | Grouping | `FileGroup` | [`grouping.ts`](../discovery-and-grouping/heuristic-grouping.md), `orchestrator.ts`, [`session.ts`](../exploration-and-documentation/session-management.md) |
+
+`FileInfo` represents a single discovered source file (path, size, binary flag).
+`FileGroup` clusters related files into a unit documented as one page (ID, label, vertical/horizontal type, file list).
+For detailed field-by-field documentation of `FileInfo` and `FileGroup`, see [Shared Types (Discovery)](../discovery-and-grouping/shared-types.md).
 | Generation | `GenerationResult`, `GenerationSession`, `GenerationContext` | `orchestrator.ts`, [`session.ts`](../exploration-and-documentation/session-management.md), agents |
 | Progress/UI | `ProgressState`, `GroupStatus` | [`progress.tsx`](./progress-dashboard.md), `orchestrator.ts` |
 | CLI | `CLIOptions` | `index.ts` |
@@ -67,12 +71,12 @@ flowchart LR
 
 **`GroupStatus`** (`src/types.ts:208-215`) is the lightweight UI-facing type.
 It carries only a `groupId`, `label`, and `status` — the minimum needed for
-the dashboard to render a `GroupRow`. The orchestrator creates `GroupStatus`
+the dashboard to render a [`GroupRow`](./progress-dashboard.md#grouprow). The orchestrator creates `GroupStatus`
 entries for all groups at the start of each phase (exploration and generation)
 and updates their `status` field as sessions progress.
 
 **`GenerationSession`** (`src/types.ts:118-133`) is the operational tracking
-type. It extends the concept with the OpenCode `sessionId`, start/completion
+type. It extends the concept with the OpenCode `sessionId` (see [session lifecycle](../exploration-and-documentation/session-management.md#sessiontracker)), start/completion
 timestamps, retry count (max 1), and error messages. The orchestrator uses this
 to manage session lifecycle, detect completion, and decide whether to retry.
 
@@ -107,7 +111,7 @@ Each `ExplorationFindings` object contains (produced by the [exploration agent](
 | `styleGuides` | `StyleGuideReference[]` | Style/lint/brand artifacts found |
 | `summary` | `string` | One-paragraph summary of the group |
 
-The `GenerationContext` (`src/types.ts:136-157`) passes these findings into
+The [`GenerationContext`](../exploration-and-documentation/documentation-agent.md) (`src/types.ts:136-157`) passes these findings into
 each documentation session:
 
 - `explorationFindings`: Array of **all** groups' findings (for cross-reference
@@ -146,7 +150,7 @@ Types:
 
 ## ProgressState reference
 
-The `ProgressState` interface (`src/types.ts:162-205`) is the central state
+The [`ProgressState`](./progress-dashboard.md#pipeline-phase-state-machine) interface (`src/types.ts:162-205`) is the central state
 object for the terminal dashboard. Every field maps to a visual element:
 
 | Field | Type | Dashboard element |
@@ -203,7 +207,7 @@ Represents a free model from the OpenCode Zen catalog:
 
 The `dataRetention` field is consumed by the `retentionAnnotation()` helper in
 `src/progress.tsx:362-378` to render color-coded labels in the
-[FreeModelPicker](./progress-dashboard.md#fremodelpicker) component.
+[FreeModelPicker](./progress-dashboard.md#freemodelpicker) component.
 
 ## CLIOptions
 
@@ -236,7 +240,7 @@ security boundary for each agent class:
 | `webfetch` | `"allow" \| "deny"` | Whether the agent can fetch URLs |
 
 The orchestrator uses these configurations to set up the OpenCode server's
-permission model, ensuring [exploration agents](../exploration-and-documentation/exploration-agent.md) can read but not write, while
+permission model (see [Pipeline Overview](../exploration-and-documentation/overview.md#opencode-server-integration)), ensuring [exploration agents](../exploration-and-documentation/exploration-agent.md) can read but not write, while
 [documentation agents](../exploration-and-documentation/documentation-agent.md) can write only within the destination directory.
 
 ## Removed types
@@ -272,3 +276,11 @@ Several types were removed in the v2 architecture:
   and `FileGroup` type definitions (subset of `src/types.ts` focused on discovery)
 - [Organization Agent](../inter-agent-communication/organization-agent.md) --
   Agent that consumes documentation files and uses `AgentPermissionConfig`
+- [Arbiter Agent](../inter-agent-communication/arbiter-agent.md) --
+  Coordinator that issues DECISION directives parsed from broadcast messages
+- [Integration Reference](./integration-reference.md) -- External library
+  details for Ink, React, fast-glob, and Node.js fs used alongside these types
+- [Incremental Generation](../incremental-generation/overview.md) -- How
+  diff-scoping uses `FileInfo` and `FileGroup` to filter changed files
+- [Changelog Management](../incremental-generation/changelog-management.md) --
+  How `detectChangedDocs()` uses destination directory state tracked by these types

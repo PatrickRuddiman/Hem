@@ -1,7 +1,7 @@
 # Integration Reference
 
-This page documents the external libraries and services used by the file
-discovery and grouping pipeline, with operational guidance for troubleshooting
+This page documents the external libraries and services used by the [file
+discovery and grouping pipeline](./overview.md), with operational guidance for troubleshooting
 and monitoring.
 
 ## fast-glob
@@ -13,7 +13,7 @@ and monitoring.
 ### How Hem Uses fast-glob
 
 Hem invokes fast-glob's async API to scan the source directory for files matching
-a user-supplied glob pattern:
+a user-supplied glob pattern (see [File Discovery](./file-discovery.md) for the full discovery flow):
 
 ```typescript
 const matches = await fg(globPattern, {
@@ -99,7 +99,7 @@ directory trees:
   from being read at all.
 
 For very large codebases, the main bottleneck is typically the subsequent
-file stat calls and binary detection, not the glob matching itself.
+file stat calls and binary detection (see [File Discovery](./file-discovery.md#binary-detection) for how binary classification works), not the glob matching itself.
 
 ## OpenCode SDK (Session API)
 
@@ -149,7 +149,7 @@ Rate limits and token limits depend on the configured LLM provider:
 - **Rate limits**: Provider-specific. The grouping agent makes exactly one
   session creation + one prompt call, so rate limits are unlikely to be hit
   for grouping alone. However, if the entire Hem pipeline is running multiple
-  sessions concurrently (for exploration and documentation), aggregate rate
+  sessions concurrently (for [exploration](../exploration-and-documentation/exploration-agent.md) and [documentation](../exploration-and-documentation/documentation-agent.md)), aggregate rate
   limits may apply.
 - **Cost scaling**: One LLM call per `hem generate` invocation for grouping.
   The prompt size (and therefore cost) scales roughly linearly with the number
@@ -164,7 +164,7 @@ When the OpenCode session API returns authentication errors:
 2. **Propagation**: `AuthExpiredError` is thrown (not swallowed), propagating
    up to the CLI handler.
 3. **Resolution**: The user is prompted to re-authenticate using `hem auth login`
-   or by updating their API key via `hem auth`.
+   or by updating their API key via `hem auth`. See the [auth types](../terminal-ui-and-progress/shared-types.md#auth-types) for the `AuthState` model.
 4. **Mid-pipeline expiry**: If credentials expire between the start of the
    pipeline and the grouping step, the `AuthExpiredError` stops the pipeline
    immediately. The user must re-authenticate and re-run `hem generate`.
@@ -228,5 +228,9 @@ encoding). Practical limits:
 - [File discovery](./file-discovery.md) -- How fast-glob and fs/promises are used in discovery
 - [LLM grouping agent](./llm-grouping-agent.md) -- How the OpenCode SDK is used for grouping
 - [Heuristic grouping](./heuristic-grouping.md) -- Fallback grouping when LLM is unavailable
+- [Shared Types (Discovery)](./shared-types.md) -- `FileInfo` and `FileGroup` interfaces produced by this pipeline
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()` and session lifecycle used by the grouping agent
 - [Terminal UI Integration Reference](../terminal-ui-and-progress/integration-reference.md) -- fast-glob usage in output scanning
+- [Incremental Generation Integration Reference](../incremental-generation/integration-reference.md) -- Git CLI and Node.js fs operational guidance for the changelog system
+- [Shared Type Definitions](../terminal-ui-and-progress/shared-types.md) -- `AuthState`, `CLIOptions`, and other types referenced by discovery and grouping
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging post-processing issues

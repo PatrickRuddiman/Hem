@@ -100,8 +100,8 @@ structured tags:
 | `CONVENTION:` | Worker | A structural or naming convention was established |
 | `SUGGESTION:` | Worker | A cross-subset issue that the arbiter should evaluate |
 | `ACK:` | Worker | Confirmation that a DECISION was executed |
-| `DECISION:` | Arbiter | A directive to a specific worker (parsed by `DecisionQueue`) |
-| `RECALL:` | Arbiter | A request to respawn a completed worker for fixes |
+| `DECISION:` | [Arbiter](arbiter-agent.md) | A directive to a specific worker (parsed by `DecisionQueue`) |
+| `RECALL:` | [Arbiter](arbiter-agent.md) | A request to respawn a completed worker for fixes |
 
 The prefix is not enforced by the MCP server itself -- it is a convention
 established by the agent prompts. The orchestrator's SSE relay and the
@@ -170,4 +170,6 @@ For tool call failures at the agent level, see
 - [Message Routing](message-routing.md) -- how intercepted messages are routed
 - [Decision Queue](decision-queue.md) -- how DECISION messages are sequenced
 - [Organization Agent](organization-agent.md) -- the orchestrator that runs the SSE relay
+- [Arbiter Agent](arbiter-agent.md) -- the coordinator that issues DECISION and RECALL messages through this tool
+- [Index Agent](index-agent.md) -- downstream post-processing agent that runs after the organization pass
 - [Session Management](../exploration-and-documentation/session-management.md) -- SSE event subscription and `promptAsync` used for relay delivery

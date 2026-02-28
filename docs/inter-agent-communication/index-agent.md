@@ -9,7 +9,7 @@ replaces with a procedurally generated table of contents.
 ## What it does
 
 The index agent is the final LLM-powered step in Hem's eight-phase pipeline
-(phase 8). It reads all generated documentation files and exploration findings,
+(phase 8). It reads all generated documentation files and [exploration findings](../terminal-ui-and-progress/shared-types.md#explorationfindings-and-its-consumers),
 then writes a single `index.md` file to the destination directory using the
 OpenCode edit tool.
 
@@ -49,7 +49,7 @@ avoids unnecessary configuration duplication.
 
 The session is labeled `"index-overview"` for tracking purposes in the
 `SessionTracker` (see
-[Session Management](../exploration-and-documentation/session-management.md#sessionclient-interface)).
+[Session Management](../exploration-and-documentation/session-management.md#sessionclient-interface)). The [progress dashboard](../terminal-ui-and-progress/progress-dashboard.md) renders this as the `indexing` phase row.
 
 See: `src/agents/index-agent.ts:106-111`
 
@@ -173,14 +173,19 @@ main documentation generation phase:
 
 The index agent runs last because it needs the final file list (after
 organization and cross-referencing) and the architecture overview (for its
-reading guide section).
+reading guide section). The [arbiter agent](arbiter-agent.md) may issue final DECISION directives during its wrap-up phase that affect the file set before the index agent runs.
 
 ## Related documentation
 
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- TOC generation, placeholder replacement, and file scanning
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()` and `SessionTracker` used by this agent
 - [Organization Agent](organization-agent.md) -- upstream post-processing that restructures files before indexing
+- [Arbiter Agent](arbiter-agent.md) -- coordination agent whose wrap-up may affect the file set before indexing
 - [Overview](overview.md) -- inter-agent communication architecture
+- [Decision Queue](decision-queue.md) -- sequencing layer for MERGE/DELETE decisions that affect the final file set
+- [Broadcast MCP Server](broadcast-mcp-server.md) -- broadcast tool used by agents during the organization phase that precedes indexing
 - [Incremental Generation](../incremental-generation/overview.md) -- how the pipeline determines which files need re-documentation before this agent runs
 - [Exploration & Documentation Pipeline](../exploration-and-documentation/overview.md) -- the upstream generation phases whose output feeds into post-processing
+- [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI that renders the `indexing` phase row driven by this agent
+- [Shared Type Definitions](../terminal-ui-and-progress/shared-types.md) -- `ExplorationFindings` and `ProgressState` types consumed by this agent
 - [Troubleshooting](troubleshooting.md) -- debugging post-processing agents including session and auth issues
