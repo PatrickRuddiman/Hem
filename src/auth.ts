@@ -597,6 +597,83 @@ export async function detectAuthState(
   };
 }
 
+/**
+ * Resolve human-readable model and provider labels by querying the OpenCode
+ * provider metadata.
+ *
+ * When `model` has `modelID === "default"`, looks up the actual default model
+ * from the `default` map returned by `client.provider.list()`.
+ * When an explicit model is set, uses the metadata to find the human-readable name.
+ * Falls back to capitalized-ID logic if the lookup fails or the API call errors.
+ *
+ * @param client — OpenCode SDK client instance.
+ * @param model — The current resolved model selection (may be undefined).
+ * @returns An object with `modelLabel` and `providerLabel` strings.
+ */
+export async function resolveActualModel(
+  client: any,
+  model?: ModelSelection,
+): Promise<{ modelLabel: string; providerLabel: string }> {
+  // Fallback label builder (matches existing logic in index.ts).
+  const fallback = (): { modelLabel: string; providerLabel: string } => {
+    if (!model) {
+      return { modelLabel: "default", providerLabel: "Default" };
+    }
+    const providerLabel =
+      model.providerID.charAt(0).toUpperCase() + model.providerID.slice(1);
+    return {
+      modelLabel: `${model.providerID}/${model.modelID}`,
+      providerLabel,
+    };
+  };
+
+  if (!model) {
+    return fallback();
+  }
+
+  try {
+    const result = await client.provider.list();
+    const data = result.data ?? result;
+    const allProviders: any[] = data.all ?? [];
+    const defaultMap: Record<string, string> = data.default ?? {};
+
+    let providerID = model.providerID;
+    let modelID = model.modelID;
+
+    // When the model is "default", resolve via the default map.
+    if (modelID === "default") {
+      // Find the first connected provider's default, or use the providerID from the model.
+      const connected: string[] = data.connected ?? [];
+      if (providerID === "opencode" && connected.length > 0) {
+        // Use the first connected provider's default model.
+        for (const connID of connected) {
+          if (defaultMap[connID]) {
+            providerID = connID;
+            modelID = defaultMap[connID];
+            break;
+          }
+        }
+      } else if (defaultMap[providerID]) {
+        modelID = defaultMap[providerID];
+      }
+    }
+
+    // Look up the provider metadata for human-readable names.
+    const providerMeta = allProviders.find((p: any) => p.id === providerID);
+    const providerLabel = providerMeta?.name
+      ?? (providerID.charAt(0).toUpperCase() + providerID.slice(1));
+
+    // Look up the model metadata for a human-readable name.
+    const modelMeta = providerMeta?.models?.[modelID];
+    const modelLabel = modelMeta?.name
+      ?? `${providerID}/${modelID}`;
+
+    return { modelLabel, providerLabel };
+  } catch {
+    return fallback();
+  }
+}
+
 // ── First-Run Flow ─────────────────────────────────────────────────────
 
 /**

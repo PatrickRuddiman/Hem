@@ -45,6 +45,7 @@ import {
   handleAuthList,
   handleAuthLogout,
   validateStoredModel,
+  resolveActualModel,
   INVALID_MODEL_WARNING,
   AuthExpiredError,
   InvalidApiKeyError,
@@ -111,6 +112,7 @@ export interface Dependencies {
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
   validateStoredModel: typeof validateStoredModel;
+  resolveActualModel: typeof resolveActualModel;
   checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
   detectProjectName: typeof detectProjectName;
@@ -145,6 +147,7 @@ export const defaultDeps: Dependencies = {
   handleAuthList,
   handleAuthLogout,
   validateStoredModel,
+  resolveActualModel,
   checkSourceExists: (path: string) => access(path),
   discoverFiles,
   detectProjectName,
@@ -265,6 +268,8 @@ export async function handleGenerate(
   trackServer(() => server.close());
 
   let authState: AuthState | undefined;
+  let modelLabel: string = "default";
+  let providerLabel: string = "Default";
   try {
     // ── Step 5: Inject API key if provided ─────────────────────────────
     if (cliOptions.apiKey && cliOptions.model) {
@@ -320,14 +325,19 @@ export async function handleGenerate(
       }
       resolvedModel = firstRunResult;
     }
+
+    // ── Fallback model assignment ──────────────────────────────────────
+    if (!resolvedModel) {
+      resolvedModel = { providerID: "opencode", modelID: "default" };
+    }
+
+    // ── Resolve actual model/provider labels ────────────────────────────
+    const labels = await deps.resolveActualModel(client as any, resolvedModel);
+    modelLabel = labels.modelLabel;
+    providerLabel = labels.providerLabel;
   } finally {
     server.close();
     untrackServer();
-  }
-
-  // ── Fallback model assignment ──────────────────────────────────────
-  if (!resolvedModel) {
-    resolvedModel = { providerID: "opencode", modelID: "default" };
   }
 
   if (cliOptions.verbose) {
@@ -354,24 +364,6 @@ export async function handleGenerate(
     );
     process.exitCode = 2;
     return null;
-  }
-
-  const modelLabel = resolvedModel
-    ? `${resolvedModel.providerID}/${resolvedModel.modelID}`
-    : "default";
-
-  let providerLabel = "Default";
-  if (resolvedModel) {
-    const match = authState?.connectedProviders.find(
-      (p) => p.id === resolvedModel!.providerID,
-    );
-    if (match) {
-      providerLabel = match.name;
-    } else {
-      providerLabel =
-        resolvedModel.providerID.charAt(0).toUpperCase() +
-        resolvedModel.providerID.slice(1);
-    }
   }
 
   // ── Step 9: Start Ink dashboard ────────────────────────────────────
