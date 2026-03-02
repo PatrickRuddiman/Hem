@@ -15,7 +15,8 @@
  * FR-013 (tool-based exploration), and FR-014 (read-only plan mode).
  */
 
-import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
+import { extractJSON } from "../helpers/parsing.js";
+import { promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileGroup, ExplorationFindings } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
 

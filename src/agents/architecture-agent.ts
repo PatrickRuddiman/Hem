@@ -13,8 +13,8 @@
  *   - Runs as the last content agent in the pipeline (after org + xref).
  */
 
+import { extractJSON } from "../helpers/parsing.js";
 import {
-  extractJSON,
   promptAndWait,
   type SessionClient,
   type SessionTracker,

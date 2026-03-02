@@ -16,8 +16,8 @@
  *   - Falls back to procedural TOC if the agent fails.
  */
 
+import { extractJSON } from "../helpers/parsing.js";
 import {
-  extractJSON,
   promptAndWait,
   type SessionClient,
   type SessionTracker,
