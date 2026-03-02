@@ -19,3 +19,6 @@ export type {
 
 export { OpenCodeProvider, READ_ONLY_BASH, ORG_AGENT_BASH } from "./opencode.js";
 export type { CreateOpencodeFn } from "./opencode.js";
+
+export { CopilotProvider } from "./copilot.js";
+export type { CreateCopilotClientFn } from "./copilot.js";
