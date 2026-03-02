@@ -577,9 +577,4 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// ── Helpers (re-exported from helpers/parsing) ──────────────────────────
-
-export { extractMarkdown, extractJSON, parseRelatedFiles, extractConcepts } from "./helpers/parsing.js";
-
-export { toSlug } from "./helpers/strings.js";
 

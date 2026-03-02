@@ -21,7 +21,6 @@ import { render as inkRender, Box, Text, useInput } from "ink";
 import Spinner from "ink-spinner";
 import type { FreeModelInfo, ProgressState, GroupStatus } from "./types.js";
 import { formatElapsed } from "./helpers/format.js";
-export { formatElapsed } from "./helpers/format.js";
 
 // ── AuthPrompt ─────────────────────────────────────────────────────────
 

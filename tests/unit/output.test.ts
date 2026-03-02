@@ -7,13 +7,12 @@ import {
   generateTableOfContents,
   generateTocLinkList,
   replaceTocPlaceholder,
-  fileToTitle,
   writeTableOfContents,
   writeArchitectureOverview,
   scanDocFiles,
-  toKebabCase,
   removeEmptyDirs,
 } from "../../src/output.js";
+import { toKebabCase, fileToTitle } from "../../src/helpers/strings.js";
 import { resolveOutputPath, validateDestinationPath } from "../../src/helpers/paths.js";
 
 /*

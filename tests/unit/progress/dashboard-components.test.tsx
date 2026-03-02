@@ -9,8 +9,8 @@ import {
   ExplorationDashboard,
   Summary,
   App,
-  formatElapsed,
 } from "../../../src/progress.js";
+import { formatElapsed } from "../../../src/helpers/format.js";
 import type {
   HeaderProps,
   PhaseRowProps,
