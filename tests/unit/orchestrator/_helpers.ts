@@ -1,5 +1,6 @@
 import { vi } from "vitest";
-import type { CreateOpencodeFn, OrchestratorOptions } from "../../../src/orchestrator.js";
+import type { CreateOpencodeFn } from "../../../src/providers/opencode.js";
+import type { OrchestratorOptions } from "../../../src/orchestrator.js";
 import type { ModelSelection } from "../../../src/types.js";
 
 export function makeModel(overrides?: Partial<ModelSelection>): ModelSelection {
