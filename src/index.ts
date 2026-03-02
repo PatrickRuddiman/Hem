@@ -29,6 +29,7 @@ import { realpathSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import type {
+  AuthState,
   CLIOptions,
   ModelSelection,
   GenerationResult,
@@ -51,7 +52,7 @@ import {
   ZenCatalogError,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
-import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
 import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
 import { GroupingAgent } from "./agents/grouping-agent.js";
@@ -63,7 +64,7 @@ import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { createSessionTracker } from "./session.js";
 import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
-import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
+import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD, computeAgentsPerGroup } from "./resources.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
@@ -101,6 +102,7 @@ const { version } = require("../package.json") as { version: string };
 export interface Dependencies {
   createOpencode: typeof createOpencode;
   findFreePort: typeof findFreePort;
+  startWithRetry: typeof startWithRetry;
   loadPreferences: typeof loadPreferences;
   detectAuthState: typeof detectAuthState;
   injectApiKey: typeof injectApiKey;
@@ -134,6 +136,7 @@ export interface Dependencies {
 export const defaultDeps: Dependencies = {
   createOpencode,
   findFreePort,
+  startWithRetry,
   loadPreferences,
   detectAuthState,
   injectApiKey,
@@ -255,10 +258,13 @@ export async function handleGenerate(
   }
 
   // ── Step 4: Start OpenCode server ──────────────────────────────────
-  const authPort = await deps.findFreePort();
-  const { client, server } = await deps.createOpencode({ port: authPort });
+  const { client, server } = await deps.startWithRetry(async () => {
+    const port = await deps.findFreePort();
+    return deps.createOpencode({ port });
+  });
   trackServer(() => server.close());
 
+  let authState: AuthState | undefined;
   try {
     // ── Step 5: Inject API key if provided ─────────────────────────────
     if (cliOptions.apiKey && cliOptions.model) {
@@ -266,7 +272,7 @@ export async function handleGenerate(
     }
 
     // ── Step 6: Detect auth state ──────────────────────────────────────
-    const authState = await deps.detectAuthState(client as any);
+    authState = await deps.detectAuthState(client as any);
 
     if (cliOptions.verbose) {
       const providers = authState.connectedProviders.length > 0
@@ -319,16 +325,17 @@ export async function handleGenerate(
     untrackServer();
   }
 
+  // ── Fallback model assignment ──────────────────────────────────────
+  if (!resolvedModel) {
+    resolvedModel = { providerID: "opencode", modelID: "default" };
+  }
+
   if (cliOptions.verbose) {
-    if (resolvedModel) {
-      const modelDesc =
-        resolvedModel.modelID === "default"
-          ? `${resolvedModel.providerID} (server default)`
-          : `${resolvedModel.providerID}/${resolvedModel.modelID}`;
-      process.stderr.write(`[auth] Provider: ${resolvedModel.providerID}, Model: ${modelDesc}\n`);
-    } else {
-      process.stderr.write(`[auth] Provider: none, Model: none (will use server default)\n`);
-    }
+    const modelDesc =
+      resolvedModel.modelID === "default"
+        ? `${resolvedModel.providerID} (server default)`
+        : `${resolvedModel.providerID}/${resolvedModel.modelID}`;
+    process.stderr.write(`[auth] Provider: ${resolvedModel.providerID}, Model: ${modelDesc}\n`);
   }
 
   // ── Step 8: Resolve absolute paths ─────────────────────────────────
@@ -353,11 +360,26 @@ export async function handleGenerate(
     ? `${resolvedModel.providerID}/${resolvedModel.modelID}`
     : "default";
 
+  let providerLabel = "Default";
+  if (resolvedModel) {
+    const match = authState?.connectedProviders.find(
+      (p) => p.id === resolvedModel!.providerID,
+    );
+    if (match) {
+      providerLabel = match.name;
+    } else {
+      providerLabel =
+        resolvedModel.providerID.charAt(0).toUpperCase() +
+        resolvedModel.providerID.slice(1);
+    }
+  }
+
   // ── Step 9: Start Ink dashboard ────────────────────────────────────
   const startedAt = Date.now();
   const initialState: ProgressState = {
     phase: "discovery",
     modelLabel,
+    providerLabel,
     totalFiles: 0,
     binaryFilesSkipped: 0,
     totalGroups: 0,
@@ -366,6 +388,7 @@ export async function handleGenerate(
     totalPages: 0,
     groupStatuses: [],
     explorationStatuses: [],
+    explorationComplete: false,
     indexFiles: [],
     completedSessions: 0,
     failedSessions: 0,
@@ -469,9 +492,6 @@ export async function handleGenerate(
     });
 
     // ── Step 10b: Start orchestrator ─────────────────────────────────────
-    if (!resolvedModel) {
-      resolvedModel = { providerID: "opencode", modelID: "default" };
-    }
 
     let orchestrator: Awaited<ReturnType<typeof deps.createOrchestrator>>;
     try {
@@ -531,6 +551,34 @@ export async function handleGenerate(
         status: "queued" as const,
       })),
     });
+
+    // ── Scaling detection ──────────────────────────────────────────────
+    const totalFileCount = textFiles.length;
+    const isLargeProject = totalFileCount > LARGE_PROJECT_THRESHOLD;
+
+    if (cliOptions.verbose) {
+      const agentsPerGroup = isLargeProject
+        ? computeAgentsPerGroup(totalFileCount)
+        : 1;
+      const maxConcurrency = computeMaxConcurrency(cliOptions.concurrency);
+
+      process.stderr.write(
+        `[scaling] ${totalFileCount} source files, threshold=${LARGE_PROJECT_THRESHOLD}` +
+          ` → ${isLargeProject ? "multi-agent" : "single-agent"} mode\n`,
+      );
+
+      if (isLargeProject) {
+        process.stderr.write(
+          `[scaling] Exploration & documentation: ${agentsPerGroup} agents per group, ` +
+            `${groups.length} groups, concurrency=${maxConcurrency}\n`,
+        );
+        process.stderr.write(
+          `[scaling] Post-processing: organization (dynamic workers), ` +
+            `cross-references (parallel if >8 docs), ` +
+            `architecture & index (chunked if needed)\n`,
+        );
+      }
+    }
 
     // ── Step 10d+e: Exploration + Documentation phases ──────────────────
     let results: GenerationResult[];
@@ -854,8 +902,10 @@ export async function handleAuth(
     authTarget: target,
   };
 
-  const authPort = await deps.findFreePort();
-  const { client, server } = await deps.createOpencode({ port: authPort });
+  const { client, server } = await deps.startWithRetry(async () => {
+    const port = await deps.findFreePort();
+    return deps.createOpencode({ port });
+  });
   trackServer(() => server.close());
 
   try {

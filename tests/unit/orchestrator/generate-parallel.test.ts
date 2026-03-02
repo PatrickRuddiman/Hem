@@ -20,11 +20,11 @@ vi.mock("node:fs/promises", () => ({
   readFile: vi.fn().mockResolvedValue("file content"),
 }));
 
-// Mock computeMaxConcurrency to return a deterministic value so tests
-// don't depend on host machine resources (memory/CPU).  When the user
-// supplies an explicit concurrency value we honour it (clamped to the
-// fake ceiling of 10); when omitted we return 10 — high enough that
-// the "default concurrency" test can saturate all groups.
+// Mock computeMaxConcurrency with a deterministic implementation so tests
+// are formula-independent and don't depend on host resources (memory/CPU).
+// When the user supplies an explicit concurrency value we honour it
+// (clamped to the fake ceiling of 10); when omitted we return 10 — high
+// enough that the "default concurrency" test can saturate all groups.
 vi.mock("../../../src/resources.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/resources.js")>();
   return {

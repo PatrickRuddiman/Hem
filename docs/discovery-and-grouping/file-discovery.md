@@ -5,7 +5,7 @@
 The file discovery module (`src/discovery.ts`) scans a source directory to
 produce a complete inventory of source files as [`FileInfo[]`](./shared-types.md#fileinfo) objects. It handles:
 
-- Glob-based file matching via [fast-glob](./integrations.md#fast-glob)
+- Glob-based file matching via [fast-glob](./integration-reference.md#fast-glob)
 - Binary file detection via extension lookup and content heuristics
 - Destination directory exclusion to prevent recursive documentation (FR-015)
 - Project name detection from manifest files
@@ -239,7 +239,7 @@ name candidates because they are too generic.
 - [Pipeline overview](./overview.md) -- How discovery feeds into the grouping and documentation pipeline
 - [Heuristic grouping](./heuristic-grouping.md) -- Deterministic grouping of discovered files by feature/layer
 - [LLM grouping agent](./llm-grouping-agent.md) -- Semantic grouping using LLM analysis of discovered files
-- [Integration reference](./integrations.md) -- Detailed fast-glob and Node.js fs operational guidance
+- [Integration reference](./integration-reference.md) -- Detailed fast-glob and Node.js fs operational guidance
 - [Shared types](./shared-types.md) -- `FileInfo` interface produced by this module
 - [Exploration & Documentation](../exploration-and-documentation/overview.md) -- Downstream pipeline that consumes `FileInfo[]` and `FileGroup[]`
 - [Terminal UI & Progress](../terminal-ui-and-progress/overview.md) -- Dashboard that displays discovery statistics

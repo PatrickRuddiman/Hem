@@ -499,7 +499,21 @@ const PIPELINE_PHASES: PhaseInfo[] = [
       const active = s.explorationStatuses.filter(
         (g) => g.status === "generating",
       ).length;
-      const base = `Exploring: ${completed}/${total} groups complete`;
+      const hasSubAgents = s.explorationStatuses.some(
+        (g) => g.subAgentProgress && g.subAgentProgress.total > 1,
+      );
+      let base = `Exploring: ${completed}/${total} groups complete`;
+      if (hasSubAgents) {
+        let totalAgents = 0;
+        let completedAgents = 0;
+        for (const g of s.explorationStatuses) {
+          if (g.subAgentProgress) {
+            totalAgents += g.subAgentProgress.total;
+            completedAgents += g.subAgentProgress.completed;
+          }
+        }
+        base += `, ${completedAgents}/${totalAgents} agents`;
+      }
       if (failed > 0) return `${base} (${failed} failed)`;
       if (active > 0) return `${base} (${active} active)`;
       return base;
@@ -512,7 +526,21 @@ const PIPELINE_PHASES: PhaseInfo[] = [
       const activeCount = s.groupStatuses.filter(
         (g) => g.status === "generating",
       ).length;
-      const base = `${s.completedSessions}/${s.totalPages} complete`;
+      const hasSubAgents = s.groupStatuses.some(
+        (g) => g.subAgentProgress && g.subAgentProgress.total > 1,
+      );
+      let base = `${s.completedSessions}/${s.totalPages} complete`;
+      if (hasSubAgents) {
+        let totalAgents = 0;
+        let completedAgents = 0;
+        for (const g of s.groupStatuses) {
+          if (g.subAgentProgress) {
+            totalAgents += g.subAgentProgress.total;
+            completedAgents += g.subAgentProgress.completed;
+          }
+        }
+        base += `, ${completedAgents}/${totalAgents} agents`;
+      }
       return activeCount > 0 ? `${base} (${activeCount} active)` : base;
     },
   },
@@ -557,17 +585,20 @@ function phaseIndex(phase: ProgressState["phase"]): number {
 export interface HeaderProps {
   /** Display label for the active model. */
   modelLabel: string;
+  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  providerLabel: string;
 }
 
 /**
  * Header component.
  */
-export function Header({ modelLabel }: HeaderProps): React.ReactElement {
+export function Header({ modelLabel, providerLabel }: HeaderProps): React.ReactElement {
   return (
     <Box marginBottom={1}>
-      <Text bold>
-        Hem v1.0.0 {"\u00B7"} {modelLabel}
-      </Text>
+      <Text bold>Hem v1.0.0</Text>
+      <Text> {"\u00B7"} </Text>
+      <Text bold>{providerLabel}</Text>
+      <Text dimColor> / {modelLabel}</Text>
     </Box>
   );
 }
@@ -638,7 +669,11 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
             {" "}
             <Text>{group.groupId}</Text>
             {"  "}
-            <Text dimColor>Generating...</Text>
+            <Text dimColor>
+              {group.subAgentProgress && group.subAgentProgress.total > 1
+                ? `Generating... (${group.subAgentProgress.completed}/${group.subAgentProgress.total} agents)`
+                : "Generating..."}
+            </Text>
           </Text>
         </Box>
       );
@@ -650,20 +685,32 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
             {" "}
             <Text>{group.groupId}</Text>
             {"  "}
-            <Text dimColor>{group.label}</Text>
+            <Text dimColor>
+              {group.label}
+              {group.subAgentProgress && group.subAgentProgress.total > 1
+                ? ` (${group.subAgentProgress.total} agents)`
+                : ""}
+            </Text>
           </Text>
         </Box>
       );
     case "failed":
       return (
-        <Box marginLeft={2}>
-          <Text>
-            <Text color="red">{"\u2717"}</Text>
-            {" "}
-            <Text>{group.groupId}</Text>
-            {"  "}
-            <Text color="red">Failed</Text>
-          </Text>
+        <Box flexDirection="column">
+          <Box marginLeft={2}>
+            <Text>
+              <Text color="red">{"\u2717"}</Text>
+              {" "}
+              <Text>{group.groupId}</Text>
+              {"  "}
+              <Text color="red">Failed</Text>
+            </Text>
+          </Box>
+          {group.error && (
+            <Box marginLeft={4}>
+              <Text dimColor>{group.error}</Text>
+            </Box>
+          )}
         </Box>
       );
     case "queued":
@@ -675,7 +722,11 @@ export function GroupRow({ group }: GroupRowProps): React.ReactElement {
             {" "}
             <Text dimColor>{group.groupId}</Text>
             {"  "}
-            <Text dimColor>Queued</Text>
+            <Text dimColor>
+              {group.subAgentProgress && group.subAgentProgress.total > 1
+                ? `Queued (${group.subAgentProgress.total} agents)`
+                : "Queued"}
+            </Text>
           </Text>
         </Box>
       );
@@ -696,8 +747,28 @@ export interface ExplorationDashboardProps {
 export function ExplorationDashboard({
   explorationStatuses,
 }: ExplorationDashboardProps): React.ReactElement {
+  const hasSubAgents = explorationStatuses.some(
+    (g) => g.subAgentProgress && g.subAgentProgress.total > 1,
+  );
+  let subAgentSummary: string | undefined;
+  if (hasSubAgents) {
+    let totalAgents = 0;
+    let completedAgents = 0;
+    for (const g of explorationStatuses) {
+      if (g.subAgentProgress) {
+        totalAgents += g.subAgentProgress.total;
+        completedAgents += g.subAgentProgress.completed;
+      }
+    }
+    subAgentSummary = `${completedAgents}/${totalAgents} sub-agents complete`;
+  }
   return (
     <Box flexDirection="column" marginTop={1}>
+      {subAgentSummary && (
+        <Box marginLeft={2}>
+          <Text dimColor>{subAgentSummary}</Text>
+        </Box>
+      )}
       {explorationStatuses.map((group) => (
         <GroupRow key={group.groupId} group={group} />
       ))}
@@ -725,8 +796,28 @@ export function GenerationDashboard({
   completedSessions,
   totalPages,
 }: GenerationDashboardProps): React.ReactElement {
+  const hasSubAgents = groupStatuses.some(
+    (g) => g.subAgentProgress && g.subAgentProgress.total > 1,
+  );
+  let subAgentSummary: string | undefined;
+  if (hasSubAgents) {
+    let totalAgents = 0;
+    let completedAgents = 0;
+    for (const g of groupStatuses) {
+      if (g.subAgentProgress) {
+        totalAgents += g.subAgentProgress.total;
+        completedAgents += g.subAgentProgress.completed;
+      }
+    }
+    subAgentSummary = `${completedAgents}/${totalAgents} sub-agents complete`;
+  }
   return (
     <Box flexDirection="column" marginTop={1}>
+      {subAgentSummary && (
+        <Box marginLeft={2}>
+          <Text dimColor>{subAgentSummary}</Text>
+        </Box>
+      )}
       {groupStatuses.map((group) => (
         <GroupRow key={group.groupId} group={group} />
       ))}
@@ -836,7 +927,7 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
 
   return (
     <Box flexDirection="column">
-      <Header modelLabel={state.modelLabel} />
+      <Header modelLabel={state.modelLabel} providerLabel={state.providerLabel} />
 
       {PIPELINE_PHASES.map((phase) => {
         const idx = phaseIndex(phase.key);
@@ -854,6 +945,17 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
           status = "pending";
         }
 
+        // Override exploration phase status based on the explicit completion flag
+        // rather than phase-index comparison, because the streaming pipeline may
+        // advance to "generation" while exploration is still running.
+        if (phase.key === "exploration") {
+          if (state.explorationComplete) {
+            status = "done";
+          } else if (state.explorationStatuses.length > 0) {
+            status = "active";
+          }
+        }
+
         return (
           <PhaseRow
             key={phase.key}
@@ -864,7 +966,7 @@ export function App({ initialState, onStateRef }: AppProps): React.ReactElement 
         );
       })}
 
-      {state.phase === "exploration" && state.explorationStatuses.length > 0 && (
+      {!state.explorationComplete && state.explorationStatuses.length > 0 && (
         <ExplorationDashboard
           explorationStatuses={state.explorationStatuses}
         />
@@ -913,6 +1015,7 @@ export class LogDashboard {
     this.state = { ...initialState };
     this.log = log;
     this.verbose = verbose;
+    this.log(`[info] Provider: ${this.state.providerLabel}, Model: ${this.state.modelLabel}`);
   }
 
   updateState(partial: Partial<ProgressState>): void {
@@ -990,7 +1093,11 @@ export class LogDashboard {
         group.status === "generating" &&
         !this.loggedGroupStarts.has(group.groupId)
       ) {
-        this.log(`[generation] Starting ${group.label}...`);
+        const agentInfo =
+          group.subAgentProgress && group.subAgentProgress.total > 1
+            ? ` (${group.subAgentProgress.total} agents)`
+            : "";
+        this.log(`[generation] Starting ${group.label}...${agentInfo}`);
         this.loggedGroupStarts.add(group.groupId);
       }
 
@@ -998,7 +1105,11 @@ export class LogDashboard {
         group.status === "completed" &&
         !this.loggedGroupCompletions.has(group.groupId)
       ) {
-        this.log(`[generation] Completed ${group.label}`);
+        const agentInfo =
+          group.subAgentProgress && group.subAgentProgress.total > 1
+            ? ` (${group.subAgentProgress.completed}/${group.subAgentProgress.total} agents)`
+            : "";
+        this.log(`[generation] Completed ${group.label}${agentInfo}`);
         this.loggedGroupCompletions.add(group.groupId);
       }
 
@@ -1006,7 +1117,11 @@ export class LogDashboard {
         group.status === "failed" &&
         !this.loggedGroupCompletions.has(group.groupId)
       ) {
-        this.log(`[generation] Failed ${group.label}`);
+        const agentInfo =
+          group.subAgentProgress && group.subAgentProgress.total > 1
+            ? ` (${group.subAgentProgress.completed}/${group.subAgentProgress.total} agents)`
+            : "";
+        this.log(`[generation] Failed ${group.label}${agentInfo}`);
         this.loggedGroupCompletions.add(group.groupId);
       }
     }
@@ -1018,7 +1133,11 @@ export class LogDashboard {
         group.status === "generating" &&
         !this.loggedExplorationStarts.has(group.groupId)
       ) {
-        this.log(`[exploration] Starting ${group.label}...`);
+        const agentInfo =
+          group.subAgentProgress && group.subAgentProgress.total > 1
+            ? ` (${group.subAgentProgress.total} agents)`
+            : "";
+        this.log(`[exploration] Starting ${group.label}...${agentInfo}`);
         this.loggedExplorationStarts.add(group.groupId);
       }
 
@@ -1026,7 +1145,11 @@ export class LogDashboard {
         group.status === "completed" &&
         !this.loggedExplorationCompletions.has(group.groupId)
       ) {
-        this.log(`[exploration] Completed ${group.label}`);
+        const agentInfo =
+          group.subAgentProgress && group.subAgentProgress.total > 1
+            ? ` (${group.subAgentProgress.completed}/${group.subAgentProgress.total} agents)`
+            : "";
+        this.log(`[exploration] Completed ${group.label}${agentInfo}`);
         this.loggedExplorationCompletions.add(group.groupId);
       }
 
@@ -1034,7 +1157,15 @@ export class LogDashboard {
         group.status === "failed" &&
         !this.loggedExplorationCompletions.has(group.groupId)
       ) {
-        this.log(`[exploration] Failed ${group.label}`);
+        const agentInfo =
+          group.subAgentProgress && group.subAgentProgress.total > 1
+            ? ` (${group.subAgentProgress.completed}/${group.subAgentProgress.total} agents)`
+            : "";
+        this.log(
+          group.error
+            ? `[exploration] Failed ${group.label}${agentInfo}: ${group.error}`
+            : `[exploration] Failed ${group.label}${agentInfo}`,
+        );
         this.loggedExplorationCompletions.add(group.groupId);
       }
     }

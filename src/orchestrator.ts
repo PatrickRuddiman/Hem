@@ -32,12 +32,16 @@ import type {
   ProgressState,
   GroupStatus,
   ExplorationFindings,
+  CodeQuestion,
+  IntegrationDiscovery,
+  ComplexitySignal,
+  StyleGuideReference,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { AuthExpiredError } from "./auth.js";
-import { findFreePort, trackServer, untrackServer } from "./server-utils.js";
+import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 
 // ── Permission Constants ────────────────────────────────────────────────
@@ -74,6 +78,194 @@ export const ORG_AGENT_BASH = {
   ...READ_ONLY_BASH,
   "rm *": "allow",
 } as const;
+
+// ── Multi-Agent Exploration Constants ────────────────────────────────
+
+/**
+ * Total file count threshold above which multi-agent exploration is activated.
+ * Below this threshold, the existing 1-agent-per-group behavior is used.
+ */
+export const LARGE_PROJECT_THRESHOLD = 200;
+
+/**
+ * Hard ceiling on exploration sub-agents per group.
+ * Actual count is computed by `computeAgentsPerGroup()`.
+ */
+export const MAX_EXPLORATION_AGENTS_PER_GROUP = 8;
+
+/**
+ * Minimum files per sub-agent. Prevents creating sub-agents for trivially
+ * small partitions.
+ */
+const MIN_FILES_PER_AGENT = 3;
+
+/**
+ * Compute the number of sub-agents to use per exploration group based on
+ * total file count. Returns 1 (no splitting) when below the threshold.
+ *
+ * Scaling: starts at 4 agents at the threshold, grows to MAX at 2x the threshold.
+ */
+export function computeAgentsPerGroup(totalFiles: number): number {
+  if (totalFiles < LARGE_PROJECT_THRESHOLD) return 1;
+
+  const ratio = totalFiles / LARGE_PROJECT_THRESHOLD;
+  // Scale from 4 to MAX_EXPLORATION_AGENTS_PER_GROUP as ratio goes from 1 to 2+
+  const agents = Math.min(
+    MAX_EXPLORATION_AGENTS_PER_GROUP,
+    Math.max(4, Math.round(4 * ratio)),
+  );
+  return agents;
+}
+
+/**
+ * Partition a group's files into N sub-groups for parallel exploration.
+ * Uses round-robin assignment (files sorted by path for determinism).
+ * Each sub-group is a new `FileGroup` with id `{group.id}:sub-{n}`.
+ *
+ * Returns the original group as a single-element array if agentCount is 1
+ * or the group has fewer files than MIN_FILES_PER_AGENT * agentCount.
+ */
+export function partitionGroupFiles(
+  group: FileGroup,
+  agentCount: number,
+): FileGroup[] {
+  if (agentCount <= 1 || group.files.length < MIN_FILES_PER_AGENT * 2) {
+    return [group];
+  }
+
+  const effectiveAgents = Math.min(
+    agentCount,
+    Math.floor(group.files.length / MIN_FILES_PER_AGENT),
+  );
+
+  if (effectiveAgents <= 1) return [group];
+
+  const sorted = [...group.files].sort((a, b) => a.path.localeCompare(b.path));
+  const subGroups: FileGroup[] = [];
+
+  for (let i = 0; i < effectiveAgents; i++) {
+    subGroups.push({
+      id: `${group.id}:sub-${i + 1}`,
+      label: `${group.label} (part ${i + 1}/${effectiveAgents})`,
+      type: group.type,
+      files: [],
+      directory: group.directory,
+    });
+  }
+
+  for (let i = 0; i < sorted.length; i++) {
+    subGroups[i % effectiveAgents]!.files.push(sorted[i]!);
+  }
+
+  return subGroups;
+}
+
+/**
+ * Merge exploration findings from multiple sub-agents that explored
+ * different partitions of the same group.
+ *
+ * Strategy:
+ *   - `groupId`: use the original group ID (not the sub-agent IDs)
+ *   - `questions`: concatenate, deduplicate by `question` text
+ *   - `integrations`: concatenate, deduplicate by `name`; merge `sourceLocations` and `operationalQuestions` for duplicates
+ *   - `complexitySignals`: concatenate, deduplicate by `description`
+ *   - `crossGroupDependencies`: merge into a Set (unique strings)
+ *   - `styleGuides`: concatenate, deduplicate by `filePath`
+ *   - `summary`: join all summaries with newline separator
+ */
+export function mergeExplorationFindings(
+  groupId: string,
+  findingsArray: ExplorationFindings[],
+): ExplorationFindings {
+  if (findingsArray.length === 0) {
+    return {
+      groupId,
+      questions: [],
+      integrations: [],
+      complexitySignals: [],
+      crossGroupDependencies: [],
+      styleGuides: [],
+      summary: "",
+    };
+  }
+
+  if (findingsArray.length === 1) {
+    return { ...findingsArray[0]!, groupId };
+  }
+
+  // Deduplicate questions by question text
+  const questionMap = new Map<string, CodeQuestion>();
+  for (const f of findingsArray) {
+    for (const q of f.questions) {
+      if (!questionMap.has(q.question)) {
+        questionMap.set(q.question, q);
+      }
+    }
+  }
+
+  // Deduplicate integrations by name, merging sourceLocations + operationalQuestions
+  const integrationMap = new Map<string, IntegrationDiscovery>();
+  for (const f of findingsArray) {
+    for (const integ of f.integrations) {
+      const existing = integrationMap.get(integ.name);
+      if (existing) {
+        const locSet = new Set([...existing.sourceLocations, ...integ.sourceLocations]);
+        const qSet = new Set([...existing.operationalQuestions, ...integ.operationalQuestions]);
+        integrationMap.set(integ.name, {
+          ...existing,
+          sourceLocations: [...locSet],
+          operationalQuestions: [...qSet],
+        });
+      } else {
+        integrationMap.set(integ.name, { ...integ });
+      }
+    }
+  }
+
+  // Deduplicate complexity signals by description
+  const signalMap = new Map<string, ComplexitySignal>();
+  for (const f of findingsArray) {
+    for (const s of f.complexitySignals) {
+      if (!signalMap.has(s.description)) {
+        signalMap.set(s.description, s);
+      }
+    }
+  }
+
+  // Merge cross-group dependencies (unique strings)
+  const depsSet = new Set<string>();
+  for (const f of findingsArray) {
+    for (const dep of f.crossGroupDependencies) {
+      depsSet.add(dep);
+    }
+  }
+
+  // Deduplicate style guides by filePath
+  const guideMap = new Map<string, StyleGuideReference>();
+  for (const f of findingsArray) {
+    for (const g of f.styleGuides) {
+      if (!guideMap.has(g.filePath)) {
+        guideMap.set(g.filePath, g);
+      }
+    }
+  }
+
+  // Combine summaries
+  const summaries = findingsArray
+    .map((f) => f.summary)
+    .filter((s) => s.length > 0);
+  const summary = summaries.join("\n\n");
+
+  return {
+    groupId,
+    questions: [...questionMap.values()],
+    integrations: [...integrationMap.values()],
+    complexitySignals: [...signalMap.values()],
+    crossGroupDependencies: [...depsSet],
+    styleGuides: [...guideMap.values()],
+    summary,
+  };
+}
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -164,79 +356,81 @@ export async function createOrchestrator(
   const broadcastMcpPath = join(thisDir, "broadcast-mcp.js");
 
   try {
-    const port = await findPort();
-    const { client, server } = await factory({
-      port,
-      config: {
-        ...(modelString != null && { model: modelString }),
-        /*
-         * Register the broadcast MCP server for inter-agent communication.
-         * Org workers call the `broadcast` tool to relay messages to peers.
-         * The orchestrator intercepts these calls via SSE and routes them.
-         */
-        mcp: {
-          "hem-broadcast": {
-            type: "local" as const,
-            command: ["node", broadcastMcpPath],
-            enabled: true,
-          },
-        },
-        /*
-         * Safety: Global baseline denies all permissions. Per-agent overrides
-         * (below) grant narrowly-scoped access. Any agent name not listed
-         * here inherits the deny-all baseline.
-         */
-        permission: {
-          edit: "deny",
-          bash: "deny",
-          webfetch: "deny",
-        },
-        /*
-         * Per-agent permission overrides.
-         *
-         * Writing agents (doc, arch, xref):
-         *   - edit: "allow" — agents write documentation files directly
-         *   - external_directory: scoped to destination directory only
-         *   - bash: READ_ONLY_BASH — can inspect source files
-         *   - webfetch: "allow" — can fetch external documentation
-         *
-         * Organization agent (org):
-         *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
-         *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
-         *
-         * Read-only agents (explore, group):
-         *   - edit: "deny" — cannot write files
-         *   - bash: READ_ONLY_BASH or "deny"
-         */
-        agent: {
-          "hem-explore": {
-            permission: {
-              edit: "deny",
-              bash: READ_ONLY_BASH,
-              webfetch: "allow",
+    const { client, server } = await startWithRetry(async () => {
+      const port = await findPort();
+      return factory({
+        port,
+        config: {
+          ...(modelString != null && { model: modelString }),
+          /*
+           * Register the broadcast MCP server for inter-agent communication.
+           * Org workers call the `broadcast` tool to relay messages to peers.
+           * The orchestrator intercepts these calls via SSE and routes them.
+           */
+          mcp: {
+            "hem-broadcast": {
+              type: "local" as const,
+              command: ["node", broadcastMcpPath],
+              enabled: true,
             },
           },
-          "hem-doc": {
-            permission: writingAgentPermission,
+          /*
+           * Safety: Global baseline denies all permissions. Per-agent overrides
+           * (below) grant narrowly-scoped access. Any agent name not listed
+           * here inherits the deny-all baseline.
+           */
+          permission: {
+            edit: "deny",
+            bash: "deny",
+            webfetch: "deny",
           },
-          "hem-arch": {
-            permission: writingAgentPermission,
-          },
-          "hem-org": {
-            permission: orgAgentPermission,
-          },
-          "hem-xref": {
-            permission: writingAgentPermission,
-          },
-          "hem-group": {
-            permission: {
-              edit: "deny",
-              bash: READ_ONLY_BASH,
-              webfetch: "deny",
+          /*
+           * Per-agent permission overrides.
+           *
+           * Writing agents (doc, arch, xref):
+           *   - edit: "allow" — agents write documentation files directly
+           *   - external_directory: scoped to destination directory only
+           *   - bash: READ_ONLY_BASH — can inspect source files
+           *   - webfetch: "allow" — can fetch external documentation
+           *
+           * Organization agent (org):
+           *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
+           *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
+           *
+           * Read-only agents (explore, group):
+           *   - edit: "deny" — cannot write files
+           *   - bash: READ_ONLY_BASH or "deny"
+           */
+          agent: {
+            "hem-explore": {
+              permission: {
+                edit: "deny",
+                bash: READ_ONLY_BASH,
+                webfetch: "allow",
+              },
+            },
+            "hem-doc": {
+              permission: writingAgentPermission,
+            },
+            "hem-arch": {
+              permission: writingAgentPermission,
+            },
+            "hem-org": {
+              permission: orgAgentPermission,
+            },
+            "hem-xref": {
+              permission: writingAgentPermission,
+            },
+            "hem-group": {
+              permission: {
+                edit: "deny",
+                bash: READ_ONLY_BASH,
+                webfetch: "deny",
+              },
             },
           },
         },
-      },
+      });
     });
 
     trackServer(() => server.close());
@@ -548,11 +742,21 @@ export async function runExploration(
     files: group.files.map((f) => f.path),
   }));
 
+  // Compute total file count to determine if multi-agent exploration is needed
+  const totalFiles = groups.reduce((sum, g) => sum + g.files.length, 0);
+  const agentsPerGroup = computeAgentsPerGroup(totalFiles);
+  const isMultiAgent = agentsPerGroup > 1;
+
+  if (verbose && isMultiAgent) {
+    verbose(`[orchestrator] Large project detected: ${totalFiles} files → ${agentsPerGroup} agents per group`);
+  }
+
   // Initialize per-group exploration status for the dashboard
   const explorationStatuses: GroupStatus[] = groups.map((group) => ({
     groupId: group.id,
     label: group.label,
     status: "queued" as const,
+    ...(isMultiAgent ? { subAgentProgress: { completed: 0, total: 0 } } : {}),
   }));
 
   onProgress({
@@ -562,54 +766,294 @@ export async function runExploration(
 
   const limit = pLimit(effectiveConcurrency);
 
-  const results = await Promise.allSettled(
-    groups.map((group, i) =>
-      limit(async (): Promise<ExplorationFindings> => {
-        explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
-        onProgress({
-          explorationStatuses: [...explorationStatuses],
-        });
-
-        try {
-          const findings = await explorationAgent.run(
-            group,
-            sourceRoot,
-            allGroups,
-            verbose,
-          );
-
-          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
+  // ── Single-agent path (existing behavior, totalFiles < threshold) ──
+  if (!isMultiAgent) {
+    const results = await Promise.allSettled(
+      groups.map((group, i) =>
+        limit(async (): Promise<ExplorationFindings> => {
+          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
           onProgress({
             explorationStatuses: [...explorationStatuses],
           });
 
-          onGroupComplete?.(group.id, findings);
+          try {
+            const findings = await explorationAgent.run(
+              group,
+              sourceRoot,
+              allGroups,
+              verbose,
+            );
 
-          return findings;
-        } catch (error: unknown) {
-          if (error instanceof AuthExpiredError) {
-            throw error;
+            explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
+            onProgress({
+              explorationStatuses: [...explorationStatuses],
+            });
+
+            onGroupComplete?.(group.id, findings);
+
+            return findings;
+          } catch (firstError: unknown) {
+            if (firstError instanceof AuthExpiredError) {
+              throw firstError;
+            }
+
+            const firstMessage =
+              firstError instanceof Error ? firstError.message : String(firstError);
+
+            if (verbose) {
+              verbose(`[orchestrator] Exploration failed for "${group.id}": ${firstMessage}`);
+              verbose(`[orchestrator] Retrying exploration for "${group.id}" (attempt 2)...`);
+            }
+
+            // First attempt failed — retry once
+            explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
+            onProgress({
+              explorationStatuses: [...explorationStatuses],
+            });
+
+            try {
+              const findings = await explorationAgent.run(
+                group,
+                sourceRoot,
+                allGroups,
+                verbose,
+              );
+
+              explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
+              onProgress({
+                explorationStatuses: [...explorationStatuses],
+              });
+
+              onGroupComplete?.(group.id, findings);
+
+              return findings;
+            } catch (retryError: unknown) {
+              if (retryError instanceof AuthExpiredError) {
+                throw retryError;
+              }
+
+              const retryMessage =
+                retryError instanceof Error ? retryError.message : String(retryError);
+
+              if (verbose) {
+                verbose(`[orchestrator] Exploration retry failed for "${group.id}": ${retryMessage}`);
+              }
+
+              explorationStatuses[i] = {
+                ...explorationStatuses[i]!,
+                status: "failed",
+                error: retryMessage,
+              };
+              onProgress({
+                explorationStatuses: [...explorationStatuses],
+              });
+
+              throw retryError;
+            }
           }
+        }),
+      ),
+    );
 
-          const message =
-            error instanceof Error ? error.message : String(error);
+    // Check for AuthExpiredError in settled results
+    for (const result of results) {
+      if (
+        result.status === "rejected" &&
+        result.reason instanceof AuthExpiredError
+      ) {
+        throw result.reason;
+      }
+    }
 
-          if (verbose) {
-            verbose(`[orchestrator] Exploration failed for "${group.id}": ${message}`);
-          }
+    // Collect successful findings, log warnings for failures
+    const allFindings: ExplorationFindings[] = [];
+    const warnings: string[] = [];
 
-          explorationStatuses[i] = { ...explorationStatuses[i]!, status: "failed" };
-          onProgress({
-            explorationStatuses: [...explorationStatuses],
-          });
+    for (let i = 0; i < results.length; i++) {
+      const result = results[i]!;
+      if (result.status === "fulfilled") {
+        allFindings.push(result.value);
+      } else {
+        const groupId = groups[i]!.id;
+        const errorMsg =
+          result.reason instanceof Error
+            ? result.reason.message
+            : String(result.reason);
+        warnings.push(
+          `Exploration failed for "${groupId}": ${errorMsg}`,
+        );
+      }
+    }
 
-          throw error;
+    if (warnings.length > 0) {
+      onProgress({ warnings });
+      if (verbose) {
+        for (const warning of warnings) {
+          verbose(`[orchestrator] WARNING: ${warning}`);
         }
-      }),
-    ),
+      }
+    }
+
+    if (verbose) {
+      verbose(
+        `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored successfully`,
+      );
+    }
+
+    onProgress({ explorationComplete: true });
+
+    return allFindings;
+  }
+
+  // ── Multi-agent path (totalFiles >= threshold) ─────────────────────
+
+  if (verbose) {
+    verbose(`[orchestrator] Multi-agent exploration: ${groups.length} groups × up to ${agentsPerGroup} agents`);
+  }
+
+  // For each group, partition files into sub-groups and run sub-agents.
+  // All sub-agents across all groups share the same p-limit instance.
+  const results = await Promise.allSettled(
+    groups.map((group, i) => {
+      const subGroups = partitionGroupFiles(group, agentsPerGroup);
+      const subAgentCount = subGroups.length;
+
+      // Update status with sub-agent count
+      explorationStatuses[i] = {
+        ...explorationStatuses[i]!,
+        status: "generating",
+        subAgentProgress: { completed: 0, total: subAgentCount },
+      };
+      onProgress({
+        explorationStatuses: [...explorationStatuses],
+      });
+
+      if (verbose) {
+        verbose(
+          `[orchestrator] Group "${group.id}": ${group.files.length} files → ${subAgentCount} sub-agent(s)`,
+        );
+      }
+
+      // Run all sub-agents for this group, each through p-limit
+      return (async (): Promise<ExplorationFindings> => {
+        let subAgentsCompleted = 0;
+
+        /**
+         * Run a single sub-agent with retry logic.
+         * Returns the findings on success, or throws on double failure.
+         */
+        const runSubAgent = async (subGroup: FileGroup): Promise<ExplorationFindings> => {
+          try {
+            return await explorationAgent.run(subGroup, sourceRoot, allGroups, verbose);
+          } catch (firstError: unknown) {
+            if (firstError instanceof AuthExpiredError) throw firstError;
+
+            const firstMessage =
+              firstError instanceof Error ? firstError.message : String(firstError);
+            if (verbose) {
+              verbose(`[orchestrator] Sub-agent failed for "${subGroup.id}": ${firstMessage}`);
+              verbose(`[orchestrator] Retrying sub-agent "${subGroup.id}" (attempt 2)...`);
+            }
+
+            try {
+              return await explorationAgent.run(subGroup, sourceRoot, allGroups, verbose);
+            } catch (retryError: unknown) {
+              if (retryError instanceof AuthExpiredError) throw retryError;
+
+              const retryMessage =
+                retryError instanceof Error ? retryError.message : String(retryError);
+              if (verbose) {
+                verbose(`[orchestrator] Sub-agent retry failed for "${subGroup.id}": ${retryMessage}`);
+              }
+              throw retryError;
+            }
+          }
+        };
+
+        const subResults = await Promise.allSettled(
+          subGroups.map((subGroup) =>
+            limit(async () => {
+              const findings = await runSubAgent(subGroup);
+              subAgentsCompleted++;
+              explorationStatuses[i] = {
+                ...explorationStatuses[i]!,
+                subAgentProgress: { completed: subAgentsCompleted, total: subAgentCount },
+              };
+              onProgress({
+                explorationStatuses: [...explorationStatuses],
+              });
+              return findings;
+            }),
+          ),
+        );
+
+        // Check for AuthExpiredError in sub-results
+        for (const sub of subResults) {
+          if (sub.status === "rejected" && sub.reason instanceof AuthExpiredError) {
+            throw sub.reason;
+          }
+        }
+
+        // Collect successful sub-findings
+        const successfulFindings: ExplorationFindings[] = [];
+        const subWarnings: string[] = [];
+
+        for (let j = 0; j < subResults.length; j++) {
+          const sub = subResults[j]!;
+          if (sub.status === "fulfilled") {
+            successfulFindings.push(sub.value);
+          } else {
+            const subGroupId = subGroups[j]!.id;
+            const errorMsg =
+              sub.reason instanceof Error ? sub.reason.message : String(sub.reason);
+            subWarnings.push(`Sub-agent failed for "${subGroupId}": ${errorMsg}`);
+          }
+        }
+
+        if (subWarnings.length > 0 && verbose) {
+          for (const w of subWarnings) {
+            verbose(`[orchestrator] WARNING: ${w}`);
+          }
+        }
+
+        // If ALL sub-agents failed, mark the group as failed and throw
+        if (successfulFindings.length === 0) {
+          explorationStatuses[i] = {
+            ...explorationStatuses[i]!,
+            status: "failed",
+            error: `All ${subAgentCount} sub-agents failed`,
+          };
+          onProgress({ explorationStatuses: [...explorationStatuses] });
+          throw new Error(`All ${subAgentCount} sub-agents failed for group "${group.id}"`);
+        }
+
+        // Merge sub-findings into one ExplorationFindings for this group
+        const merged = mergeExplorationFindings(group.id, successfulFindings);
+
+        // Mark group as completed
+        explorationStatuses[i] = {
+          ...explorationStatuses[i]!,
+          status: "completed",
+          subAgentProgress: { completed: subAgentsCompleted, total: subAgentCount },
+        };
+        onProgress({ explorationStatuses: [...explorationStatuses] });
+
+        // Notify streaming pipeline gate
+        onGroupComplete?.(group.id, merged);
+
+        if (verbose) {
+          verbose(
+            `[orchestrator] Group "${group.id}": merged ${successfulFindings.length}/${subAgentCount} sub-findings → ` +
+              `${merged.questions.length} questions, ${merged.integrations.length} integrations`,
+          );
+        }
+
+        return merged;
+      })();
+    }),
   );
 
-  // Check for AuthExpiredError in settled results
+  // Check for AuthExpiredError in group-level results
   for (const result of results) {
     if (
       result.status === "rejected" &&
@@ -653,6 +1097,8 @@ export async function runExploration(
       `[orchestrator] Exploration complete: ${allFindings.length}/${groups.length} groups explored successfully`,
     );
   }
+
+  onProgress({ explorationComplete: true });
 
   return allFindings;
 }
@@ -855,88 +1301,60 @@ export async function generateDocumentation(
 
   const docConcurrency = computeMaxConcurrency(options.concurrency);
 
+  // ── Multi-agent documentation detection ──────────────────────────
+  const totalFiles = groups.reduce((sum, g) => sum + g.files.length, 0);
+  const docAgentsPerGroup = computeAgentsPerGroup(totalFiles);
+  const isMultiAgentDoc = docAgentsPerGroup > 1;
+
   if (verbose) {
-    verbose(`[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}`);
+    verbose(
+      `[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}` +
+        (isMultiAgentDoc ? `, multi-agent=${docAgentsPerGroup} agents/group` : ""),
+    );
   }
 
   const limit = pLimit(docConcurrency);
 
   const results = await Promise.allSettled(
-    groups.map((group, i) =>
-      limit(async (): Promise<GenerationResult> => {
-        // Wait for this group's exploration to finish (or resolve immediately)
-        const groupFindings = await groupGatePromises.get(group.id);
+    groups.map((group, i) => {
+      if (!isMultiAgentDoc) {
+        // ── Single-agent path (existing behavior) ──────────────────
+        return limit(async (): Promise<GenerationResult> => {
+          // Wait for this group's exploration to finish (or resolve immediately)
+          const groupFindings = await groupGatePromises.get(group.id);
 
-        const session = sessions[i]!;
+          const session = sessions[i]!;
 
-        session.status = "active";
-        session.startedAt = Date.now();
-        groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
+          session.status = "active";
+          session.startedAt = Date.now();
+          groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
 
-        onProgress({
-          groupStatuses: [...groupStatuses],
-        });
+          onProgress({
+            groupStatuses: [...groupStatuses],
+          });
 
-        // Build per-group context with accumulated findings at this point
-        // Filter existing docs to the most relevant subset for this group
-        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
-          existingDocs,
-          group,
-          groupFindings,
-        );
-
-        const groupContext: GenerationContext = {
-          projectName,
-          sourceRoot: resolve(options.source),
-          destinationPath,
-          allGroups: groups.map((g) => ({
-            id: g.id,
-            label: g.label,
-            files: g.files.map((f) => f.path),
-          })),
-          explorationFindings: [...allFindings],
-          existingDocs: relevantDocs,
-          mentionedDocPaths: mentionedPaths,
-          groupFindings,
-        };
-
-        try {
-          const result = await runDocAgent(
-            agent,
+          // Build per-group context with accumulated findings at this point
+          // Filter existing docs to the most relevant subset for this group
+          const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+            existingDocs,
             group,
-            groupContext,
-            verbose,
+            groupFindings,
           );
 
-          session.status = "completed";
-          session.completedAt = Date.now();
-          completedSessions++;
-
-          groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
-
-          onProgress({
-            groupStatuses: [...groupStatuses],
-            completedSessions,
-            failedSessions,
-          });
-
-          return result;
-        } catch (firstError: unknown) {
-          if (firstError instanceof AuthExpiredError) {
-            throw firstError;
-          }
-
-          // First attempt failed — retry once
-          session.status = "retrying";
-          session.retryCount = 1;
-          if (verbose) {
-            verbose(`[orchestrator] Retrying "${group.id}" (attempt 2)...`);
-          }
-
-          groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
-          onProgress({
-            groupStatuses: [...groupStatuses],
-          });
+          const groupContext: GenerationContext = {
+            projectName,
+            sourceRoot: resolve(options.source),
+            destinationPath,
+            allGroups: groups.map((g) => ({
+              id: g.id,
+              label: g.label,
+              files: g.files.map((f) => f.path),
+            })),
+            explorationFindings: [...allFindings],
+            existingDocs: relevantDocs,
+            mentionedDocPaths: mentionedPaths,
+            groupFindings,
+          };
 
           try {
             const result = await runDocAgent(
@@ -959,34 +1377,256 @@ export async function generateDocumentation(
             });
 
             return result;
-          } catch (retryError: unknown) {
-            const retryMessage =
-              retryError instanceof Error
-                ? retryError.message
-                : String(retryError);
+          } catch (firstError: unknown) {
+            if (firstError instanceof AuthExpiredError) {
+              throw firstError;
+            }
 
-            session.status = "failed";
-            session.completedAt = Date.now();
-            session.error = retryMessage;
-            failedSessions++;
+            // First attempt failed — retry once
+            session.status = "retrying";
+            session.retryCount = 1;
+            if (verbose) {
+              verbose(`[orchestrator] Retrying "${group.id}" (attempt 2)...`);
+            }
 
-            groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
-
+            groupStatuses[i] = { ...groupStatuses[i]!, status: "generating" };
             onProgress({
               groupStatuses: [...groupStatuses],
-              completedSessions,
-              failedSessions,
             });
 
-            return {
-              groupId: group.id,
-              status: "failed",
-              error: retryMessage,
-            };
+            try {
+              const result = await runDocAgent(
+                agent,
+                group,
+                groupContext,
+                verbose,
+              );
+
+              session.status = "completed";
+              session.completedAt = Date.now();
+              completedSessions++;
+
+              groupStatuses[i] = { ...groupStatuses[i]!, status: "completed" };
+
+              onProgress({
+                groupStatuses: [...groupStatuses],
+                completedSessions,
+                failedSessions,
+              });
+
+              return result;
+            } catch (retryError: unknown) {
+              const retryMessage =
+                retryError instanceof Error
+                  ? retryError.message
+                  : String(retryError);
+
+              session.status = "failed";
+              session.completedAt = Date.now();
+              session.error = retryMessage;
+              failedSessions++;
+
+              groupStatuses[i] = { ...groupStatuses[i]!, status: "failed" };
+
+              onProgress({
+                groupStatuses: [...groupStatuses],
+                completedSessions,
+                failedSessions,
+              });
+
+              return {
+                groupId: group.id,
+                status: "failed",
+                error: retryMessage,
+              };
+            }
+          }
+        });
+      }
+
+      // ── Multi-agent path (totalFiles >= LARGE_PROJECT_THRESHOLD) ──
+      const subGroups = partitionGroupFiles(group, docAgentsPerGroup);
+      const subAgentCount = subGroups.length;
+
+      // Update status with sub-agent count
+      groupStatuses[i] = {
+        ...groupStatuses[i]!,
+        status: "generating",
+        subAgentProgress: { completed: 0, total: subAgentCount },
+      };
+
+      if (verbose) {
+        verbose(
+          `[orchestrator] Doc group "${group.id}": ${group.files.length} files → ${subAgentCount} sub-agent(s)`,
+        );
+      }
+
+      return (async (): Promise<GenerationResult> => {
+        // Wait for this group's exploration to finish (or resolve immediately)
+        const groupFindings = await groupGatePromises.get(group.id);
+
+        const session = sessions[i]!;
+        session.status = "active";
+        session.startedAt = Date.now();
+
+        onProgress({
+          groupStatuses: [...groupStatuses],
+        });
+
+        // Build per-group context (shared across all sub-agents for this group)
+        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+          existingDocs,
+          group,
+          groupFindings,
+        );
+
+        const groupContext: GenerationContext = {
+          projectName,
+          sourceRoot: resolve(options.source),
+          destinationPath,
+          allGroups: groups.map((g) => ({
+            id: g.id,
+            label: g.label,
+            files: g.files.map((f) => f.path),
+          })),
+          explorationFindings: [...allFindings],
+          existingDocs: relevantDocs,
+          mentionedDocPaths: mentionedPaths,
+          groupFindings,
+        };
+
+        let subAgentsCompleted = 0;
+
+        /**
+         * Run a single doc sub-agent with retry logic.
+         * Returns the result on success, or throws on double failure.
+         */
+        const runSubDocAgent = async (subGroup: FileGroup): Promise<GenerationResult> => {
+          try {
+            return await runDocAgent(agent, subGroup, groupContext, verbose);
+          } catch (firstError: unknown) {
+            if (firstError instanceof AuthExpiredError) throw firstError;
+
+            if (verbose) {
+              const msg = firstError instanceof Error ? firstError.message : String(firstError);
+              verbose(`[orchestrator] Doc sub-agent failed for "${subGroup.id}": ${msg}`);
+              verbose(`[orchestrator] Retrying doc sub-agent "${subGroup.id}" (attempt 2)...`);
+            }
+
+            try {
+              return await runDocAgent(agent, subGroup, groupContext, verbose);
+            } catch (retryError: unknown) {
+              if (retryError instanceof AuthExpiredError) throw retryError;
+
+              if (verbose) {
+                const msg = retryError instanceof Error ? retryError.message : String(retryError);
+                verbose(`[orchestrator] Doc sub-agent retry failed for "${subGroup.id}": ${msg}`);
+              }
+              throw retryError;
+            }
+          }
+        };
+
+        const subResults = await Promise.allSettled(
+          subGroups.map((subGroup) =>
+            limit(async () => {
+              const result = await runSubDocAgent(subGroup);
+              subAgentsCompleted++;
+              groupStatuses[i] = {
+                ...groupStatuses[i]!,
+                subAgentProgress: { completed: subAgentsCompleted, total: subAgentCount },
+              };
+              onProgress({
+                groupStatuses: [...groupStatuses],
+              });
+              return result;
+            }),
+          ),
+        );
+
+        // Check for AuthExpiredError in sub-results
+        for (const sub of subResults) {
+          if (sub.status === "rejected" && sub.reason instanceof AuthExpiredError) {
+            throw sub.reason;
           }
         }
-      }),
-    ),
+
+        // Collect successful sub-results
+        const successfulResults: GenerationResult[] = [];
+        const subWarnings: string[] = [];
+
+        for (let j = 0; j < subResults.length; j++) {
+          const sub = subResults[j]!;
+          if (sub.status === "fulfilled") {
+            successfulResults.push(sub.value);
+          } else {
+            const subGroupId = subGroups[j]!.id;
+            const errorMsg =
+              sub.reason instanceof Error ? sub.reason.message : String(sub.reason);
+            subWarnings.push(`Doc sub-agent failed for "${subGroupId}": ${errorMsg}`);
+          }
+        }
+
+        if (subWarnings.length > 0 && verbose) {
+          for (const w of subWarnings) {
+            verbose(`[orchestrator] WARNING: ${w}`);
+          }
+        }
+
+        // If ALL sub-agents failed, mark the group as failed
+        if (successfulResults.length === 0) {
+          session.status = "failed";
+          session.completedAt = Date.now();
+          session.error = `All ${subAgentCount} doc sub-agents failed`;
+          failedSessions++;
+
+          groupStatuses[i] = {
+            ...groupStatuses[i]!,
+            status: "failed",
+            error: `All ${subAgentCount} doc sub-agents failed`,
+          };
+          onProgress({
+            groupStatuses: [...groupStatuses],
+            completedSessions,
+            failedSessions,
+          });
+
+          return {
+            groupId: group.id,
+            status: "failed",
+            error: `All ${subAgentCount} doc sub-agents failed`,
+          };
+        }
+
+        // At least one sub-agent succeeded — mark the group as completed
+        session.status = "completed";
+        session.completedAt = Date.now();
+        completedSessions++;
+
+        groupStatuses[i] = {
+          ...groupStatuses[i]!,
+          status: "completed",
+          subAgentProgress: { completed: subAgentsCompleted, total: subAgentCount },
+        };
+        onProgress({
+          groupStatuses: [...groupStatuses],
+          completedSessions,
+          failedSessions,
+        });
+
+        if (verbose) {
+          verbose(
+            `[orchestrator] Doc group "${group.id}": ${successfulResults.length}/${subAgentCount} sub-agents completed`,
+          );
+        }
+
+        return {
+          groupId: group.id,
+          status: "generated",
+          error: undefined,
+        };
+      })();
+    }),
   );
 
   // ── Wait for exploration to fully settle ────────────────────────

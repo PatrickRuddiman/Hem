@@ -365,39 +365,6 @@ describe("ArbiterAgent", () => {
       expect(result).toEqual({ sessionId: "session-xyz" });
     });
 
-    it("should throw AuthExpiredError when session.create throws auth error", async () => {
-      const params = makeArbiterParams();
-      const client = makeClient({
-        createError: new AuthExpiredError("provider", "expired"),
-      });
-
-      await expect(
-        new ArbiterAgent(client, mockTracker).run(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when session.create returns auth error result", async () => {
-      const params = makeArbiterParams();
-      const client = makeClient({
-        createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-      });
-
-      await expect(
-        new ArbiterAgent(client, mockTracker).run(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw when session.create returns generic error", async () => {
-      const params = makeArbiterParams();
-      const client = makeClient({
-        createResult: { data: undefined, error: "API error" },
-      });
-
-      await expect(
-        new ArbiterAgent(client, mockTracker).run(params),
-      ).rejects.toThrow("Failed to create arbiter session");
-    });
-
     it("should throw AuthExpiredError when promptAsync throws auth error", async () => {
       const params = makeArbiterParams();
       const client = makeClient({

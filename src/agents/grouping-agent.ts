@@ -17,7 +17,10 @@ import { readFile } from "node:fs/promises";
 import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileInfo, FileGroup } from "../types.js";
 import { commonDirectory, toKebabCase } from "../grouping.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
+import pLimit from "p-limit";
+import { computeMaxConcurrency } from "../resources.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -30,18 +33,34 @@ export interface GroupingResult {
   rationale: string;
 }
 
+/**
+ * File count threshold: when there are more files than this, use chunked
+ * grouping (split into batches → parallel LLM sessions → merge results).
+ * Below this threshold, the original single-prompt approach is used.
+ */
+export const GROUPING_CHUNK_THRESHOLD = 200;
+
+/**
+ * Target number of files per batch when chunking. Batches are sized to
+ * stay well within LLM context limits (~100 files × 40 lines each ≈ 4000
+ * lines of context, comfortably under typical 128K-200K token windows).
+ */
+export const FILES_PER_CHUNK = 100;
+
 // ── Agent ───────────────────────────────────────────────────────────────
 
 /**
  * An agent that uses an LLM to group source files into cohesive
  * documentation topics.
  */
-export class GroupingAgent {
+export class GroupingAgent extends BaseAgent {
   constructor(
-    private client: SessionClient,
+    client: SessionClient,
     private projectName: string,
-    private tracker: SessionTracker,
-  ) {}
+    tracker: SessionTracker,
+  ) {
+    super(client, tracker);
+  }
 
   /**
    * Run the full grouping pipeline: read → analyze → prompt → parse → map.
@@ -79,7 +98,17 @@ export class GroupingAgent {
         );
       }
 
-      // 3. Build prompt
+      // 2b. Check if we need chunked grouping for large file sets
+      if (fileContents.length > GROUPING_CHUNK_THRESHOLD) {
+        if (verbose) {
+          verbose(
+            `[grouping-agent] File count (${fileContents.length}) exceeds threshold (${GROUPING_CHUNK_THRESHOLD}), using chunked grouping`,
+          );
+        }
+        return this.runChunked(files, fileContents, imports, verbose);
+      }
+
+      // 3. Build prompt (single-prompt path for small file sets)
       const prompt = GroupingAgent.buildPrompt(
         this.projectName,
         fileContents,
@@ -92,36 +121,7 @@ export class GroupingAgent {
       }
 
       // 4. Create session
-      let createResult: Awaited<
-        ReturnType<typeof this.client.session.create>
-      >;
-      try {
-        createResult = await this.client.session.create({
-          body: { title: `Hem: grouping — ${this.projectName}` },
-        });
-      } catch (err: unknown) {
-        if (isAuthExpired(err)) {
-          throw new AuthExpiredError("the configured provider", err);
-        }
-        throw err;
-      }
-
-      if (createResult.error || !createResult.data) {
-        if (isAuthExpired(createResult.error)) {
-          throw new AuthExpiredError(
-            "the configured provider",
-            createResult.error,
-          );
-        }
-        if (verbose) {
-          verbose(
-            `[grouping-agent] Session creation failed: ${String(createResult.error ?? "unknown")}`,
-          );
-        }
-        return null;
-      }
-
-      const sessionId = createResult.data.id;
+      const sessionId = await this.createSession(`Hem: grouping — ${this.projectName}`);
       if (verbose) {
         verbose(`[grouping-agent] Session created: ${sessionId}`);
       }
@@ -198,6 +198,171 @@ export class GroupingAgent {
       }
       return null;
     }
+  }
+
+  /**
+   * Chunked grouping for large file sets.
+   *
+   * Splits files into batches that fit within context limits, runs
+   * multiple grouping sessions in parallel, and merges the results.
+   */
+  private async runChunked(
+    files: FileInfo[],
+    fileContents: Array<{ path: string; content: string; size: number }>,
+    imports: Map<string, string[]>,
+    verbose?: (msg: string) => void,
+  ): Promise<FileGroup[] | null> {
+    // 1. Split files into chunks
+    const chunks = GroupingAgent.splitIntoChunks(fileContents, FILES_PER_CHUNK);
+    if (verbose) {
+      verbose(
+        `[grouping-agent] Split ${fileContents.length} files into ${chunks.length} chunks`,
+      );
+    }
+
+    // 2. Run grouping sessions in parallel, respecting resource limits
+    const concurrency = Math.max(1, computeMaxConcurrency());
+    const limit = pLimit(concurrency);
+    if (verbose) {
+      verbose(
+        `[grouping-agent] Running ${chunks.length} chunk sessions (concurrency: ${concurrency})`,
+      );
+    }
+
+    const chunkResults = await Promise.allSettled(
+      chunks.map((chunk, idx) =>
+        limit(async (): Promise<GroupingResult[]> => {
+          const chunkLabel = `chunk-${idx + 1}/${chunks.length}`;
+          if (verbose) {
+            verbose(
+              `[grouping-agent] Starting ${chunkLabel} (${chunk.length} files)`,
+            );
+          }
+
+          // Build a per-chunk import map (only imports relevant to this chunk's files)
+          const chunkPaths = new Set(chunk.map((f) => f.path));
+          const chunkImports = new Map<string, string[]>();
+          for (const [file, deps] of imports) {
+            if (chunkPaths.has(file)) {
+              chunkImports.set(file, deps);
+            }
+          }
+
+          const prompt = GroupingAgent.buildPrompt(
+            this.projectName,
+            chunk,
+            chunkImports,
+          );
+
+          if (verbose) {
+            verbose(
+              `[grouping-agent] ${chunkLabel} prompt: ${prompt.length.toLocaleString()} chars`,
+            );
+          }
+
+          const sessionId = await this.createSession(
+            `Hem: grouping ${chunkLabel} — ${this.projectName}`,
+          );
+
+          const responseParts = await promptAndWait(
+            this.client,
+            sessionId,
+            [{ type: "text" as const, text: prompt }],
+            {
+              verbose,
+              agent: "hem-group",
+              tracker: this.tracker,
+              label: `grouping ${chunkLabel}`,
+            },
+          );
+
+          const textParts = responseParts.filter(
+            (p): p is { type: "text"; text: string } =>
+              p.type === "text" && typeof p.text === "string",
+          );
+          const response = textParts.map((p) => p.text).join("\n");
+
+          const results = GroupingAgent.parseResponse(response);
+          if (!results) {
+            if (verbose) {
+              verbose(
+                `[grouping-agent] ${chunkLabel} failed to parse JSON`,
+              );
+            }
+            return [];
+          }
+
+          if (verbose) {
+            verbose(
+              `[grouping-agent] ${chunkLabel} produced ${results.length} groups`,
+            );
+          }
+
+          return results;
+        }),
+      ),
+    );
+
+    // 3. Collect successful results, log failures
+    const allResults: GroupingResult[] = [];
+    for (let i = 0; i < chunkResults.length; i++) {
+      const result = chunkResults[i]!;
+      if (result.status === "fulfilled") {
+        allResults.push(...result.value);
+      } else {
+        // Re-throw auth errors
+        if (result.reason instanceof AuthExpiredError) {
+          throw result.reason;
+        }
+        if (verbose) {
+          const msg =
+            result.reason instanceof Error
+              ? result.reason.message
+              : String(result.reason);
+          verbose(
+            `[grouping-agent] chunk-${i + 1}/${chunks.length} failed: ${msg}`,
+          );
+        }
+      }
+    }
+
+    if (allResults.length === 0) {
+      if (verbose) {
+        verbose(`[grouping-agent] All chunks failed or produced no groups`);
+      }
+      return null;
+    }
+
+    // 4. Merge overlapping groups from different chunks
+    const merged = GroupingAgent.mergeGroupingResults(allResults);
+    if (verbose) {
+      verbose(
+        `[grouping-agent] Merged ${allResults.length} groups into ${merged.length} groups`,
+      );
+    }
+
+    // 5. Map to FileGroup[]
+    const filesByPath = new Map(files.map((f) => [f.path, f]));
+    const groups = GroupingAgent.mapToFileGroups(merged, filesByPath);
+
+    if (groups.length === 0) {
+      if (verbose) {
+        verbose(
+          `[grouping-agent] No valid groups after merging and mapping`,
+        );
+      }
+      return null;
+    }
+
+    if (verbose) {
+      for (const g of groups) {
+        verbose(
+          `[grouping-agent] Group "${g.label}" (${g.type}): ${g.files.map((f) => f.path).join(", ")}`,
+        );
+      }
+    }
+
+    return groups;
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -455,6 +620,70 @@ export class GroupingAgent {
     }
 
     return groups;
+  }
+
+  /**
+   * Split file contents into batches of approximately `chunkSize` files.
+   *
+   * Files are split sequentially — no shuffling — so files that are
+   * close in the directory listing stay together, improving the LLM's
+   * ability to detect intra-chunk relationships.
+   */
+  static splitIntoChunks(
+    fileContents: Array<{ path: string; content: string; size: number }>,
+    chunkSize: number,
+  ): Array<Array<{ path: string; content: string; size: number }>> {
+    const chunks: Array<Array<{ path: string; content: string; size: number }>> = [];
+    for (let i = 0; i < fileContents.length; i += chunkSize) {
+      chunks.push(fileContents.slice(i, i + chunkSize));
+    }
+    return chunks;
+  }
+
+  /**
+   * Merge grouping results from multiple chunks.
+   *
+   * Groups from different chunks may overlap — e.g., two chunks may each
+   * produce an "Authentication" group containing different files. This
+   * method merges groups with the same `id` (after kebab-case normalization)
+   * by combining their file lists and deduplicating.
+   *
+   * When groups share the same normalized ID:
+   *   - File lists are unioned (deduplicated).
+   *   - The label and type from the first occurrence are kept.
+   *   - Rationales are concatenated.
+   *
+   * @param results - All `GroupingResult[]` from every chunk (flattened).
+   * @returns Merged array of `GroupingResult`.
+   */
+  static mergeGroupingResults(results: GroupingResult[]): GroupingResult[] {
+    const merged = new Map<string, GroupingResult>();
+
+    for (const result of results) {
+      const normalizedId = toKebabCase(result.id);
+      const existing = merged.get(normalizedId);
+
+      if (existing) {
+        // Merge file lists (deduplicate)
+        const fileSet = new Set([...existing.files, ...result.files]);
+        existing.files = [...fileSet];
+        // Append rationale if different
+        if (!existing.rationale.includes(result.rationale)) {
+          existing.rationale = `${existing.rationale}; ${result.rationale}`;
+        }
+      } else {
+        // First occurrence — clone to avoid mutating input
+        merged.set(normalizedId, {
+          id: result.id,
+          label: result.label,
+          type: result.type,
+          files: [...result.files],
+          rationale: result.rationale,
+        });
+      }
+    }
+
+    return [...merged.values()];
   }
 }
 

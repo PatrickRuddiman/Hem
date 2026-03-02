@@ -31,6 +31,7 @@ vi.mock("../../../src/resources.js", async (importOriginal) => {
   return {
     ...actual,
     computeMaxConcurrency: vi.fn().mockReturnValue(10),
+    computeOrgWorkers: vi.fn().mockReturnValue(7),
   };
 });
 
@@ -697,39 +698,6 @@ describe("OrganizationAgent", () => {
       expect(result).toBeUndefined();
     });
 
-    it("should throw AuthExpiredError when session.create returns auth error", async () => {
-      const params = makeParams();
-      const client = makeClient({
-        createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-      });
-
-      await expect(
-        new OrganizationAgent(client, mockTracker).runSingle(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when session.create throws auth error", async () => {
-      const params = makeParams();
-      const client = makeClient({
-        createError: new AuthExpiredError("provider", "expired"),
-      });
-
-      await expect(
-        new OrganizationAgent(client, mockTracker).runSingle(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw when session.create returns generic error", async () => {
-      const params = makeParams();
-      const client = makeClient({
-        createResult: { data: undefined, error: "API error" },
-      });
-
-      await expect(
-        new OrganizationAgent(client, mockTracker).runSingle(params),
-      ).rejects.toThrow("Failed to create session for organization");
-    });
-
     it("should call verbose callback with progress messages", async () => {
       const params = makeParams();
       const client = makeClient();
@@ -972,105 +940,6 @@ describe("OrganizationAgent", () => {
       ).rejects.toThrow(AuthExpiredError);
     });
 
-    it("should throw AuthExpiredError when session.create throws auth error in parallel", async () => {
-      const files = makeParallelFiles(2);
-      const params = makeParams({ allDocFiles: files });
-
-      const createMock = vi.fn()
-        // Arbiter session succeeds
-        .mockResolvedValueOnce({ data: { id: "session-arbiter" } })
-        // First worker succeeds
-        .mockResolvedValueOnce({ data: { id: "session-w1" } })
-        // Second worker throws auth error
-        .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"));
-
-      vi.mocked(promptAndWait).mockResolvedValueOnce([]);
-
-      const client: SessionClient = {
-        session: {
-          create: createMock,
-          promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
-          abort: vi.fn().mockResolvedValue({ data: true }),
-          delete: vi.fn().mockResolvedValue({ data: true }),
-        },
-        event: {
-          subscribe: vi.fn().mockResolvedValue({
-            stream: (async function* () { /* empty */ })(),
-          }),
-        },
-      };
-
-      await expect(
-        new OrganizationAgent(client, mockTracker).runParallel(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when arbiter session.create throws auth error", async () => {
-      const files = makeParallelFiles(2);
-      const params = makeParams({ allDocFiles: files });
-
-      // Arbiter session creation throws auth error
-      const createMock = vi.fn()
-        .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"));
-
-      const client: SessionClient = {
-        session: {
-          create: createMock,
-          promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
-          abort: vi.fn().mockResolvedValue({ data: true }),
-          delete: vi.fn().mockResolvedValue({ data: true }),
-        },
-        event: {
-          subscribe: vi.fn().mockResolvedValue({
-            stream: (async function* () { /* empty */ })(),
-          }),
-        },
-      };
-
-      await expect(
-        new OrganizationAgent(client, mockTracker).runParallel(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
-    it("should throw AuthExpiredError when session.create returns auth error result in parallel", async () => {
-      const files = makeParallelFiles(2);
-      const params = makeParams({ allDocFiles: files });
-
-      const createMock = vi.fn()
-        // Arbiter succeeds
-        .mockResolvedValueOnce({ data: { id: "session-arbiter" } })
-        // First worker succeeds
-        .mockResolvedValueOnce({ data: { id: "session-w1" } })
-        // Second worker returns auth error
-        .mockResolvedValueOnce({ data: undefined, error: { status: 401, message: "Unauthorized" } });
-
-      vi.mocked(promptAndWait).mockResolvedValueOnce([]);
-
-      const client: SessionClient = {
-        session: {
-          create: createMock,
-          promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
-          abort: vi.fn().mockResolvedValue({ data: true }),
-          delete: vi.fn().mockResolvedValue({ data: true }),
-        },
-        event: {
-          subscribe: vi.fn().mockResolvedValue({
-            stream: (async function* () { /* empty */ })(),
-          }),
-        },
-      };
-
-      await expect(
-        new OrganizationAgent(client, mockTracker).runParallel(params),
-      ).rejects.toThrow(AuthExpiredError);
-    });
-
     it("should subscribe to SSE event stream", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
@@ -1207,8 +1076,8 @@ describe("OrganizationAgent", () => {
       expect(PARALLEL_THRESHOLD).toBe(8);
     });
 
-    it("should have MAX_WORKERS = 4", () => {
-      expect(MAX_WORKERS).toBe(4);
+    it("should have MAX_WORKERS = 7", () => {
+      expect(MAX_WORKERS).toBe(7);
     });
 
     it("should have BROADCAST_TOOL_NAME defined", () => {

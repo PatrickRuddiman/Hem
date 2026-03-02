@@ -2,14 +2,14 @@
  * Resource-aware concurrency limits.
  *
  * OpenCode runs as a single server process with multiple sessions sharing
- * memory (~512 MB per session). Sessions are CPU-intensive.
+ * memory (~500 MB per session). Sessions are CPU-intensive.
  * This module inspects system resources at runtime to compute a safe upper
  * bound on the number of concurrent sessions Hem should run.
  *
  * Rules:
- *   - Memory: 1 session per 512 MB of **free** system memory.
- *   - CPU:    1 session per 2 CPU cores.
- *   - Effective limit: `min(memoryLimit, cpuLimit)`, at least 1.
+ *   - Memory: 1 session per 500 MB of **free** system memory.
+ *   - CPU:    1 session per CPU core.
+ *   - Effective limit: `min(cpuCount, floor(freeMem_MB / 500))`, at least 1.
  *
  * The user's `--concurrency` flag (if provided) is clamped to this ceiling.
  */
@@ -17,10 +17,26 @@
 import { freemem, cpus } from "node:os";
 
 /** Bytes of free memory required per concurrent session. */
-const BYTES_PER_SESSION = 512 * 1024 * 1024; // 512 MB
+const BYTES_PER_SESSION = 500 * 1024 * 1024; // 500 MB
 
 /** CPU cores required per concurrent session. */
-const CORES_PER_SESSION = 2;
+const CORES_PER_SESSION = 1;
+
+// ── Large-project scaling ───────────────────────────────────────────────
+
+/**
+ * File count above which Hem activates multi-agent scaling.
+ *
+ * When a project has more files than this threshold, exploration and
+ * documentation phases distribute work across multiple agents per group.
+ */
+export const LARGE_PROJECT_THRESHOLD = 200;
+
+/** Minimum agents per group when multi-agent scaling is active. */
+const MIN_AGENTS_PER_GROUP = 4;
+
+/** Maximum agents per group when multi-agent scaling is active. */
+const MAX_AGENTS_PER_GROUP = 8;
 
 /**
  * Compute the maximum safe concurrency based on system resources.
@@ -64,4 +80,95 @@ export function describeResourceLimits(userRequested?: number): string {
   }
 
   return parts.join(", ");
+}
+
+// ── Multi-agent scaling ─────────────────────────────────────────────────
+
+/**
+ * Compute the effective number of agents to run per group.
+ *
+ * For small projects (≤ {@link LARGE_PROJECT_THRESHOLD} files) this returns 1
+ * (single-agent-per-group, the current default).
+ *
+ * For larger projects the count scales linearly from
+ * {@link MIN_AGENTS_PER_GROUP} to {@link MAX_AGENTS_PER_GROUP} based on file
+ * count, then is clamped to the resource ceiling so the machine is not
+ * over-committed.
+ *
+ * @param fileCount       - Total number of source files in the project.
+ * @param resourceCeiling - Maximum concurrent sessions the system can sustain.
+ *                          Defaults to {@link computeMaxConcurrency}().
+ * @returns Agents per group — 1 for small projects, 4-8 for large ones.
+ */
+export function computeAgentsPerGroup(
+  fileCount: number,
+  resourceCeiling?: number,
+): number {
+  if (fileCount <= LARGE_PROJECT_THRESHOLD) return 1;
+
+  const ceiling =
+    resourceCeiling != null && resourceCeiling > 0
+      ? resourceCeiling
+      : computeMaxConcurrency();
+
+  // Linear interpolation: 4 at threshold, 8 at 5× threshold (1000 files).
+  const span = LARGE_PROJECT_THRESHOLD * 4; // 800 files of range
+  const ratio = Math.min(
+    1,
+    (fileCount - LARGE_PROJECT_THRESHOLD) / span,
+  );
+  const desired = Math.round(
+    MIN_AGENTS_PER_GROUP + ratio * (MAX_AGENTS_PER_GROUP - MIN_AGENTS_PER_GROUP),
+  );
+
+  // Clamp to resource ceiling, but always return at least MIN_AGENTS_PER_GROUP.
+  return Math.max(MIN_AGENTS_PER_GROUP, Math.min(desired, ceiling));
+}
+
+// ── Organization worker scaling ─────────────────────────────────────────
+
+/** Minimum org workers when parallel mode is active. */
+const MIN_ORG_WORKERS = 4;
+
+/** Maximum org workers when parallel mode is active. */
+const MAX_ORG_WORKERS = 7;
+
+/**
+ * Compute the effective number of parallel organization workers.
+ *
+ * Scales linearly from {@link MIN_ORG_WORKERS} (4) to {@link MAX_ORG_WORKERS}
+ * (7) based on the number of documentation files, then clamps to the resource
+ * ceiling so the machine is not over-committed.
+ *
+ * The scaling range is 9–50 files (9 is the minimum for parallel mode,
+ * 50 files reaches the maximum worker count).
+ *
+ * @param fileCount       - Number of documentation files to organize.
+ * @param resourceCeiling - Maximum concurrent sessions the system can sustain.
+ *                          Defaults to {@link computeMaxConcurrency}().
+ * @returns Worker count — 4 to 7, clamped to resource ceiling (but always ≥ 1).
+ */
+export function computeOrgWorkers(
+  fileCount: number,
+  resourceCeiling?: number,
+): number {
+  const ceiling =
+    resourceCeiling != null && resourceCeiling > 0
+      ? resourceCeiling
+      : computeMaxConcurrency();
+
+  // Below parallel threshold, caller should use single-agent path;
+  // but if called, return 1 as a safe fallback.
+  if (fileCount <= 8) return 1;
+
+  // Linear interpolation: 4 workers at 9 files, 7 workers at 50 files.
+  const scaleStart = 9;
+  const scaleEnd = 50;
+  const span = scaleEnd - scaleStart;
+  const ratio = Math.min(1, Math.max(0, (fileCount - scaleStart) / span));
+  const desired = Math.round(
+    MIN_ORG_WORKERS + ratio * (MAX_ORG_WORKERS - MIN_ORG_WORKERS),
+  );
+
+  return Math.max(1, Math.min(desired, ceiling));
 }

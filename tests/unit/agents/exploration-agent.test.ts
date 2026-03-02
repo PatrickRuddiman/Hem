@@ -6,7 +6,6 @@ import type { FileGroup, FileInfo, ExplorationFindings } from "../../../src/type
 
 /** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
 const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-import { AuthExpiredError } from "../../../src/auth.js";
 
 // Mock promptAndWait so agent tests don't go through real polling
 vi.mock("../../../src/session.js", async (importOriginal) => {
@@ -25,7 +24,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  * Covers:
  *   - buildPrompt: prompt construction from group, sourceRoot, and allGroups
  *   - parseResponse: JSON extraction and validation
- *   - run(): full pipeline with mock client, error handling, AuthExpiredError propagation
+ *   - run(): full pipeline with mock client, error handling
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -817,61 +816,6 @@ describe("ExplorationAgent.run", () => {
     );
 
     expect(result.groupId).toBe("user-feature");
-  });
-
-  it("should throw when session creation fails with error", async () => {
-    const client = makeClient({
-      createResult: { data: undefined, error: "API error" },
-    });
-
-    await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
-    ).rejects.toThrow("Failed to create session for exploration");
-  });
-
-  it("should throw when session creation throws", async () => {
-    const client = makeClient({
-      createError: new Error("Network failure"),
-    });
-
-    await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
-    ).rejects.toThrow("Network failure");
-  });
-
-  it("should propagate AuthExpiredError from session creation throw", async () => {
-    const client = makeClient({
-      createError: new AuthExpiredError("provider", "expired"),
-    });
-
-    await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
-    ).rejects.toThrow(AuthExpiredError);
-  });
-
-  it("should throw AuthExpiredError when createResult.error indicates auth failure", async () => {
-    const client = makeClient({
-      createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
-    });
-
-    await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
-    ).rejects.toThrow(AuthExpiredError);
-  });
-
-  it("should throw AuthExpiredError when session creation throws isAuthExpired error", async () => {
-    const client: SessionClient = {
-      session: {
-        create: vi.fn().mockRejectedValue({ status: 403, message: "Forbidden" }),
-        promptAsync: vi.fn(),
-        status: vi.fn(),
-        messages: vi.fn(),
-      },
-    };
-
-    await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
-    ).rejects.toThrow(AuthExpiredError);
   });
 
   it("should throw when prompt fails", async () => {

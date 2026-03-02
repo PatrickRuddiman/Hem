@@ -174,6 +174,8 @@ export interface ProgressState {
     | "error";
   /** Display label for the active model (e.g., `anthropic/claude-sonnet-4`). */
   modelLabel: string;
+  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  providerLabel: string;
   /** Total files discovered. */
   totalFiles: number;
   /** Number of binary files skipped. */
@@ -202,6 +204,8 @@ export interface ProgressState {
   warnings: string[];
   /** Per-group status for the exploration dashboard. */
   explorationStatuses: GroupStatus[];
+  /** Whether all exploration work has finished (all groups settled). */
+  explorationComplete: boolean;
 }
 
 /** Per-group status for the Ink generation dashboard. */
@@ -212,6 +216,16 @@ export interface GroupStatus {
   label: string;
   /** Current status. */
   status: "queued" | "generating" | "completed" | "failed";
+  /** Failure reason (populated when `status` is `"failed"`). */
+  error?: string;
+  /**
+   * Sub-agent progress for multi-agent exploration/generation.
+   * Present when the project exceeds the large-project threshold and
+   * multiple agents are used per group. `total` is the number of
+   * sub-agents assigned to this group; `completed` tracks how many
+   * have finished successfully.
+   */
+  subAgentProgress?: { completed: number; total: number };
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────
@@ -224,7 +238,7 @@ export interface CLIOptions {
   destination: string;
   /** Glob pattern for file matching. Default: `"**\/*"`. */
   files: string;
-  /** Max parallel sessions. Default: `5`. */
+  /** Max parallel sessions. Default: auto-detected from system resources via `computeMaxConcurrency()`. */
   concurrency: number;
   /** Model override (e.g., `"opencode/gpt-5-nano"`). */
   model: string | undefined;

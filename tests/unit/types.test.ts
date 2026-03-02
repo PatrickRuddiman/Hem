@@ -216,6 +216,7 @@ describe("types", () => {
     const state: ProgressState = {
       phase: "generation",
       modelLabel: "anthropic/claude-sonnet-4",
+      providerLabel: "Anthropic",
       totalFiles: 47,
       binaryFilesSkipped: 3,
       totalGroups: 12,
@@ -230,6 +231,7 @@ describe("types", () => {
       completedAt: undefined,
       warnings: [],
       explorationStatuses: [],
+      explorationComplete: false,
     };
     expect(state.phase).toBe("generation");
   });
@@ -269,6 +271,42 @@ describe("types", () => {
       "failed",
     ];
     expect(statuses).toHaveLength(4);
+  });
+
+  it("should accept an optional error field on GroupStatus", () => {
+    const failed: GroupStatus = {
+      groupId: "auth-module",
+      label: "AuthController, AuthService",
+      status: "failed",
+      error: "LLM request timed out",
+    };
+    expect(failed.error).toBe("LLM request timed out");
+
+    const ok: GroupStatus = {
+      groupId: "user-feature",
+      label: "UserController",
+      status: "completed",
+    };
+    expect(ok.error).toBeUndefined();
+  });
+
+  it("should accept subAgentProgress on GroupStatus", () => {
+    const gs: GroupStatus = {
+      groupId: "large-group",
+      label: "LargeService",
+      status: "generating",
+      subAgentProgress: { completed: 3, total: 7 },
+    };
+    expect(gs.subAgentProgress).toEqual({ completed: 3, total: 7 });
+  });
+
+  it("should accept undefined subAgentProgress on GroupStatus", () => {
+    const gs: GroupStatus = {
+      groupId: "small-group",
+      label: "SmallService",
+      status: "completed",
+    };
+    expect(gs.subAgentProgress).toBeUndefined();
   });
 
   // ── CLIOptions ────────────────────────────────────────────────────

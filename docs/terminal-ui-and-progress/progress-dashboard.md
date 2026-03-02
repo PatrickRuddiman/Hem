@@ -97,7 +97,7 @@ changed characters to the terminal via ANSI escape codes. This means:
 
 The `ProgressState.phase` field drives which dashboard sections are rendered.
 The `PIPELINE_PHASES` constant (`src/progress.tsx:474-540`) defines the ordered
-phase sequence:
+phase sequence. During the `grouping` phase, the dashboard shows statistics from [heuristic grouping](../discovery-and-grouping/heuristic-grouping.md) or the [LLM grouping agent](../discovery-and-grouping/llm-grouping-agent.md). During [incremental runs](../incremental-generation/overview.md), the scoped file set affects which groups appear:
 
 ```mermaid
 stateDiagram-v2
@@ -196,7 +196,7 @@ message.
 #### FreeModelPicker
 
 Displays available free models from the OpenCode Zen catalog with data retention
-annotations. See [Shared Type Definitions -- FreeModelInfo](./shared-types.md#auth-types) for the underlying type.
+annotations. See [Shared Type Definitions -- FreeModelInfo](./shared-types.md#auth-types) for the underlying type. See also [Shared Type Definitions -- CLIOptions](./shared-types.md#clioptions) for the `--verbose` flag that controls log mode.
 
 **Data retention classifications** (`src/progress.tsx:362-378`): Each free model
 carries a `dataRetention` field (defined in `FreeModelInfo` at
@@ -325,7 +325,7 @@ If terminal output appears garbled or truncated:
 4. **Verify no concurrent stdout writes**: If other code (e.g., `console.log`
    from agents) writes to stdout during Ink rendering, it can corrupt the
    display. Hem's architecture prevents this by confining agent output to
-   OpenCode sessions, but custom modifications should avoid direct stdout writes.
+   OpenCode sessions (via the [session management layer](../exploration-and-documentation/session-management.md)), but custom modifications should avoid direct stdout writes.
 
 ### Testing Ink components without a TTY
 
@@ -353,4 +353,9 @@ with a mock.
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- agent whose per-group progress is rendered by `GenerationDashboard`
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- agent driving the `organization` phase row
 - [Index Agent](../inter-agent-communication/index-agent.md) -- agent driving the `indexing` phase row
+- [Arbiter Agent](../inter-agent-communication/arbiter-agent.md) -- coordination agent active during the `organization` phase
+- [Decision Queue](../inter-agent-communication/decision-queue.md) -- sequencing layer visible through timeout logs during organization
+- [Heuristic Grouping](../discovery-and-grouping/heuristic-grouping.md) -- grouping module whose output populates the `grouping` phase statistics
+- [File Discovery](../discovery-and-grouping/file-discovery.md) -- discovery phase that populates `totalFiles` in `ProgressState`
+- [Incremental Generation](../incremental-generation/overview.md) -- how diff-scoping narrows the file set, affecting which groups appear in the dashboard
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging issues visible during the `organization` phase in the dashboard

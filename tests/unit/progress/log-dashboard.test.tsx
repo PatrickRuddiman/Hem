@@ -15,6 +15,38 @@ import { createProgressState } from "./_fixtures.js";
  */
 
 describe("progress — LogDashboard (T049)", () => {
+  it("logs provider and model info line on construction", () => {
+    const log = vi.fn();
+    new LogDashboard(
+      createProgressState({
+        providerLabel: "Anthropic",
+        modelLabel: "anthropic/claude-sonnet-4",
+      }),
+      log,
+    );
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      "[info] Provider: Anthropic, Model: anthropic/claude-sonnet-4",
+    );
+  });
+
+  it("logs correct provider and model for OpenCode Zen on construction", () => {
+    const log = vi.fn();
+    new LogDashboard(
+      createProgressState({
+        providerLabel: "OpenCode Zen",
+        modelLabel: "opencode/gpt-5-nano",
+      }),
+      log,
+    );
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(
+      "[info] Provider: OpenCode Zen, Model: opencode/gpt-5-nano",
+    );
+  });
+
   it("logs discovery phase transition with file count", () => {
     const log = vi.fn();
     const dashboard = new LogDashboard(
@@ -295,6 +327,7 @@ describe("progress — LogDashboard (T049)", () => {
       createProgressState({ phase: "discovery" }),
       log,
     );
+    log.mockClear();
 
     dashboard.updateState({ totalFiles: 10 });
 
@@ -368,6 +401,7 @@ describe("progress — LogDashboard (T049)", () => {
     });
 
     expect(log.mock.calls.map((c) => c[0])).toEqual([
+      "[info] Provider: Anthropic, Model: anthropic/claude-sonnet-4",
       "[discovery] Found 47 files (3 binary skipped)",
       "[grouping] 12 groups (8 feature, 4 layer)",
       "[exploration] Starting X Group...",
@@ -398,7 +432,7 @@ describe("progress — LogDashboard (T049)", () => {
     expect(log).toHaveBeenCalledWith("[generation] Starting A...");
     expect(log).toHaveBeenCalledWith("[generation] Starting B...");
     expect(log).toHaveBeenCalledWith("[generation] Completed C");
-    expect(log).toHaveBeenCalledTimes(3);
+    expect(log).toHaveBeenCalledTimes(4);
   });
 
   it("returns same interface shape as Ink dashboard", () => {
@@ -440,6 +474,7 @@ describe("progress — LogDashboard (T049)", () => {
       log,
       true, // verbose
     );
+    log.mockClear();
 
     dashboard.updateState({
       phase: "grouping",
@@ -618,6 +653,40 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
 
     dashboard.updateState({
       explorationStatuses: [
+        {
+          groupId: "payment-feature",
+          label: "Payment Feature",
+          status: "failed",
+          error: "LLM request timed out",
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[exploration] Failed Payment Feature: LLM request timed out",
+    );
+  });
+
+  it("logs exploration group failure without error when error is undefined", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          { groupId: "payment-feature", label: "Payment Feature", status: "generating" },
+        ],
+      }),
+      log,
+    );
+    dashboard.updateState({
+      explorationStatuses: [
+        { groupId: "payment-feature", label: "Payment Feature", status: "generating" },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      explorationStatuses: [
         { groupId: "payment-feature", label: "Payment Feature", status: "failed" },
       ],
     });
@@ -757,6 +826,7 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
     });
 
     expect(log.mock.calls.map((c) => c[0])).toEqual([
+      "[info] Provider: Anthropic, Model: anthropic/claude-sonnet-4",
       "[discovery] Found 47 files",
       "[grouping] 12 groups (8 feature, 4 layer)",
       "[exploration] Starting A Group...",
@@ -765,5 +835,257 @@ describe("progress — LogDashboard exploration phase (T038)", () => {
       "[indexing] Generated index.md",
       "Done: 14 pages generated in 2m 34s",
     ]);
+  });
+});
+
+// ══════════════════════════════════════════════════════════════════════
+// Sub-Agent Progress Logging Tests
+// ══════════════════════════════════════════════════════════════════════
+
+describe("progress — LogDashboard sub-agent progress", () => {
+  it("logs generation group start with agent count when multi-agent", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "generation", totalPages: 3 }),
+      log,
+    );
+
+    dashboard.updateState({
+      groupStatuses: [
+        {
+          groupId: "user-feature",
+          label: "UserController",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 4 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[generation] Starting UserController... (4 agents)",
+    );
+  });
+
+  it("logs generation group completion with agent count when multi-agent", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "generation",
+        totalPages: 3,
+        groupStatuses: [
+          {
+            groupId: "user-feature",
+            label: "UserController",
+            status: "generating",
+            subAgentProgress: { completed: 0, total: 4 },
+          },
+        ],
+      }),
+      log,
+    );
+    dashboard.updateState({
+      groupStatuses: [
+        {
+          groupId: "user-feature",
+          label: "UserController",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 4 },
+        },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      groupStatuses: [
+        {
+          groupId: "user-feature",
+          label: "UserController",
+          status: "completed",
+          subAgentProgress: { completed: 4, total: 4 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[generation] Completed UserController (4/4 agents)",
+    );
+  });
+
+  it("logs generation group failure with agent count when multi-agent", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "generation",
+        totalPages: 3,
+        groupStatuses: [
+          {
+            groupId: "payment",
+            label: "PaymentController",
+            status: "generating",
+            subAgentProgress: { completed: 0, total: 4 },
+          },
+        ],
+      }),
+      log,
+    );
+    dashboard.updateState({
+      groupStatuses: [
+        {
+          groupId: "payment",
+          label: "PaymentController",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 4 },
+        },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      groupStatuses: [
+        {
+          groupId: "payment",
+          label: "PaymentController",
+          status: "failed",
+          subAgentProgress: { completed: 1, total: 4 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[generation] Failed PaymentController (1/4 agents)",
+    );
+  });
+
+  it("does not include agent info in log when subAgentProgress total is 1", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "generation", totalPages: 1 }),
+      log,
+    );
+
+    dashboard.updateState({
+      groupStatuses: [
+        {
+          groupId: "a",
+          label: "A",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 1 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith("[generation] Starting A...");
+  });
+
+  it("logs exploration group start with agent count when multi-agent", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({ phase: "exploration" }),
+      log,
+    );
+
+    dashboard.updateState({
+      explorationStatuses: [
+        {
+          groupId: "user-feature",
+          label: "User Feature",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 6 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[exploration] Starting User Feature... (6 agents)",
+    );
+  });
+
+  it("logs exploration group completion with agent count when multi-agent", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          {
+            groupId: "user-feature",
+            label: "User Feature",
+            status: "generating",
+            subAgentProgress: { completed: 0, total: 6 },
+          },
+        ],
+      }),
+      log,
+    );
+    dashboard.updateState({
+      explorationStatuses: [
+        {
+          groupId: "user-feature",
+          label: "User Feature",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 6 },
+        },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      explorationStatuses: [
+        {
+          groupId: "user-feature",
+          label: "User Feature",
+          status: "completed",
+          subAgentProgress: { completed: 6, total: 6 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[exploration] Completed User Feature (6/6 agents)",
+    );
+  });
+
+  it("logs exploration group failure with agent count and error when multi-agent", () => {
+    const log = vi.fn();
+    const dashboard = new LogDashboard(
+      createProgressState({
+        phase: "exploration",
+        explorationStatuses: [
+          {
+            groupId: "payment",
+            label: "Payment Feature",
+            status: "generating",
+            subAgentProgress: { completed: 0, total: 4 },
+          },
+        ],
+      }),
+      log,
+    );
+    dashboard.updateState({
+      explorationStatuses: [
+        {
+          groupId: "payment",
+          label: "Payment Feature",
+          status: "generating",
+          subAgentProgress: { completed: 0, total: 4 },
+        },
+      ],
+    });
+    log.mockClear();
+
+    dashboard.updateState({
+      explorationStatuses: [
+        {
+          groupId: "payment",
+          label: "Payment Feature",
+          status: "failed",
+          error: "All 4 sub-agents failed",
+          subAgentProgress: { completed: 0, total: 4 },
+        },
+      ],
+    });
+
+    expect(log).toHaveBeenCalledWith(
+      "[exploration] Failed Payment Feature (0/4 agents): All 4 sub-agents failed",
+    );
   });
 });

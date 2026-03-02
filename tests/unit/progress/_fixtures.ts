@@ -62,6 +62,7 @@ export function createProgressState(
   return {
     phase: "discovery",
     modelLabel: "anthropic/claude-sonnet-4",
+    providerLabel: "Anthropic",
     totalFiles: 0,
     binaryFilesSkipped: 0,
     totalGroups: 0,
@@ -70,6 +71,7 @@ export function createProgressState(
     totalPages: 0,
     groupStatuses: [],
     explorationStatuses: [],
+    explorationComplete: false,
     indexFiles: [],
     completedSessions: 0,
     failedSessions: 0,
@@ -133,5 +135,71 @@ export const sampleExplorationStatuses: GroupStatus[] = [
     groupId: "payment-feature",
     label: "Payment Feature",
     status: "failed",
+  },
+];
+
+export const sampleMultiAgentGroupStatuses: GroupStatus[] = [
+  {
+    groupId: "user-feature",
+    label: "UserController, UserService, UserModel",
+    status: "completed",
+    subAgentProgress: { completed: 4, total: 4 },
+  },
+  {
+    groupId: "order-feature",
+    label: "OrderController, OrderService",
+    status: "completed",
+    subAgentProgress: { completed: 4, total: 4 },
+  },
+  {
+    groupId: "services-layer",
+    label: "Generating...",
+    status: "generating",
+    subAgentProgress: { completed: 2, total: 6 },
+  },
+  {
+    groupId: "notification-feature",
+    label: "NotificationService",
+    status: "queued",
+    subAgentProgress: { completed: 0, total: 4 },
+  },
+  {
+    groupId: "payment-feature",
+    label: "PaymentController",
+    status: "failed",
+    subAgentProgress: { completed: 1, total: 4 },
+  },
+];
+
+export const sampleMultiAgentExplorationStatuses: GroupStatus[] = [
+  {
+    groupId: "user-feature",
+    label: "User Feature",
+    status: "completed",
+    subAgentProgress: { completed: 4, total: 4 },
+  },
+  {
+    groupId: "order-feature",
+    label: "Order Feature",
+    status: "completed",
+    subAgentProgress: { completed: 4, total: 4 },
+  },
+  {
+    groupId: "services-layer",
+    label: "Services Layer",
+    status: "generating",
+    subAgentProgress: { completed: 3, total: 6 },
+  },
+  {
+    groupId: "notification-feature",
+    label: "Notification Feature",
+    status: "queued",
+    subAgentProgress: { completed: 0, total: 4 },
+  },
+  {
+    groupId: "payment-feature",
+    label: "Payment Feature",
+    status: "failed",
+    subAgentProgress: { completed: 2, total: 4 },
   },
 ];

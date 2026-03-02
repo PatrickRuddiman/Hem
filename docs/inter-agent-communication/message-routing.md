@@ -3,7 +3,7 @@
 Message routing determines which agents receive broadcast messages during
 parallel organization. The routing rules are asymmetric: workers and the
 arbiter follow different delivery paths. All routing logic lives in the SSE
-relay loop within `OrganizationAgent.runParallel()`.
+relay loop within [`OrganizationAgent.runParallel()`](organization-agent.md#parallel-mode).
 
 ## Why asymmetric routing
 
@@ -58,7 +58,7 @@ flowchart TD
 
 ### Rule 1: Worker broadcasts go to the arbiter only
 
-When a worker calls `broadcast()`, the message is relayed to the arbiter
+When a worker calls [`broadcast()`](broadcast-mcp-server.md), the message is relayed to the arbiter
 session and no other session. The relay text is prefixed with the sender's
 label:
 
@@ -77,7 +77,7 @@ See: `src/agents/organization-agent.ts:355-359`
 
 ### Rule 2: Arbiter broadcasts are tag-routed
 
-When the arbiter calls `broadcast()`, the routing depends on `@` tags in the
+When the arbiter calls [`broadcast()`](broadcast-mcp-server.md), the routing depends on `@` tags in the
 message:
 
 | Message pattern | Routing |
@@ -104,7 +104,7 @@ See: `src/agents/organization-agent.ts:317-347`
 ## Subagent relay
 
 OpenCode agents can spawn subagents (child sessions) to delegate work. The
-orchestrator tracks these via `session.created` SSE events:
+orchestrator tracks these via `session.created` SSE events (see [SessionTracker](../exploration-and-documentation/session-management.md#sessiontracker) for how child sessions are detected):
 
 ```
 session.created → { session: { id: "child-123", parentID: "worker-456" } }
@@ -166,7 +166,7 @@ latency -- the message content is available in `input` at this point.
 ## DECISION routing through the queue
 
 After computing relay targets, the relay checks whether the message is a
-DECISION from the arbiter (non-worker sender). If `parseDecision(message)`
+DECISION from the arbiter (non-worker sender). If [`parseDecision(message)`](decision-queue.md#decision-message-parsing)
 returns a result, the message is routed through the
 [DecisionQueue](decision-queue.md) for sequencing:
 
@@ -247,3 +247,4 @@ See: `src/agents/organization-agent.ts:465-471` (error handling) and
 - [Troubleshooting](troubleshooting.md#sse-relay-issues) -- debugging delivery problems
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAsync`, SSE subscription, and the `SseEvent` interface shared with the `SessionTracker`
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI that displays the `organization` phase status during relay activity
+- [Output Management](../terminal-ui-and-progress/output-management.md) -- destination directory where agents write files referenced in MERGE/DELETE decisions

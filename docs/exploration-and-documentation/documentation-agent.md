@@ -1,18 +1,18 @@
 # Documentation Agent
 
-The DocumentationAgent (`src/agents/documentation-agent.ts`) is an LLM agent that generates documentation files for a single file group. Unlike the exploration agent, the doc agent has write permissions and creates Markdown files directly on disk using the edit tool. The pipeline discovers what was written by scanning the destination directory afterward.
+The DocumentationAgent (`src/agents/documentation-agent.ts`) is an LLM agent that generates documentation files for a single [file group](../discovery-and-grouping/shared-types.md#filegroup). Unlike the [exploration agent](./exploration-agent.md), the doc agent has write permissions and creates Markdown files directly on disk using the edit tool. The pipeline discovers what was written by scanning the destination directory afterward (see [Output Management](../terminal-ui-and-progress/output-management.md#file-scanning)).
 
-## What Is the hem-doc Agent?
+## What is the hem-doc agent?
 
 `hem-doc` is a custom agent registered with the OpenCode server via `config.agent` in `createOrchestrator()` (`src/orchestrator.ts:219-221`). It operates as a "writing agent" with elevated permissions compared to the read-only [`hem-explore` agent](./exploration-agent.md#what-is-the-hem-explore-agent).
 
 The doc agent implements:
 
-- **FR-002**: Answers every question discovered during exploration.
+- **FR-002**: Answers every question discovered during [exploration](./exploration-agent.md).
 - **FR-006/FR-007**: References source files by path link only, no verbatim source code in documentation.
 - **FR-010**: Follows the Google Markdown style guide.
 
-## Agent Permissions
+## Agent permissions
 
 The `hem-doc` agent uses the `writingAgentPermission` set defined at `src/orchestrator.ts:144-149`:
 
@@ -25,7 +25,7 @@ The `hem-doc` agent uses the `writingAgentPermission` set defined at `src/orches
 
 The `external_directory: "allow"` permission is critical because the documentation destination directory is typically outside the source root where the OpenCode server runs. Without it, the edit tool would reject writes to the destination path.
 
-### Difference From hem-explore
+### Difference from hem-explore
 
 | Capability | hem-explore | hem-doc |
 |---|---|---|
@@ -34,17 +34,17 @@ The `external_directory: "allow"` permission is critical because the documentati
 | Fetch external docs | Yes | Yes |
 | Write outside working directory | No | Yes (`external_directory: "allow"`) |
 
-## How the Agent Works
+## How the agent works
 
 The `DocumentationAgent.run()` method (`src/agents/documentation-agent.ts:50-106`) executes a three-step pipeline:
 
-1. **Build prompt**: `DocumentationAgent.buildPrompt()` assembles the generation prompt with exploration findings, cross-group context, existing docs, and quality standards.
+1. **Build prompt**: `DocumentationAgent.buildPrompt()` assembles the generation prompt with [exploration findings](../terminal-ui-and-progress/shared-types.md#explorationfindings-and-its-consumers), cross-group context, existing docs, and quality standards.
 2. **Create session**: Calls `session.create()` with title `"Hem: doc — {group.label}"`.
-3. **Send prompt and wait**: Calls `promptAndWait()` with `agent: "hem-doc"`. The response is discarded -- the agent writes files directly via the edit tool during the session.
+3. **Send prompt and wait**: Calls [`promptAndWait()`](./session-management.md#promptandwait) with `agent: "hem-doc"`. The response is discarded -- the agent writes files directly via the edit tool during the session.
 
 The `run()` method returns `void`. There is no manifest, no file list, no structured output. The pipeline discovers generated files by scanning the destination directory.
 
-## buildPrompt() Data Flow
+## buildPrompt() data flow
 
 The `buildPrompt()` method (`src/agents/documentation-agent.ts:217-470`) assembles a comprehensive prompt from multiple data sources. The following diagram shows how data flows into the prompt:
 
@@ -77,7 +77,7 @@ flowchart TD
     BP --> S10[10. When Done<br/>Stop after writing,<br/>no manifest needed]
 ```
 
-### Prompt Sections in Detail
+### Prompt sections in detail
 
 1. **System instructions**: Establishes the agent's identity and the fundamental rule: write files via the edit tool, do not return Markdown in response text.
 
@@ -87,13 +87,13 @@ flowchart TD
     - "Answer Every Question" -- every exploration question and every integration's operational questions must be addressed.
     - "Documentation quality standards" -- seven principles including WHAT/WHY/HOW structure, FR-006/FR-007 compliance, Google Markdown style, Mermaid diagrams for complexity signals, and cross-references.
 
-4. **Task description**: Group label, ID, type (`vertical` for feature slices, `horizontal` for architectural layers), file paths, source root, and project name.
+4. **Task description**: Group label, ID, type (`vertical` for feature slices, `horizontal` for architectural layers -- see [Shared Types](../discovery-and-grouping/shared-types.md#filegroup)), file paths, source root, and project name.
 
 5. **Exploration findings**: The group's own findings, formatted via `formatFindings()` into readable bullet lists organized by questions, integrations, complexity signals, style guides, and cross-group dependencies.
 
 6. **Cross-group context**: Summaries of all other groups' findings via `summarizeCrossGroupFindings()`.
 
-7. **Existing docs**: Search-before-write instructions with SKIP/UPDATE/CREATE decision criteria. See [Existing Documentation Merge](#existing-documentation-merge) below.
+7. **Existing docs**: Search-before-write instructions with SKIP/UPDATE/CREATE decision criteria. See [Existing documentation merge](#existing-documentation-merge) below.
 
 8. **How to work**: Six-step workflow (search before writing, read files with tools, answer every question, write files directly, generate diagrams, write TSGs, link to related pages).
 
@@ -101,24 +101,24 @@ flowchart TD
 
 10. **When done**: Instructs the agent to simply stop after writing. No manifest or structured output is needed.
 
-## Existing Documentation Merge
+## Existing documentation merge
 
 When the destination directory already contains documentation files, the doc agent receives them in two tiers:
 
-### Full Content (existingDocs)
+### Full content (existingDocs)
 
-The `existingDocs` array in `GenerationContext` (`src/types.ts:150`) contains up to `MAX_RELEVANT_DOCS` (10) files that are most relevant to the current group. Each entry includes:
+The `existingDocs` array in [`GenerationContext`](../terminal-ui-and-progress/shared-types.md#explorationfindings-and-its-consumers) (`src/types.ts:150`) contains up to `MAX_RELEVANT_DOCS` (10) files that are most relevant to the current group. Each entry includes:
 
 - `path` -- Relative path in the destination directory.
 - `content` -- Full Markdown content of the file.
 
 These are embedded directly in the prompt under the heading "Most relevant existing docs (full content)" so the agent can assess whether they need updating.
 
-### Paths Only (mentionedDocPaths)
+### Paths only (mentionedDocPaths)
 
 The `mentionedDocPaths` array (`src/types.ts:156`) lists paths of all other existing docs that were not selected as highly relevant. The agent knows these files exist but does not receive their content. It can read them using `cat` or `grep` via bash if needed.
 
-### Search-Before-Write Protocol
+### Search-before-write protocol
 
 The prompt instructs the agent to follow a decision protocol before writing any file (`src/agents/documentation-agent.ts:358-419`):
 
@@ -131,7 +131,7 @@ The prompt instructs the agent to follow a decision protocol before writing any 
 
 The agent may delegate the search to a subagent if it prefers. Content-only changes are enforced -- the agent is told not to rename, move, or delete existing files.
 
-## Cross-Group Context
+## Cross-group context
 
 The `summarizeCrossGroupFindings()` method (`src/agents/documentation-agent.ts:181-202`) builds a compact summary of all other groups' exploration findings. For each group other than the current one, it includes:
 
@@ -152,7 +152,7 @@ The `formatFindings()` method (`src/agents/documentation-agent.ts:113-175`) conv
 - Style guides with name, type, file path, and description.
 - Cross-group dependencies as a comma-separated list.
 
-## File Discovery Design
+## File discovery design
 
 The doc agent writes files directly to the destination directory during its session. The pipeline discovers what was produced by scanning the destination directory after all doc agents complete. This design:
 
@@ -160,14 +160,14 @@ The doc agent writes files directly to the destination directory during its sess
 - **Handles partial writes**: If the agent times out or fails mid-session, whatever files were already written to disk are preserved.
 - **Supports agent autonomy**: The agent can create subdirectories, split topics across files, or consolidate as it sees fit.
 
-The scan is performed by `scanExistingDocs()` in the orchestrator, which uses `fast-glob` to find all `.md` files in the destination directory. See [Output Management](../terminal-ui-and-progress/output-management.md#file-scanning) for details on how scanning works.
+The scan is performed by `scanExistingDocs()` in the orchestrator, which uses `fast-glob` to find all `.md` files in the destination directory. See [Output Management](../terminal-ui-and-progress/output-management.md#file-scanning) for details on how scanning works. The same fast-glob library is also used for [source file discovery](../discovery-and-grouping/integration-reference.md#fast-glob).
 
-## Error Handling
+## Error handling
 
 - **Session creation failure**: Throws immediately. The orchestrator catches and marks the group as failed.
 - **Auth expiration**: `AuthExpiredError` propagates through `promptAndWait()`. See [Session Management -- AuthExpiredError Propagation](./session-management.md#authexpirederror-propagation).
 - **Timeout**: If the session exceeds `MAX_PROMPT_TIMEOUT_MS` (30 minutes), `promptAndWait()` returns whatever exists. Since the agent writes files directly, partial results may already be on disk.
-- **Retry**: The orchestrator provides one automatic retry for doc agent failures. On the second failure, the group is permanently marked as failed in `GenerationResult`.
+- **Retry**: The orchestrator provides one automatic retry for doc agent failures (tracked via [`GenerationSession.retryCount`](../terminal-ui-and-progress/shared-types.md#groupstatus-generationsession-and-generationresult)). On the second failure, the group is permanently marked as failed in `GenerationResult`.
 
 ## Related documentation
 
@@ -179,7 +179,10 @@ The scan is performed by `scanExistingDocs()` in the orchestrator, which uses `f
 - [Shared Types (UI)](../terminal-ui-and-progress/shared-types.md) -- `ExplorationFindings`, `GenerationContext`, and `GenerationResult`
 - [Terminal UI & Progress Reporting](../terminal-ui-and-progress/overview.md) -- How generation progress is displayed
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- `GroupRow` component that renders per-group status
+- [Output Management](../terminal-ui-and-progress/output-management.md) -- Destination directory file scanning and path safety
+- [Discovery Integration Reference](../discovery-and-grouping/integration-reference.md) -- fast-glob and OpenCode SDK operational details used by discovery and grouping
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- Post-generation organization that restructures doc agent output
 - [Index Agent](../inter-agent-communication/index-agent.md) -- Post-generation agent that builds the `index.md` landing page from doc agent output
 - [Incremental Generation](../incremental-generation/overview.md) -- How the pipeline decides which file groups need re-documentation
+- [Changelog Management](../incremental-generation/changelog-management.md) -- How `detectChangedDocs()` records which documentation files changed
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging the organization pass that processes doc agent output

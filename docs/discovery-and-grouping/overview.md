@@ -1,4 +1,4 @@
-# File Discovery & Grouping Pipeline
+# File discovery & grouping pipeline
 
 ## What it is
 
@@ -104,20 +104,23 @@ meaning into downstream phases:
 For detailed information on how this pipeline integrates with external libraries
 and services, see:
 
-- [fast-glob integration](./integrations.md#fast-glob)
-- [OpenCode SDK integration](./integrations.md#opencode-sdk-session-api)
-- [Node.js fs/promises integration](./integrations.md#nodejs-fspromises)
+- [fast-glob integration](./integration-reference.md#fast-glob)
+- [OpenCode SDK integration](./integration-reference.md#opencode-sdk-session-api)
+- [Node.js fs/promises integration](./integration-reference.md#nodejs-fspromises)
 
-## Cross-group dependencies
+## Related documentation
 
-This pipeline feeds into several other Hem subsystems:
-
-- **[Exploration & Documentation Generation](../exploration-and-documentation/overview.md)** --
-   Consumes `FileGroup[]` to explore code and generate documentation pages.
-- **[Terminal UI & Progress Reporting](../terminal-ui-and-progress/overview.md)** --
-   Displays grouping statistics and progress during the pipeline run.
-- **[Inter-Agent Communication](../inter-agent-communication/overview.md)** --
-   Organizes and deduplicates the generated documentation files post-generation.
-- **[Incremental Generation](../incremental-generation/overview.md)** --
+- [File Discovery](./file-discovery.md) -- Scanning source files and binary detection
+- [Heuristic Grouping](./heuristic-grouping.md) -- Deterministic fallback grouping
+- [LLM Grouping Agent](./llm-grouping-agent.md) -- Semantic grouping with hallucination guards
+- [Shared Types](./shared-types.md) -- `FileInfo` and `FileGroup` interface definitions
+- [Integrations](./integration-reference.md) -- fast-glob, OpenCode SDK, and Node.js fs integration details
+- [Exploration & Documentation Generation](../exploration-and-documentation/overview.md) --
+   Consumes `FileGroup[]` to explore code and generate documentation pages
+- [Terminal UI & Progress Reporting](../terminal-ui-and-progress/overview.md) --
+   Displays grouping statistics and progress during the pipeline run
+- [Inter-Agent Communication](../inter-agent-communication/overview.md) --
+   Organizes and deduplicates the generated documentation files post-generation
+- [Incremental Generation](../incremental-generation/overview.md) --
    How `scopeToChangedFiles()` narrows the `FileInfo[]` array to only changed
-   files before grouping begins. See also [Diff Scoping](../incremental-generation/diff-scoping.md).
+   files before grouping begins. See also [Diff Scoping](../incremental-generation/diff-scoping.md)

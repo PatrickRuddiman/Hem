@@ -20,9 +20,10 @@ import {
   type SessionClient,
   type SessionTracker,
 } from "../session.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { AuthExpiredError } from "../auth.js";
+import { BaseAgent } from "./base-agent.js";
 import { ArbiterAgent } from "./arbiter-agent.js";
-import { computeMaxConcurrency } from "../resources.js";
+import { computeMaxConcurrency, computeOrgWorkers } from "../resources.js";
 import {
   DecisionQueue,
   parseDecision,
@@ -35,10 +36,10 @@ export const PARALLEL_THRESHOLD = 8;
 
 /**
  * Hard ceiling on parallel org workers.  The actual worker count is
- * `min(MAX_WORKERS, computeMaxConcurrency(), fileCount)`.
+ * `min(MAX_WORKERS, computeOrgWorkers(fileCount), computeMaxConcurrency())`.
  * The arbiter is excluded from this cap (it is lightweight).
  */
-export const MAX_WORKERS = 4;
+export const MAX_WORKERS = 7;
 
 /**
  * MCP tool name as it appears in SSE events.
@@ -89,11 +90,10 @@ export interface WorkerAssignment {
  * Writes/edits files directly via the edit tool. The pipeline discovers
  * the final file set by scanning disk afterward.
  */
-export class OrganizationAgent {
-  constructor(
-    private client: SessionClient,
-    private tracker: SessionTracker,
-  ) {}
+export class OrganizationAgent extends BaseAgent {
+  constructor(client: SessionClient, tracker: SessionTracker) {
+    super(client, tracker);
+  }
 
   /**
    * Run the organization pass over all generated documentation.
@@ -130,33 +130,7 @@ export class OrganizationAgent {
     }
 
     // 2. Create a new session
-    let createResult: Awaited<
-      ReturnType<typeof this.client.session.create>
-    >;
-    try {
-      createResult = await this.client.session.create({
-        body: { title: `Hem: organization` },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (createResult.error || !createResult.data) {
-      if (isAuthExpired(createResult.error)) {
-        throw new AuthExpiredError(
-          "the configured provider",
-          createResult.error,
-        );
-      }
-      throw new Error(
-        `Failed to create session for organization: ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    const sessionId = createResult.data.id;
+    const sessionId = await this.createSession("Hem: organization");
     if (verbose) {
       verbose(`[${tag}] Session created: ${sessionId}`);
     }
@@ -198,13 +172,13 @@ export class OrganizationAgent {
     const tag = "org-parallel";
     const { projectName, destinationPath, allDocFiles } = params;
 
-    // 1. Compute effective worker count from resource limits (arbiter excluded)
-    const resourceCap = computeMaxConcurrency();
-    const effectiveMaxWorkers = Math.min(MAX_WORKERS, resourceCap);
+    // 1. Compute effective worker count — scales with file count, capped by resources
+    const dynamicWorkers = computeOrgWorkers(allDocFiles.length);
+    const effectiveMaxWorkers = Math.min(MAX_WORKERS, dynamicWorkers);
     const assignments = assignFilesToWorkers(allDocFiles, effectiveMaxWorkers);
 
     if (verbose) {
-      verbose(`[${tag}] Resource cap: ${resourceCap} sessions (arbiter excluded)`);
+      verbose(`[${tag}] Resource cap: ${effectiveMaxWorkers} sessions (arbiter excluded)`);
       verbose(`[${tag}] Splitting ${allDocFiles.length} files across ${assignments.length} workers + 1 arbiter`);
       for (const a of assignments) {
         verbose(`[${tag}]   ${a.label}: ${a.files.length} files`);
@@ -508,31 +482,7 @@ export class OrganizationAgent {
         }
 
         // Create session
-        let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
-        try {
-          createResult = await this.client.session.create({
-            body: { title: `Hem: ${assignment.label}` },
-          });
-        } catch (err: unknown) {
-          if (isAuthExpired(err)) {
-            throw new AuthExpiredError("the configured provider", err);
-          }
-          throw err;
-        }
-
-        if (createResult.error || !createResult.data) {
-          if (isAuthExpired(createResult.error)) {
-            throw new AuthExpiredError(
-              "the configured provider",
-              createResult.error,
-            );
-          }
-          throw new Error(
-            `Failed to create session for ${assignment.label}: ${String(createResult.error ?? "unknown error")}`,
-          );
-        }
-
-        const sessionId = createResult.data.id;
+        const sessionId = await this.createSession(`Hem: ${assignment.label}`);
         allSessions.set(sessionId, assignment.label);
         workerSessionIds.add(sessionId);
 
@@ -697,25 +647,7 @@ export class OrganizationAgent {
       verbose(`[${tag}] Recall prompt: ${prompt.length.toLocaleString()} chars`);
     }
 
-    let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
-    try {
-      createResult = await this.client.session.create({
-        body: { title: `Hem: ${tag}` },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (createResult.error || !createResult.data) {
-      throw new Error(
-        `Failed to create recall session for ${assignment.label}: ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    const sessionId = createResult.data.id;
+    const sessionId = await this.createSession(`Hem: ${tag}`);
     if (verbose) {
       verbose(`[${tag}] Session ${sessionId}`);
     }

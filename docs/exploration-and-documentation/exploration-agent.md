@@ -4,7 +4,7 @@ The ExplorationAgent (`src/agents/exploration-agent.ts`) is a read-only LLM agen
 
 ## What is the hem-explore agent?
 
-`hem-explore` is a custom agent registered with the OpenCode server via the `config.agent` block in `createOrchestrator()` (`src/orchestrator.ts:211-217`). When the ExplorationAgent sends a prompt with `agent: "hem-explore"`, the OpenCode server routes the session to use the permissions and configuration defined for that agent identity.
+`hem-explore` is a custom agent registered with the OpenCode server via the `config.agent` block in `createOrchestrator()` (`src/orchestrator.ts:211-217`). When the ExplorationAgent sends a prompt with `agent: "hem-explore"`, the OpenCode server routes the session to use the permissions and configuration defined for that agent identity. For how the OpenCode server is started and configured, see [Pipeline Overview -- OpenCode Server Integration](./overview.md#opencode-server-integration).
 
 The agent's purpose is to implement:
 
@@ -127,7 +127,7 @@ FR-006 (no verbatim source code in findings) is enforced **purely through prompt
 
 - A well-prompted model will comply because the instructions are detailed and prominent.
 - A poorly-prompted or non-compliant model could return code snippets in `context` fields, and these would pass validation and propagate to the documentation agent's prompt.
-- The documentation agent has its own FR-006/FR-007 instructions that further reinforce the no-code policy.
+- The documentation agent has its own FR-006/FR-007 instructions that further reinforce the no-code policy. See [Documentation Agent -- Quality Standards](./documentation-agent.md#buildprompt-data-flow).
 
 This prompt-driven approach was chosen over runtime regex-based code detection because reliably distinguishing code snippets from legitimate file path references or prose descriptions is error-prone.
 
@@ -164,3 +164,6 @@ The parsed output conforms to the [`ExplorationFindings`](../terminal-ui-and-pro
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- `ExplorationDashboard` component that renders exploration progress
 - [Incremental Generation](../incremental-generation/overview.md) -- how diff-scoping narrows the file set that enters exploration
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- post-processing agent that restructures the documentation produced from exploration findings
+- [LLM Grouping Agent](../discovery-and-grouping/llm-grouping-agent.md) -- upstream agent that produces the `FileGroup[]` consumed by this agent
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging the parallel organization pass that processes doc output downstream
+- [Broadcast MCP Server](../inter-agent-communication/broadcast-mcp-server.md) -- broadcast tool used in the downstream organization phase

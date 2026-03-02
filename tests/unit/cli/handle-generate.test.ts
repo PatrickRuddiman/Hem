@@ -38,7 +38,7 @@ vi.mock("../../../src/agents/grouping-agent.js", () => ({
 }));
 
 import { handleGenerate } from "../../../src/index.js";
-import type { AuthState, ModelSelection, UserPreferences } from "../../../src/types.js";
+import type { AuthState, ModelSelection, ProgressState, UserPreferences } from "../../../src/types.js";
 import {
   createMockDeps,
   createMockClient,
@@ -444,6 +444,197 @@ describe("CLI entry point — handleGenerate", () => {
 
       // Should NOT trigger first-run because model is set
       expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+  });
+
+  // ── providerLabel population ────────────────────────────────────────
+
+  describe("providerLabel population", () => {
+    it("should use ConnectedProvider.name when providerID matches a connected provider", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Anthropic");
+    });
+
+    it("should capitalize raw providerID when no matching connected provider exists", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Anthropic");
+    });
+
+    it("should use fallback model labels when no model is resolved from flag or preferences", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Opencode");
+      expect(initialState.modelLabel).toBe("opencode/default");
+    });
+
+    it("should receive correct fallback labels when no --model flag and no preferences exist", async () => {
+      const deps = createMockDeps();
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Opencode");
+      expect(initialState.modelLabel).toBe("opencode/default");
+    });
+
+    it("should use 'OpenCode Zen' for opencode provider when matched", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("OpenCode Zen");
+    });
+
+    it("should set providerLabel correctly when model comes from preferences", async () => {
+      const deps = createMockDeps({
+        loadPreferences: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+          agreedToFreeModelTerms: false,
+          lastUsedAt: undefined,
+        } satisfies UserPreferences),
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: true,
+          connectedProviders: [
+            { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: false,
+        } satisfies AuthState),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("Anthropic");
+      expect(initialState.modelLabel).toBe("anthropic/claude-sonnet-4");
+    });
+
+    it("should set providerLabel correctly for free model from first-run flow", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue({
+          hasCredentials: false,
+          connectedProviders: [
+            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+          ],
+          activeModel: undefined,
+          isFirstRun: true,
+        } satisfies AuthState),
+        handleFirstRun: vi.fn().mockResolvedValue({
+          providerID: "opencode",
+          modelID: "gpt-5-nano",
+        } satisfies ModelSelection),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
+      expect(initialState.providerLabel).toBe("OpenCode Zen");
+      expect(initialState.modelLabel).toBe("opencode/gpt-5-nano");
     });
   });
 

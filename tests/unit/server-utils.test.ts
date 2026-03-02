@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createServer } from "node:net";
-import { findFreePort, trackServer, untrackServer } from "../../src/server-utils.js";
+import { findFreePort, trackServer, untrackServer, startWithRetry } from "../../src/server-utils.js";
 
 /*
  * Tests for src/server-utils.ts
@@ -130,5 +130,186 @@ describe("trackServer / untrackServer", () => {
     expect(killSpy).toHaveBeenCalledWith(process.pid, "SIGTERM");
 
     killSpy.mockRestore();
+  });
+
+  it("should call cleanup on SIGHUP signal", () => {
+    const closeFn = vi.fn();
+    const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+    trackServer(closeFn);
+
+    process.emit("SIGHUP", "SIGHUP");
+
+    expect(closeFn).toHaveBeenCalledOnce();
+    expect(killSpy).toHaveBeenCalledWith(process.pid, "SIGHUP");
+
+    killSpy.mockRestore();
+  });
+
+  it("should call cleanup on uncaughtException", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+
+    process.emit("uncaughtException", new Error("boom"));
+
+    expect(closeFn).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
+
+  it("should call cleanup on unhandledRejection", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+
+    const rejected = Promise.reject(new Error("rejected"));
+    rejected.catch(() => {}); // Prevent unhandled rejection in test runner
+    process.emit("unhandledRejection", new Error("rejected"), rejected);
+
+    expect(closeFn).toHaveBeenCalledOnce();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
+
+  it("should not call cleanup on uncaughtException after untrackServer()", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+    untrackServer();
+
+    process.emit("uncaughtException", new Error("boom"));
+
+    expect(closeFn).not.toHaveBeenCalled();
+    // process.exit(1) is still called by the handler even with no cleanup
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
+
+  it("should not call cleanup on unhandledRejection after untrackServer()", () => {
+    const closeFn = vi.fn();
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    trackServer(closeFn);
+    untrackServer();
+
+    const rejected = Promise.reject(new Error("rejected"));
+    rejected.catch(() => {}); // Prevent unhandled rejection in test runner
+    process.emit("unhandledRejection", new Error("rejected"), rejected);
+
+    expect(closeFn).not.toHaveBeenCalled();
+    // process.exit(1) is still called by the handler even with no cleanup
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    exitSpy.mockRestore();
+  });
+});
+
+// ── startWithRetry ──────────────────────────────────────────────────────
+
+describe("startWithRetry", () => {
+  it("should return the factory result on first success", async () => {
+    const factory = vi.fn().mockResolvedValue({ port: 12345 });
+
+    const result = await startWithRetry(factory);
+
+    expect(result).toEqual({ port: 12345 });
+    expect(factory).toHaveBeenCalledOnce();
+  });
+
+  it("should retry on EADDRINUSE and succeed on second attempt", async () => {
+    const factory = vi.fn()
+      .mockRejectedValueOnce(new Error("EADDRINUSE: address already in use"))
+      .mockResolvedValueOnce({ port: 54321 });
+
+    const result = await startWithRetry(factory);
+
+    expect(result).toEqual({ port: 54321 });
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
+  it("should retry on 'port in use' variations", async () => {
+    const factory = vi.fn()
+      .mockRejectedValueOnce(new Error("port 8080 in use"))
+      .mockResolvedValueOnce({ ok: true });
+
+    const result = await startWithRetry(factory);
+
+    expect(result).toEqual({ ok: true });
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
+  it("should retry on 'already listening' variations", async () => {
+    const factory = vi.fn()
+      .mockRejectedValueOnce(new Error("already listening on port 3000"))
+      .mockResolvedValueOnce({ ok: true });
+
+    const result = await startWithRetry(factory);
+
+    expect(result).toEqual({ ok: true });
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
+  it("should propagate non-port-conflict errors immediately", async () => {
+    const factory = vi.fn()
+      .mockRejectedValue(new Error("ECONNREFUSED: connection refused"));
+
+    await expect(startWithRetry(factory)).rejects.toThrow("ECONNREFUSED: connection refused");
+    expect(factory).toHaveBeenCalledOnce();
+  });
+
+  it("should throw the last error after exhausting all attempts", async () => {
+    const factory = vi.fn()
+      .mockRejectedValue(new Error("EADDRINUSE: address already in use"));
+
+    await expect(startWithRetry(factory)).rejects.toThrow("EADDRINUSE: address already in use");
+    expect(factory).toHaveBeenCalledTimes(3);
+  });
+
+  it("should respect a custom maxAttempts", async () => {
+    const factory = vi.fn()
+      .mockRejectedValue(new Error("EADDRINUSE: address already in use"));
+
+    await expect(startWithRetry(factory, 5)).rejects.toThrow("EADDRINUSE");
+    expect(factory).toHaveBeenCalledTimes(5);
+  });
+
+  it("should succeed on the last allowed attempt", async () => {
+    const factory = vi.fn()
+      .mockRejectedValueOnce(new Error("EADDRINUSE"))
+      .mockRejectedValueOnce(new Error("EADDRINUSE"))
+      .mockResolvedValueOnce({ recovered: true });
+
+    const result = await startWithRetry(factory);
+
+    expect(result).toEqual({ recovered: true });
+    expect(factory).toHaveBeenCalledTimes(3);
+  });
+
+  it("should not retry on non-Error thrown values that are not port conflicts", async () => {
+    const factory = vi.fn().mockRejectedValue("some string error");
+
+    await expect(startWithRetry(factory)).rejects.toBe("some string error");
+    expect(factory).toHaveBeenCalledOnce();
+  });
+
+  it("should retry on non-Error thrown values that match port conflict pattern", async () => {
+    const factory = vi.fn()
+      .mockRejectedValueOnce("EADDRINUSE: port taken")
+      .mockResolvedValueOnce({ ok: true });
+
+    const result = await startWithRetry(factory);
+
+    expect(result).toEqual({ ok: true });
+    expect(factory).toHaveBeenCalledTimes(2);
+  });
+
+  it("should work with maxAttempts of 1 (no retries)", async () => {
+    const factory = vi.fn()
+      .mockRejectedValue(new Error("EADDRINUSE"));
+
+    await expect(startWithRetry(factory, 1)).rejects.toThrow("EADDRINUSE");
+    expect(factory).toHaveBeenCalledOnce();
   });
 });

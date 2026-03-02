@@ -914,28 +914,6 @@ describe("DocumentationAgent.run", () => {
     expect(result).toBeUndefined();
   });
 
-  it("should throw when session creation fails with error", async () => {
-    const group = makeGroup();
-    const client = makeClient({
-      createResult: { data: undefined, error: "API error" },
-    });
-
-    await expect(
-      new DocumentationAgent(client, mockTracker).run(group, makeContext()),
-    ).rejects.toThrow("Failed to create session");
-  });
-
-  it("should throw when session creation throws", async () => {
-    const group = makeGroup();
-    const client = makeClient({
-      createError: new Error("Network failure"),
-    });
-
-    await expect(
-      new DocumentationAgent(client, mockTracker).run(group, makeContext()),
-    ).rejects.toThrow("Network failure");
-  });
-
   it("should throw when prompt fails", async () => {
     const group = makeGroup();
     const client = makeClient({

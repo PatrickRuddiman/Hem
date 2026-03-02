@@ -1,9 +1,19 @@
 # Changelog Management
 
+## What it does
+
 The changelog module (`src/changelog.ts`) manages the `changelog.md` file in
-Hem's documentation destination directory. This file serves two purposes: it
+Hem's documentation destination directory (see [Output Management](../terminal-ui-and-progress/output-management.md) for how this directory is managed). This file serves two purposes: it
 records a human-readable history of documentation runs, and it embeds machine-
 readable commit SHA markers that enable [incremental generation](./overview.md).
+
+## Why it exists
+
+Incremental generation relies on knowing which commit was last documented. The
+changelog provides this by embedding a machine-readable SHA marker in each entry.
+Without it, every Hem run would be a full run — re-documenting all files
+regardless of whether the source changed. The changelog also gives human readers
+a history of which documentation pages were updated and when.
 
 ## What `changelog.md` contains
 
@@ -79,6 +89,40 @@ SHA=$(grep -m1 -oP '(?<=hem-sha: )[0-9a-f]+' docs/changelog.md)
 git cat-file -t "$SHA"  # Should print "commit"
 ```
 
+## SHA marker survival across Markdown renderers
+
+The SHA marker uses an HTML comment (`<!-- hem-sha: <hex> -->`), which raises
+the question: could a Markdown renderer strip it?
+
+**CommonMark specification**: The [CommonMark spec (section 6.6, "Raw
+HTML")](https://spec.commonmark.org/0.31.2/#raw-html) defines HTML comments as
+valid inline raw HTML. A conforming CommonMark renderer passes HTML comments
+through to the output unchanged. The comment syntax `<!-- ... -->` is explicitly
+recognized and preserved.
+
+**In practice**: All major Markdown renderers preserve HTML comments:
+
+| Renderer | Preserves HTML comments | Notes |
+|---|---|---|
+| GitHub Flavored Markdown | Yes | Comments are invisible in rendered view but present in source |
+| CommonMark-compliant renderers | Yes | Required by the specification |
+| Pandoc | Yes | Passes through raw HTML by default |
+| Hugo (Goldmark) | Yes | Default CommonMark-based renderer |
+| MkDocs (Python-Markdown) | Yes | Preserves comments in output |
+| Docusaurus (MDX) | Depends on config | MDX mode may strip HTML comments; classic Markdown mode preserves them |
+
+**Risk assessment**: The SHA marker is safe in all CommonMark-compliant
+renderers. The only scenario where it could be stripped is if a renderer
+explicitly filters HTML comments (e.g., a security-sanitizing renderer that
+strips all HTML). Hem reads the raw Markdown file directly via
+`fs.readFile()`, not the rendered HTML output, so even if a renderer strips
+comments during display, the marker remains in the source file.
+
+**Edge case**: If a user manually edits `changelog.md` using a WYSIWYG Markdown
+editor that strips HTML comments on save (some editors do this), the SHA marker
+would be lost. The next Hem run would treat it as an initial run. To prevent
+this, avoid editing `changelog.md` with editors that modify HTML comments.
+
 ## Reading the previous SHA
 
 `readLastSHA()` at `src/changelog.ts:39-53`:
@@ -111,7 +155,9 @@ To manually fix a corrupted changelog:
 ## Computing changed source files
 
 `computeChangedFiles()` at `src/changelog.ts:70-105` determines which source
-files changed between the previous SHA and the current HEAD:
+files changed between the previous SHA and the current HEAD. See the
+[Integration Reference](./integration-reference.md#git-cli) for Git CLI operational
+guidance and troubleshooting.
 
 1. Resolves `sourceRoot` to an absolute path.
 2. Runs `git diff --name-only <prevSHA>..HEAD -- .` with `cwd` set to the
@@ -120,7 +166,7 @@ files changed between the previous SHA and the current HEAD:
 3. Runs `git rev-parse --show-toplevel` to determine the repository root.
 4. Computes the relative path from the repo root to the source directory.
 5. Strips the source directory prefix from each diff output line so the
-   returned paths are relative to `sourceRoot` (matching `FileInfo.path`).
+   returned paths are relative to `sourceRoot` (matching [`FileInfo.path`](../discovery-and-grouping/shared-types.md#fileinfo)).
 
 ### Path normalization
 
@@ -154,7 +200,9 @@ documentation was generated from.
 
 `detectChangedDocs()` at `src/changelog.ts:136-166` uses
 `git status --porcelain .` on the destination directory to find files that were
-created or modified during the current Hem run:
+created or modified during the current Hem run. See the
+[Integration Reference](./integration-reference.md#how-git-status---porcelain-works) for
+details on the porcelain output format:
 
 1. Runs `git status --porcelain .` with `cwd` set to the destination directory.
 2. If git is not available or the destination is not in a git repository, the
@@ -172,7 +220,7 @@ from the changed docs list:
 
 | File | Why excluded |
 |---|---|
-| `index.md` | Regenerated procedurally every run (would always appear as changed) |
+| `index.md` | Regenerated procedurally every run (would always appear as changed) -- see [Output Management](../terminal-ui-and-progress/output-management.md#table-of-contents-generation) |
 | `architecture.md` | Regenerated every run by the architecture agent |
 | `changelog.md` | The changelog itself is always modified (circular reference) |
 
@@ -226,11 +274,43 @@ CI), use separate destination directories.
 
 ### Best-effort semantics
 
-The changelog write at `src/index.ts:752-758` is wrapped in a try-catch that
+The changelog write at `src/index.ts:785-806` is wrapped in a try-catch that
 logs a warning on failure (in verbose mode) but does not fail the pipeline.
 This is intentional -- a changelog write failure should not invalidate an
 otherwise successful documentation run. The next run will simply treat it as
 an initial run (since no SHA marker exists).
+
+### Interrupted run recovery
+
+The changelog entry is written as the **final step** of the pipeline
+(`src/index.ts:785`), after all documentation generation and post-processing
+have completed. If Hem is interrupted before this point (Ctrl+C, process kill,
+crash, power loss), the following state is left behind:
+
+| Interrupted during | State on disk | Recovery behavior |
+|---|---|---|
+| Pre-generation (diff-scoping) | No new docs written | Next run behaves identically (same `prevSHA` in changelog) |
+| Documentation generation (sessions in progress) | Partial doc pages written by completed sessions; in-progress sessions may have partial output | Next run re-reads the **unchanged** `changelog.md`, computes the same diff, and re-documents the same changed files. Successfully written pages are overwritten. |
+| Post-processing (org, xref, arch, index) | Most doc pages written; structural files may be missing or incomplete | Same as above -- the old `prevSHA` is reused, triggering a full re-generation of the same scope. |
+| Changelog write itself | All docs written; `changelog.md` not updated | Same as above -- Hem sees the old `prevSHA` and re-documents the same changed files. The already-written pages are overwritten with identical content. |
+
+**Key property**: Because `writeChangelogEntry()` is the last step, an
+interrupted run is always safe to re-run. The old `prevSHA` remains in
+`changelog.md`, so Hem recomputes the same diff and re-documents the same
+files. No manual intervention is required.
+
+**Partial output from interrupted sessions**: If Hem is killed during an
+active OpenCode session, the session's [documentation agent](../exploration-and-documentation/documentation-agent.md) may have written
+partial Markdown files to the destination directory. These partial files
+persist on disk. On the next run, the same files are in scope (because the
+changelog was not updated), and the documentation agent overwrites them with
+complete content.
+
+**When manual cleanup is needed**: The only scenario that requires manual
+intervention is if an interrupted run left behind doc pages for a group that
+no longer has changed source files on re-run (e.g., if a commit was amended
+between the interrupted run and the re-run). In this case, the stale partial
+pages remain. Use `--full` or manually delete them.
 
 ## Related documentation
 
@@ -243,10 +323,17 @@ an initial run (since no SHA marker exists).
 - [Output Management](../terminal-ui-and-progress/output-management.md) --
   Destination directory operations and path safety
 - [Shared Type Definitions](../terminal-ui-and-progress/shared-types.md) --
-  `CLIOptions.full` flag definition
+  `FileInfo`, `FileGroup`, `CLIOptions.full`, and other types used by the
+  incremental generation pipeline
+- [Documentation Agent](../exploration-and-documentation/documentation-agent.md) --
+  The writing agent whose output is recorded in the changelog
 - [Exploration & Documentation Pipeline](../exploration-and-documentation/overview.md) --
   The documentation generation phases that produce the files recorded in the changelog
 - [File Discovery](../discovery-and-grouping/file-discovery.md) --
   How `discoverFiles()` produces the `FileInfo[]` array that feeds into diff-scoping
+- [Discovery Shared Types](../discovery-and-grouping/shared-types.md) --
+  `FileInfo` interface consumed by `scopeToChangedFiles()`
+- [Organization Agent](../inter-agent-communication/organization-agent.md) --
+  Post-processing agent that may restructure documentation files before the changelog entry is written
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) --
   Debugging post-processing issues that may affect changelog accuracy

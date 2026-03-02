@@ -57,9 +57,9 @@ with 500 files averaging 10 KB each, this takes approximately 1-3 seconds on
 local SSDs. For larger codebases (1000+ files) or network-mounted filesystems,
 this could become a bottleneck.
 
-A future optimization would be to use `p-limit` (already a project dependency)
-to read files in parallel with a bounded concurrency of, for example, 20
-simultaneous reads. This would reduce I/O wait time significantly on systems
+A future optimization would be to use `p-limit` (already a project dependency,
+see [integration reference](./integration-reference.md)) to read files in
+parallel with a bounded concurrency of, for example, 20 simultaneous reads. This would reduce I/O wait time significantly on systems
 with high I/O parallelism.
 
 Files that fail to read receive an error placeholder string
@@ -147,7 +147,9 @@ dynamic truncation based on file count -- this is a known area for improvement.
 The OpenCode SDK does not impose a hard message size limit at the SDK level;
 limits are determined by the underlying LLM model. If the prompt exceeds the
 model's context window, the session will return an error, and `GroupingAgent`
-will fall back to heuristic grouping.
+will fall back to heuristic grouping. During [incremental generation](../incremental-generation/overview.md),
+the file set entering this step may already be narrowed by
+[diff scoping](../incremental-generation/diff-scoping.md).
 
 ### Step 4: Create session and send prompt
 
@@ -241,7 +243,8 @@ This is handled in two places:
   `createResult.error`.
 
 Both paths check `isAuthExpired()` from `src/auth.ts` and throw
-`AuthExpiredError` with a descriptive message.
+`AuthExpiredError` with a descriptive message. See
+[Session Management -- AuthExpiredError Propagation](../exploration-and-documentation/session-management.md#authexpirederror-propagation) for how auth errors propagate across all agents.
 
 ### Cost considerations
 
@@ -272,7 +275,11 @@ the fallback.
 - [Pipeline overview](./overview.md) -- How LLM grouping fits into the fallback strategy
 - [File discovery](./file-discovery.md) -- Produces the `FileInfo[]` input
 - [Heuristic grouping](./heuristic-grouping.md) -- Deterministic fallback when LLM grouping fails
-- [Integration reference](./integrations.md) -- OpenCode SDK and fs/promises operational details
+- [Integration reference](./integration-reference.md) -- OpenCode SDK and fs/promises operational details
 - [Shared types](./shared-types.md) -- `FileInfo` and `FileGroup` interface definitions
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()`, `extractJSON()`, and session tracking
 - [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- Downstream agent that consumes the groups produced here
+- [Incremental Generation](../incremental-generation/overview.md) -- How diff-scoping narrows the file set before grouping
+- [Diff Scoping](../incremental-generation/diff-scoping.md) -- How `scopeToChangedFiles()` filters discovered files to only changed sources
+- [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- Terminal UI that displays the `grouping` phase
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging the post-processing organization pass that runs after documentation generation

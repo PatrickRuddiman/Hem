@@ -16,7 +16,7 @@ Ink is React for the terminal. It uses [Yoga](https://github.com/facebook/yoga)
 escape sequences. Hem uses Ink to render:
 
 - Interactive auth prompts (arrow-key navigation, text input)
-- The pipeline progress dashboard (phase rows, group status, spinners)
+- The [pipeline progress dashboard](./progress-dashboard.md) (phase rows, group status, spinners)
 - The final summary
 
 ### How to debug Ink rendering issues
@@ -24,7 +24,7 @@ escape sequences. Hem uses Ink to render:
 If terminal output looks garbled or truncated:
 
 1. **Run with `--verbose`**: This bypasses Ink entirely and uses the
-   `LogDashboard` fallback, which outputs plain text log lines. If verbose mode
+   [`LogDashboard`](./progress-dashboard.md#logdashboard-non-tty-fallback) fallback, which outputs plain text log lines. If verbose mode
    works correctly, the issue is Ink-specific.
 
 2. **Check your `TERM` variable**: Ink relies on ANSI escape codes. Ensure
@@ -37,8 +37,8 @@ If terminal output looks garbled or truncated:
 
 4. **Look for concurrent stdout writes**: Ink manages the entire stdout stream.
    If other code calls `console.log()` while Ink is rendering, it will corrupt
-   the display. Hem prevents this by routing all agent output through OpenCode
-   sessions, but custom modifications should avoid direct stdout writes during
+   the display. Hem prevents this by routing all agent output through [OpenCode
+   sessions](../exploration-and-documentation/session-management.md), but custom modifications should avoid direct stdout writes during
    dashboard rendering.
 
 5. **Check for stale Ink processes**: If a previous Hem run was killed
@@ -79,7 +79,7 @@ expect(lastFrame()).toContain("[discovery]");
 expect(lastFrame()).toContain("Found 42 files");
 ```
 
-The `LogDashboard` class is testable without any TTY — inject a mock `log`
+The [`LogDashboard`](./progress-dashboard.md#logdashboard-non-tty-fallback) class is testable without any TTY — inject a mock `log`
 function:
 
 ```typescript
@@ -114,7 +114,7 @@ If you need to log debug information during development, write to stderr instead
 
 ### What ink-spinner does in Hem
 
-The `Spinner` component provides animated loading indicators in the dashboard.
+The [`Spinner`](./progress-dashboard.md#grouprow) component provides animated loading indicators in the dashboard.
 Hem uses the `dots` spinner type, which cycles through `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏`.
 
 ### Available spinner types
@@ -172,7 +172,7 @@ browser, but the "DOM" being updated is a terminal character grid instead of
 HTML elements:
 
 1. **Virtual tree diffing**: When `setState` is called, React diffs the previous
-   and next virtual component trees.
+   and next virtual component trees (see [state update mechanism](./progress-dashboard.md#state-update-mechanism)).
 2. **Yoga layout**: Changed components trigger Yoga layout recomputation for
    affected branches.
 3. **Terminal patch**: Ink translates layout changes into ANSI escape sequences
@@ -290,5 +290,9 @@ to prevent issues if the Node.js default changes in a future version.
   integrations documented here
 - [File Discovery](../discovery-and-grouping/file-discovery.md) -- Also uses
   fast-glob for source file scanning with similar configuration
-- [Discovery Integrations](../discovery-and-grouping/integrations.md) --
+- [Discovery Integration Reference](../discovery-and-grouping/integration-reference.md) --
   Integration details for the discovery layer (fast-glob, p-limit, OpenCode SDK)
+- [Session Management](../exploration-and-documentation/session-management.md) --
+  `promptAndWait()` and SSE subscription used by agents whose output Ink renders
+- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging
+  broadcast and SSE relay issues that surface during Ink-rendered pipeline phases

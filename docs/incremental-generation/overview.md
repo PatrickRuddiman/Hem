@@ -12,7 +12,7 @@ only for the modified subset. This is managed through two modules --
 A full documentation run against a large codebase is expensive: it consumes LLM
 tokens, wall-clock time, and API quota for every file group. When a developer
 changes a handful of files between runs, re-documenting unchanged files wastes
-all three resources. The incremental generation system solves this by:
+all three resources. The [progress dashboard](../terminal-ui-and-progress/progress-dashboard.md) shows which groups are being processed in real time, making the impact of incremental scoping visible. The incremental generation system solves this by:
 
 1. **Recording state**: After each run, Hem writes a `changelog.md` entry
    containing the git commit SHA at the time of generation.
@@ -156,6 +156,49 @@ The `--full` CLI flag (`src/types.ts:247-251`) bypasses diff-scoping entirely:
   `prevSHA === null` (`src/index.ts:744`). This means a `--full` run over an
   existing changelog records a normal (non-initial) entry.
 
+## How groups are affected by incremental scoping
+
+Incremental scoping filters the `textFiles` array **before** the grouping
+phase runs. This means that groups are formed only from the changed files, not
+from the full codebase. The grouping agent (or heuristic fallback) at
+`src/index.ts:524` receives only the scoped subset of files.
+
+### Consequences for documentation structure
+
+| Scenario | Behavior |
+|---|---|
+| All files in a previous group changed | The grouping agent may recreate a group with the same or similar structure. Documentation is regenerated for that group. |
+| Some files in a previous group changed | Only the changed files enter grouping. The grouping agent forms new groups from the reduced file set. Previous documentation pages for unchanged files in the same group are **not updated**. |
+| No files in a previous group changed | None of those files enter the pipeline. The group is not recreated, and its documentation is untouched. |
+| New files added | New files appear in the scoped set and are grouped alongside other changed files. |
+
+### Groups are re-formed, not preserved
+
+A critical detail: Hem does **not** preserve group definitions across runs.
+Each run forms groups from scratch based on whatever files enter the grouping
+phase. During an incremental run, this means:
+
+1. The scoped `textFiles` (changed files only) are passed to the grouping agent
+   (`src/index.ts:524`).
+2. The grouping agent (or [heuristic fallback](../discovery-and-grouping/heuristic-grouping.md) at `src/index.ts:529`) clusters
+   these files into groups independently of any previous run's groups. The [LLM grouping agent](../discovery-and-grouping/llm-grouping-agent.md) is attempted first when available.
+3. The new groups may differ from previous runs -- a file that was in a
+   "database" group on a full run might land in a "utilities" group during an
+   incremental run if its group peers did not change.
+
+This means documentation pages produced by incremental runs may use different
+group names and directory structures than those from full runs. The
+[organization agent](../inter-agent-communication/organization-agent.md)
+mitigates this during post-processing by reorganizing and deduplicating, but
+some structural divergence is possible.
+
+### When to use `--full` to reset group structure
+
+If incremental runs have caused documentation structure to drift (e.g.,
+inconsistent group names, duplicate topics across groups), running `hem --full`
+re-documents the entire codebase and produces a consistent group structure from
+the full file set.
+
 ## The `isInitial` parameter
 
 The `isInitial` parameter passed to `writeChangelogEntry()` is determined by
@@ -196,5 +239,13 @@ as an initial run.
   The exploration and documentation phases that consume the scoped file set
 - [Heuristic Grouping](../discovery-and-grouping/heuristic-grouping.md) --
   How scoped files are clustered into groups after diff filtering
+- [LLM Grouping Agent](../discovery-and-grouping/llm-grouping-agent.md) --
+  LLM-based grouping attempted before heuristic fallback on the scoped file set
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) --
   Debugging the post-processing organization pass that runs after generation
+- [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) --
+  Terminal UI that displays pipeline progress including incremental run status
+- [Index Agent](../inter-agent-communication/index-agent.md) --
+  Post-processing agent that generates the landing page after all generation completes
+- [Output Management](../terminal-ui-and-progress/output-management.md) --
+  Destination directory scanning and cleanup after documentation generation
