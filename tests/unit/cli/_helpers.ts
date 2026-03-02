@@ -104,6 +104,24 @@ export function createMockResultsWithFailure(): GenerationResult[] {
   ];
 }
 
+/** Create a mock Provider for testing. */
+export function createMockProvider() {
+  const mockClient = createMockClient();
+  return {
+    initialize: vi.fn().mockResolvedValue(undefined),
+    getClient: vi.fn().mockReturnValue(mockClient),
+    createTracker: vi.fn().mockReturnValue({
+      track: vi.fn().mockResolvedValue("done"),
+      stop: vi.fn(),
+    }),
+    shutdown: vi.fn().mockResolvedValue(undefined),
+    config: {
+      model: { providerID: "opencode", modelID: "gpt-5-nano" },
+      destinationPath: "/tmp/docs",
+    },
+  };
+}
+
 /** Create a mock orchestrator result. */
 export function createMockOrchestrator() {
   return {
@@ -155,7 +173,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
     detectProjectName: vi.fn().mockResolvedValue("mock-project"),
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
-    createOrchestrator: vi.fn().mockResolvedValue(createMockOrchestrator()),
+    createProvider: vi.fn().mockReturnValue(createMockProvider()),
     generateDocumentation: vi.fn().mockResolvedValue({
       results: createMockResults(),
       explorationFindings: [],

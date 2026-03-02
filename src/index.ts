@@ -62,8 +62,9 @@ import { IndexAgent } from "./agents/index-agent.js";
 import { OrganizationAgent } from "./agents/organization-agent.js";
 import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
-import { createSessionTracker } from "./session.js";
-import { createOrchestrator, generateDocumentation, getExitCode } from "./orchestrator.js";
+import type { Provider } from "./providers/types.js";
+import { OpenCodeProvider } from "./providers/opencode.js";
+import { generateDocumentation, getExitCode } from "./orchestrator.js";
 import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD, computeAgentsPerGroup } from "./resources.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
@@ -115,7 +116,7 @@ export interface Dependencies {
   discoverFiles: typeof discoverFiles;
   detectProjectName: typeof detectProjectName;
   groupFiles: typeof groupFiles;
-  createOrchestrator: typeof createOrchestrator;
+  createProvider: (config: import("./providers/types.js").ProviderConfig) => Provider;
   generateDocumentation: typeof generateDocumentation;
   renderDashboard: (initialState: ProgressState, verbose?: boolean) => ReturnType<typeof renderDashboard>;
   generateTableOfContents: typeof generateTableOfContents;
@@ -149,7 +150,7 @@ export const defaultDeps: Dependencies = {
   discoverFiles,
   detectProjectName,
   groupFiles,
-  createOrchestrator,
+  createProvider: (config) => new OpenCodeProvider(config),
   generateDocumentation,
   renderDashboard,
   generateTableOfContents,
@@ -491,14 +492,23 @@ export async function handleGenerate(
       binaryFilesSkipped: binaryCount,
     });
 
-    // ── Step 10b: Start orchestrator ─────────────────────────────────────
+    const verboseLog = cliOptions.verbose
+      ? (msg: string) => {
+          const ts = new Date().toISOString().slice(11, 23);
+          process.stderr.write(`[${ts}] ${msg}\n`);
+        }
+      : undefined;
 
-    let orchestrator: Awaited<ReturnType<typeof deps.createOrchestrator>>;
+    // ── Step 10b: Start provider ─────────────────────────────────────
+
+    let provider: Provider;
     try {
-      orchestrator = await deps.createOrchestrator(
-        resolvedModel,
-        { destinationPath: absoluteDestination },
-      );
+      provider = deps.createProvider({
+        model: resolvedModel,
+        destinationPath: absoluteDestination,
+        verbose: verboseLog,
+      });
+      await provider.initialize();
     } catch (orchError: unknown) {
       const errorMessage =
         orchError instanceof Error ? orchError.message : String(orchError);
@@ -509,18 +519,10 @@ export async function handleGenerate(
     }
 
     // ── Step 10c: Grouping phase (LLM with heuristic fallback) ─────────
-    const verboseLog = cliOptions.verbose
-      ? (msg: string) => {
-          const ts = new Date().toISOString().slice(11, 23);
-          process.stderr.write(`[${ts}] ${msg}\n`);
-        }
-      : undefined;
 
-    const tracker = createSessionTracker(orchestrator.client as any, {
-      verbose: verboseLog,
-    });
+    const tracker = provider.createTracker();
 
-    const groupingAgent = new GroupingAgent(orchestrator.client as any, projectName, tracker);
+    const groupingAgent = new GroupingAgent(provider.getClient(), projectName, tracker);
     let groups = await groupingAgent.run(textFiles, verboseLog);
     if (!groups) {
       if (cliOptions.verbose) {
@@ -584,8 +586,8 @@ export async function handleGenerate(
     let results: GenerationResult[];
     let explorationFindings: ExplorationFindings[] = [];
     try {
-      const docAgent = new DocumentationAgent(orchestrator.client as any, tracker);
-      const exploreAgent = new ExplorationAgent(orchestrator.client as any, tracker);
+      const docAgent = new DocumentationAgent(provider.getClient(), tracker);
+      const exploreAgent = new ExplorationAgent(provider.getClient(), tracker);
       const genResult = await deps.generateDocumentation(
         docAgent,
         groups,
@@ -605,7 +607,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "organization" });
 
-        const orgAgent = new OrganizationAgent(orchestrator.client as any, tracker);
+        const orgAgent = new OrganizationAgent(provider.getClient(), tracker);
         await orgAgent.run(
           {
             projectName,
@@ -633,7 +635,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "crossref" });
 
-        const xrefAgent = new CrossRefAgent(orchestrator.client as any, tracker);
+        const xrefAgent = new CrossRefAgent(provider.getClient(), tracker);
         await xrefAgent.run(
           {
             projectName,
@@ -661,7 +663,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "architecture" });
 
-        const archAgent = new ArchitectureAgent(orchestrator.client as any, tracker);
+        const archAgent = new ArchitectureAgent(provider.getClient(), tracker);
         await archAgent.run(
           {
             projectName,
@@ -705,7 +707,7 @@ export async function handleGenerate(
 
           // Try AI-generated index.md with <!-- TOC --> placeholder
           try {
-            const indexAgent = new IndexAgent(orchestrator.client as any, tracker);
+            const indexAgent = new IndexAgent(provider.getClient(), tracker);
             await indexAgent.run(
               {
                 projectName,
@@ -771,7 +773,7 @@ export async function handleGenerate(
       await deps.removeEmptyDirs(absoluteDestination);
     } finally {
       tracker.stop();
-      await orchestrator.shutdown();
+      await provider.shutdown();
     }
 
     // ── Step 10k: Complete phase ──────────────────────────────────────

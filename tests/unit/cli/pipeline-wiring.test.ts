@@ -66,6 +66,7 @@ import {
   createMockFiles,
   createMockGroups,
   createMockOrchestrator,
+  createMockProvider,
   createMockResults,
   createMockResultsWithFailure,
 } from "./_helpers.js";
@@ -147,9 +148,9 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
           callOrder.push("groupFiles");
           return createMockGroups();
         }),
-        createOrchestrator: vi.fn().mockImplementation(async () => {
-          callOrder.push("createOrchestrator");
-          return createMockOrchestrator();
+        createProvider: vi.fn().mockImplementation(() => {
+          callOrder.push("createProvider");
+          return createMockProvider();
         }),
         generateDocumentation: vi.fn().mockImplementation(async () => {
           callOrder.push("generateDocumentation");
@@ -200,7 +201,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
 
       expect(callOrder).toEqual([
         "discoverFiles",
-        "createOrchestrator",
+        "createProvider",
         "groupFiles",
         "ensureDestinationDir",
         "generateDocumentation",
@@ -416,7 +417,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
   // ── Orchestrator lifecycle ────────────────────────────────────────
 
   describe("orchestrator lifecycle", () => {
-    it("should call createOrchestrator with resolved model", async () => {
+    it("should call createProvider with resolved model", async () => {
       const deps = createMockDeps();
       await handleGenerate(
         {
@@ -429,19 +430,21 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         deps,
       );
 
-      expect(deps.createOrchestrator).toHaveBeenCalledTimes(1);
-      const args = (deps.createOrchestrator as ReturnType<typeof vi.fn>).mock.calls[0]!;
-      expect(args[0]).toEqual({
-        providerID: "anthropic",
-        modelID: "claude-sonnet-4",
-      });
+      expect(deps.createProvider).toHaveBeenCalledTimes(1);
+      const args = (deps.createProvider as ReturnType<typeof vi.fn>).mock.calls[0]!;
+      expect(args[0]).toEqual(expect.objectContaining({
+        model: {
+          providerID: "anthropic",
+          modelID: "claude-sonnet-4",
+        },
+      }));
     });
 
-    it("should always call orchestrator.shutdown even when generation throws", async () => {
-      const mockOrchestrator = createMockOrchestrator();
+    it("should always call provider.shutdown even when generation throws", async () => {
+      const mockProvider = createMockProvider();
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        createProvider: vi.fn().mockReturnValue(mockProvider),
         generateDocumentation: vi.fn().mockRejectedValue(new Error("gen error")),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
@@ -451,7 +454,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         deps,
       );
 
-      expect(mockOrchestrator.shutdown).toHaveBeenCalledTimes(1);
+      expect(mockProvider.shutdown).toHaveBeenCalledTimes(1);
     });
 
     it("should pass a DocumentationAgent instance to generateDocumentation", async () => {

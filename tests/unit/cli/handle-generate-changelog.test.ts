@@ -147,7 +147,7 @@ describe("changelog + diff-scope pipeline", () => {
 
       await handleGenerate(defaultOpts, deps);
 
-      expect(deps.createOrchestrator).not.toHaveBeenCalled();
+      expect(deps.createProvider).not.toHaveBeenCalled();
     });
 
     it("should not write a changelog entry when no files changed", async () => {
@@ -178,7 +178,7 @@ describe("changelog + diff-scope pipeline", () => {
       expect(stderrOutput).toContain(
         "Changed files do not match the discovery filter",
       );
-      expect(deps.createOrchestrator).not.toHaveBeenCalled();
+      expect(deps.createProvider).not.toHaveBeenCalled();
     });
   });
 

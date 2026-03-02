@@ -64,6 +64,7 @@ import {
   createMockClient,
   createMockDashboard,
   createMockOrchestrator,
+  createMockProvider,
   createMockResults,
 } from "./_helpers.js";
 
@@ -204,10 +205,10 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
 
   describe("architecture overview generation", () => {
     it("should call ArchitectureAgent.run with expected params", async () => {
-      const mockOrchestrator = createMockOrchestrator();
+      const mockProvider = createMockProvider();
       const mockResults = createMockResults();
       const deps = createMockDeps({
-        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        createProvider: vi.fn().mockReturnValue(mockProvider),
         generateDocumentation: vi.fn().mockResolvedValue({
           results: mockResults,
           explorationFindings: [],
@@ -365,13 +366,19 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   // ── Indexing and orchestrator lifecycle ────────────────────────────
 
   describe("indexing and orchestrator lifecycle", () => {
-    it("should call indexing before orchestrator shutdown", async () => {
+    it("should call indexing before provider shutdown", async () => {
       const callOrder: string[] = [];
-      const mockOrchestrator = {
-        client: createMockClient(),
+      const mockProvider = {
+        initialize: vi.fn().mockResolvedValue(undefined),
+        getClient: vi.fn().mockReturnValue(createMockClient()),
+        createTracker: vi.fn().mockReturnValue({
+          track: vi.fn().mockResolvedValue("done"),
+          stop: vi.fn(),
+        }),
         shutdown: vi.fn().mockImplementation(async () => {
           callOrder.push("shutdown");
         }),
+        config: { model: { providerID: "opencode", modelID: "gpt-5-nano" }, destinationPath: "/tmp/docs" },
       };
       // Track ArchitectureAgent.run via the module-level mock
       mockArchRun.mockImplementation(async () => {
@@ -380,7 +387,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       });
 
       const deps = createMockDeps({
-        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        createProvider: vi.fn().mockReturnValue(mockProvider),
         scanDocFiles: vi.fn().mockImplementation(async () => {
           callOrder.push("scanDocFiles");
           return ["features/other.md"];
@@ -405,11 +412,11 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       expect(callOrder.indexOf("architectureAgent.run")).toBeLessThan(shutdownIdx);
     });
 
-    it("should still shutdown orchestrator when indexing fails", async () => {
-      const mockOrchestrator = createMockOrchestrator();
+    it("should still shutdown provider when indexing fails", async () => {
+      const mockProvider = createMockProvider();
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        createProvider: vi.fn().mockReturnValue(mockProvider),
         generateTableOfContents: vi.fn().mockImplementation(() => {
           throw new Error("indexing fail");
         }),
@@ -421,7 +428,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      expect(mockOrchestrator.shutdown).toHaveBeenCalledTimes(1);
+      expect(mockProvider.shutdown).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -500,9 +507,9 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
 
   describe("IndexAgent integration", () => {
     it("should call IndexAgent.run during indexing phase", async () => {
-      const mockOrchestrator = createMockOrchestrator();
+      const mockProvider = createMockProvider();
       const deps = createMockDeps({
-        createOrchestrator: vi.fn().mockResolvedValue(mockOrchestrator),
+        createProvider: vi.fn().mockReturnValue(mockProvider),
       });
 
       await handleGenerate(
