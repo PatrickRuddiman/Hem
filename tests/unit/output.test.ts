@@ -4,8 +4,6 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   ensureDestinationDir,
-  resolveOutputPath,
-  validateDestinationPath,
   generateTableOfContents,
   generateTocLinkList,
   replaceTocPlaceholder,
@@ -16,6 +14,7 @@ import {
   toKebabCase,
   removeEmptyDirs,
 } from "../../src/output.js";
+import { resolveOutputPath, validateDestinationPath } from "../../src/helpers/paths.js";
 
 /*
  * Tests for src/output.ts

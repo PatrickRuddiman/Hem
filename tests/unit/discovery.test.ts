@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { discoverFiles, isPathWithin, detectProjectName } from "../../src/discovery.js";
+import { discoverFiles, detectProjectName } from "../../src/discovery.js";
+import { isPathWithin } from "../../src/helpers/paths.js";
 
 /*
  * Tests for src/discovery.ts
