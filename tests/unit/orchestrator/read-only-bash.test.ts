@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { READ_ONLY_BASH } from "../../../src/orchestrator.js";
+import { READ_ONLY_BASH } from "../../../src/providers/opencode.js";
 
 /*
- * Tests for src/orchestrator.ts — READ_ONLY_BASH permission constant (T005)
+ * Tests for READ_ONLY_BASH permission constant from OpenCodeProvider (T005)
  *
  * Verifies that:
  *   - The constant is exported and accessible

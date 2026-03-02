@@ -1,0 +1,262 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { OpenCodeProvider, READ_ONLY_BASH, ORG_AGENT_BASH } from "../../../src/providers/index.js";
+import type { ProviderConfig } from "../../../src/providers/types.js";
+import type { CreateOpencodeFn } from "../../../src/providers/opencode.js";
+
+vi.mock("../../../src/server-utils.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server-utils.js")>();
+  return {
+    ...actual,
+    trackServer: vi.fn(),
+    untrackServer: vi.fn(),
+    startWithRetry: actual.startWithRetry,
+  };
+});
+
+function makeConfig(overrides?: Partial<ProviderConfig>): ProviderConfig {
+  return {
+    model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+    destinationPath: "/project/docs",
+    ...overrides,
+  };
+}
+
+function makeMockFactory(overrides?: {
+  client?: unknown;
+  server?: { url: string; close: ReturnType<typeof vi.fn> };
+  shouldThrow?: Error;
+}): CreateOpencodeFn {
+  if (overrides?.shouldThrow) {
+    return vi.fn().mockRejectedValue(overrides.shouldThrow) as unknown as CreateOpencodeFn;
+  }
+
+  const mockClient = overrides?.client ?? {
+    session: {
+      create: vi.fn(),
+      promptAsync: vi.fn(),
+      status: vi.fn().mockResolvedValue({ data: {} }),
+      messages: vi.fn(),
+      abort: vi.fn(),
+      delete: vi.fn(),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () {
+          /* empty */
+        })(),
+      }),
+    },
+  };
+
+  const mockServer = overrides?.server ?? {
+    url: "http://localhost:12345",
+    close: vi.fn(),
+  };
+
+  return vi.fn().mockResolvedValue({
+    client: mockClient,
+    server: mockServer,
+  }) as unknown as CreateOpencodeFn;
+}
+
+const mockFindPort = vi.fn().mockResolvedValue(54321);
+
+describe("OpenCodeProvider", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  describe("constructor and config", () => {
+    it("exposes the config via the config property", () => {
+      const cfg = makeConfig();
+      const provider = new OpenCodeProvider(cfg, makeMockFactory(), mockFindPort);
+      expect(provider.config).toEqual(cfg);
+    });
+  });
+
+  describe("initialize", () => {
+    it("calls the factory to start the OpenCode server", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      expect(factory).toHaveBeenCalledOnce();
+    });
+
+    it("is a no-op when called a second time", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      await provider.initialize();
+      expect(factory).toHaveBeenCalledOnce();
+    });
+
+    it("constructs model string from providerID/modelID", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "anthropic", modelID: "claude-sonnet-4" } }),
+        factory,
+        mockFindPort,
+      );
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      expect((callArgs.config as Record<string, unknown>).model).toBe("anthropic/claude-sonnet-4");
+    });
+
+    it("omits config.model when modelID is 'default'", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "opencode", modelID: "default" } }),
+        factory,
+        mockFindPort,
+      );
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      expect((callArgs.config as Record<string, unknown>).model).toBeUndefined();
+    });
+
+    it("passes the discovered port to the factory", async () => {
+      const factory = makeMockFactory();
+      mockFindPort.mockResolvedValue(9999);
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      expect(callArgs.port).toBe(9999);
+    });
+
+    it("throws with descriptive error when server fails to start", async () => {
+      const factory = makeMockFactory({ shouldThrow: new Error("EADDRINUSE") });
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await expect(provider.initialize()).rejects.toThrow("Failed to start OpenCode server");
+    });
+
+    it("includes port-conflict hint for EADDRINUSE errors", async () => {
+      const factory = makeMockFactory({ shouldThrow: new Error("EADDRINUSE") });
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await expect(provider.initialize()).rejects.toThrow("A process is already using this port");
+    });
+
+    it("includes Node.js/network hint for non-port errors", async () => {
+      const factory = makeMockFactory({ shouldThrow: new Error("something went wrong") });
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await expect(provider.initialize()).rejects.toThrow("Node.js version issue (requires 20+)");
+    });
+
+    it("includes --verbose hint in error message", async () => {
+      const factory = makeMockFactory({ shouldThrow: new Error("something went wrong") });
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await expect(provider.initialize()).rejects.toThrow("Run with --verbose for detailed logs.");
+    });
+  });
+
+  describe("getClient", () => {
+    it("throws if called before initialize", () => {
+      const provider = new OpenCodeProvider(makeConfig(), makeMockFactory(), mockFindPort);
+      expect(() => provider.getClient()).toThrow("OpenCodeProvider has not been initialized");
+    });
+
+    it("returns the SessionClient after initialization", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const client = provider.getClient();
+      expect(client).toHaveProperty("session");
+      expect(client).toHaveProperty("event");
+    });
+
+    it("returns the same client on repeated calls", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const a = provider.getClient();
+      const b = provider.getClient();
+      expect(a).toBe(b);
+    });
+  });
+
+  describe("createTracker", () => {
+    it("throws if called before initialize", () => {
+      const provider = new OpenCodeProvider(makeConfig(), makeMockFactory(), mockFindPort);
+      expect(() => provider.createTracker()).toThrow("OpenCodeProvider has not been initialized");
+    });
+
+    it("returns a SessionTracker with track and stop methods", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const tracker = provider.createTracker();
+      expect(typeof tracker.track).toBe("function");
+      expect(typeof tracker.stop).toBe("function");
+    });
+
+    it("returns a new tracker on each call", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const a = provider.createTracker();
+      const b = provider.createTracker();
+      expect(a).not.toBe(b);
+    });
+  });
+
+  describe("shutdown", () => {
+    it("calls server.close() on shutdown", async () => {
+      const closeFn = vi.fn();
+      const factory = makeMockFactory({ server: { url: "http://localhost:12345", close: closeFn } });
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      await provider.shutdown();
+      expect(closeFn).toHaveBeenCalled();
+    });
+
+    it("is a no-op if never initialized", async () => {
+      const provider = new OpenCodeProvider(makeConfig(), makeMockFactory(), mockFindPort);
+      await expect(provider.shutdown()).resolves.toBeUndefined();
+    });
+
+    it("nulls the client after shutdown", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      await provider.shutdown();
+      expect(() => provider.getClient()).toThrow("OpenCodeProvider has not been initialized");
+    });
+  });
+
+  describe("permission configuration", () => {
+    it("configures per-agent permissions", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      const agent = (callArgs.config as Record<string, unknown>).agent as Record<string, unknown>;
+      expect(agent).toHaveProperty("hem-explore");
+      expect(agent).toHaveProperty("hem-doc");
+      expect(agent).toHaveProperty("hem-arch");
+      expect(agent).toHaveProperty("hem-org");
+      expect(agent).toHaveProperty("hem-xref");
+      expect(agent).toHaveProperty("hem-group");
+    });
+
+    it("sets global baseline permissions to deny", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      const permission = (callArgs.config as Record<string, unknown>).permission as Record<string, string>;
+      expect(permission.edit).toBe("deny");
+      expect(permission.bash).toBe("deny");
+      expect(permission.webfetch).toBe("deny");
+    });
+
+    it("configures the broadcast MCP server", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(makeConfig(), factory, mockFindPort);
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      const mcp = (callArgs.config as Record<string, unknown>).mcp as Record<string, unknown>;
+      const broadcast = mcp["hem-broadcast"] as Record<string, unknown>;
+      expect(broadcast.type).toBe("local");
+      expect(broadcast.enabled).toBe(true);
+    });
+  });
+});

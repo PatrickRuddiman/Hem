@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createOrchestrator, READ_ONLY_BASH, ORG_AGENT_BASH } from "../../../src/orchestrator.js";
+import { createOrchestrator } from "../../../src/orchestrator.js";
+import { READ_ONLY_BASH, ORG_AGENT_BASH } from "../../../src/providers/opencode.js";
 import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helpers.js";
 
 /*
- * Tests for src/orchestrator.ts — per-agent permission profiles (T007)
+ * Tests for per-agent permission profiles via OpenCodeProvider (T007)
  *
  * Verifies that:
  *   - createOrchestrator configures per-agent permission overrides

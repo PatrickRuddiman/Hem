@@ -1,13 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createOrchestrator } from "../../../src/orchestrator.js";
-import type { CreateOpencodeFn } from "../../../src/orchestrator.js";
+import type { CreateOpencodeFn } from "../../../src/providers/opencode.js";
 import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helpers.js";
 
 /*
  * Tests for src/orchestrator.ts — OpenCode server lifecycle (T022, T027)
  *
+ * createOrchestrator() delegates to OpenCodeProvider for server lifecycle,
+ * permission configuration, and MCP tool setup.
+ *
  * Verifies that:
- *   - createOrchestrator starts the OpenCode server with correct config
+ *   - createOrchestrator delegates to OpenCodeProvider with correct config
  *   - config.model is set to "providerID/modelID"
  *   - config.permission.edit is set to "deny" (safety: no direct edits)
  *   - config.permission.bash is set to "deny" (safety: no shell commands)

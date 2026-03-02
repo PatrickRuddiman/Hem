@@ -44,6 +44,7 @@ import {
   createMockDeps,
   createMockDashboard,
   createMockOrchestrator,
+  createMockProvider,
 } from "./_helpers.js";
 
 /*
@@ -432,10 +433,10 @@ describe("CLI entry point — T046: auth expired during generation", () => {
     expect(mockDashboard.waitUntilExit).toHaveBeenCalled();
   });
 
-  it("should clean up the orchestrator server after AuthExpiredError", async () => {
-    const mockOrch = createMockOrchestrator();
+  it("should clean up the provider after AuthExpiredError", async () => {
+    const mockProv = createMockProvider();
     const deps = createMockDeps({
-      createOrchestrator: vi.fn().mockResolvedValue(mockOrch),
+      createProvider: vi.fn().mockReturnValue(mockProv),
       generateDocumentation: vi.fn().mockRejectedValue(
         new AuthExpiredError("anthropic"),
       ),
@@ -443,8 +444,8 @@ describe("CLI entry point — T046: auth expired during generation", () => {
 
     await handleGenerate(baseOpts, deps);
 
-    // Orchestrator shutdown should be called
-    expect(mockOrch.shutdown).toHaveBeenCalled();
+    // Provider shutdown should be called
+    expect(mockProv.shutdown).toHaveBeenCalled();
   });
 
   it("should clean up the auth server after AuthExpiredError", async () => {
@@ -650,10 +651,10 @@ describe("CLI entry point — T048: invalid --api-key during generation", () => 
     expect(mockDashboard.waitUntilExit).toHaveBeenCalled();
   });
 
-  it("should clean up the orchestrator server after invalid API key error", async () => {
-    const mockOrch = createMockOrchestrator();
+  it("should clean up the provider after invalid API key error", async () => {
+    const mockProv = createMockProvider();
     const deps = createMockDeps({
-      createOrchestrator: vi.fn().mockResolvedValue(mockOrch),
+      createProvider: vi.fn().mockReturnValue(mockProv),
       generateDocumentation: vi.fn().mockRejectedValue(
         new AuthExpiredError("the configured provider"),
       ),
@@ -664,7 +665,7 @@ describe("CLI entry point — T048: invalid --api-key during generation", () => 
       deps,
     );
 
-    expect(mockOrch.shutdown).toHaveBeenCalled();
+    expect(mockProv.shutdown).toHaveBeenCalled();
   });
 
   it("should clean up the auth server after invalid API key error", async () => {
@@ -726,7 +727,7 @@ describe("CLI entry point — defaultDeps", () => {
     expect(typeof defaultDeps.checkSourceExists).toBe("function");
     expect(typeof defaultDeps.discoverFiles).toBe("function");
     expect(typeof defaultDeps.groupFiles).toBe("function");
-    expect(typeof defaultDeps.createOrchestrator).toBe("function");
+    expect(typeof defaultDeps.createProvider).toBe("function");
     expect(typeof defaultDeps.generateDocumentation).toBe("function");
     expect(typeof defaultDeps.renderDashboard).toBe("function");
     expect(typeof defaultDeps.generateTableOfContents).toBe("function");
@@ -812,7 +813,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
 
     expect(deps.discoverFiles).not.toHaveBeenCalled();
     expect(deps.groupFiles).not.toHaveBeenCalled();
-    expect(deps.createOrchestrator).not.toHaveBeenCalled();
+    expect(deps.createProvider).not.toHaveBeenCalled();
     expect(deps.generateDocumentation).not.toHaveBeenCalled();
   });
 
