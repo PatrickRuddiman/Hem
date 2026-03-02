@@ -3,6 +3,9 @@ import { buildProgram } from "../../../src/index.js";
 import type { Command } from "commander";
 import { createMockDeps } from "./_helpers.js";
 import { computeMaxConcurrency } from "../../../src/resources.js";
+import { createRequire } from "node:module";
+const require = createRequire(import.meta.url);
+const { version } = require("../../../package.json") as { version: string };
 
 /*
  * Tests for src/index.ts — buildProgram (T010)
@@ -38,7 +41,7 @@ describe("CLI entry point — buildProgram", () => {
     });
 
     it("should have a version from package.json", () => {
-      expect(prog.version()).toBe("1.0.0");
+      expect(prog.version()).toBe(version);
     });
   });
 
