@@ -9,6 +9,8 @@
 import { createSessionTracker } from "../session.js";
 import type { SessionClient, SessionTracker } from "../session.js";
 import type { Provider, ProviderConfig } from "./types.js";
+import { CopilotSessionAdapter } from "./copilot-adapter.js";
+import type { CopilotClientLike } from "./copilot-adapter.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -60,7 +62,16 @@ export class CopilotProvider implements Provider {
     factory?: CreateCopilotClientFn,
   ) {
     this._config = config;
-    this._factory = factory ?? CopilotProvider._defaultFactory;
+    this._factory = factory ?? (async (token: string) => {
+      const { CopilotClient } = await import("@github/copilot-sdk");
+      const copilot = new CopilotClient({ githubToken: token });
+      await copilot.start();
+      const adapter = new CopilotSessionAdapter(copilot as unknown as CopilotClientLike, this._config.model.modelID);
+      return {
+        client: adapter,
+        stop: async () => { await copilot.stop(); },
+      };
+    });
   }
 
   /** Returns the configuration used to initialize this provider. */
@@ -163,21 +174,5 @@ export class CopilotProvider implements Provider {
       if (value) return value;
     }
     return undefined;
-  }
-
-  /**
-   * Default factory that creates a real CopilotClient from the SDK.
-   * @internal
-   */
-  private static async _defaultFactory(_token: string): Promise<{
-    client: SessionClient;
-    stop: () => Promise<void>;
-  }> {
-    // Dynamic import to avoid loading the SDK at module level
-    const { CopilotClient } = await import("@github/copilot-sdk");
-    const copilot = new CopilotClient();
-    // The real adapter implementation will go here
-    // For now this is a placeholder — the CopilotSessionAdapter will wrap the client
-    throw new Error("Default Copilot factory not yet implemented — use a test factory override.");
   }
 }
