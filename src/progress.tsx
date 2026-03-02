@@ -20,6 +20,8 @@ import React, { useState, useCallback } from "react";
 import { render as inkRender, Box, Text, useInput } from "ink";
 import Spinner from "ink-spinner";
 import type { FreeModelInfo, ProgressState, GroupStatus } from "./types.js";
+import { formatElapsed } from "./helpers/format.js";
+export { formatElapsed } from "./helpers/format.js";
 
 // ── AuthPrompt ─────────────────────────────────────────────────────────
 
@@ -839,20 +841,6 @@ export interface SummaryProps {
   completedAt: number | undefined;
   /** Warnings to display. */
   warnings: string[];
-}
-
-/**
- * Format elapsed time as human-readable string.
- * @internal
- */
-export function formatElapsed(startMs: number, endMs: number): string {
-  const totalSeconds = Math.round((endMs - startMs) / 1000);
-  if (totalSeconds < 60) {
-    return `${totalSeconds}s`;
-  }
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
 }
 
 /**
