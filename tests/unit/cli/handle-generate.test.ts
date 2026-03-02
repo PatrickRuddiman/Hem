@@ -460,6 +460,10 @@ describe("CLI entry point — handleGenerate", () => {
           activeModel: undefined,
           isFirstRun: false,
         } satisfies AuthState),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "anthropic/claude-sonnet-4",
+          providerLabel: "Anthropic",
+        }),
       });
 
       await handleGenerate(
@@ -485,6 +489,10 @@ describe("CLI entry point — handleGenerate", () => {
           activeModel: undefined,
           isFirstRun: false,
         } satisfies AuthState),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "anthropic/claude-sonnet-4",
+          providerLabel: "Anthropic",
+        }),
       });
 
       await handleGenerate(
@@ -557,6 +565,10 @@ describe("CLI entry point — handleGenerate", () => {
           activeModel: undefined,
           isFirstRun: false,
         } satisfies AuthState),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "opencode/gpt-5-nano",
+          providerLabel: "OpenCode Zen",
+        }),
       });
 
       await handleGenerate(
@@ -589,6 +601,10 @@ describe("CLI entry point — handleGenerate", () => {
           activeModel: undefined,
           isFirstRun: false,
         } satisfies AuthState),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "anthropic/claude-sonnet-4",
+          providerLabel: "Anthropic",
+        }),
       });
 
       await handleGenerate(
@@ -620,6 +636,10 @@ describe("CLI entry point — handleGenerate", () => {
           providerID: "opencode",
           modelID: "gpt-5-nano",
         } satisfies ModelSelection),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "opencode/gpt-5-nano",
+          providerLabel: "OpenCode Zen",
+        }),
       });
 
       await handleGenerate(

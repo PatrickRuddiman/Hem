@@ -29,6 +29,7 @@ export function createMockClient() {
     },
     provider: {
       auth: vi.fn().mockResolvedValue({}),
+      list: vi.fn().mockResolvedValue({ data: { all: [], default: {}, connected: [] } }),
     },
   };
 }
@@ -151,6 +152,10 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     handleAuthList: vi.fn().mockResolvedValue(undefined),
     handleAuthLogout: vi.fn().mockResolvedValue(undefined),
     validateStoredModel: vi.fn().mockResolvedValue(true),
+    resolveActualModel: vi.fn().mockResolvedValue({
+      modelLabel: "opencode/default",
+      providerLabel: "Opencode",
+    }),
     checkSourceExists: vi.fn().mockResolvedValue(undefined),
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
     detectProjectName: vi.fn().mockResolvedValue("mock-project"),
