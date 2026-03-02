@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { discoverFiles, isPathWithin, detectProjectName } from "../../src/discovery.js";
+import { discoverFiles, detectProjectName } from "../../src/discovery.js";
 
 /*
  * Tests for src/discovery.ts
@@ -371,54 +371,6 @@ describe("discovery", () => {
       expect(paths).toContain("index.ts");
 
       await rm(join(SOURCE_DIR, "nested"), { recursive: true, force: true });
-    });
-  });
-
-  // ── isPathWithin ─────────────────────────────────────────────────
-
-  describe("isPathWithin", () => {
-    it("should return true when child is inside parent", () => {
-      expect(isPathWithin("/foo/bar/baz", "/foo/bar")).toBe(true);
-    });
-
-    it("should return true when child equals parent", () => {
-      expect(isPathWithin("/foo/bar", "/foo/bar")).toBe(true);
-    });
-
-    it("should return false when child is outside parent", () => {
-      expect(isPathWithin("/other/path", "/foo/bar")).toBe(false);
-    });
-
-    it("should return false for sibling with similar prefix", () => {
-      // /foo/barbaz should NOT be considered within /foo/bar
-      expect(isPathWithin("/foo/barbaz", "/foo/bar")).toBe(false);
-    });
-
-    it("should return true for deeply nested child", () => {
-      expect(isPathWithin("/a/b/c/d/e", "/a/b")).toBe(true);
-    });
-
-    it("should handle relative paths by resolving them", () => {
-      // Both paths will be resolved relative to cwd
-      const cwd = process.cwd();
-      expect(isPathWithin("src/foo", "src")).toBe(true);
-      expect(isPathWithin("src/foo", resolve(cwd, "src"))).toBe(true);
-    });
-
-    it("should return false when parent is inside child", () => {
-      expect(isPathWithin("/foo", "/foo/bar")).toBe(false);
-    });
-
-    it("should handle trailing slashes on parent", () => {
-      expect(isPathWithin("/foo/bar/baz", "/foo/bar/")).toBe(true);
-    });
-
-    it("should return false for completely unrelated paths", () => {
-      expect(isPathWithin("/usr/local/bin", "/home/user")).toBe(false);
-    });
-
-    it("should return true when child is direct child of parent", () => {
-      expect(isPathWithin("/foo/bar/file.txt", "/foo/bar")).toBe(true);
     });
   });
 

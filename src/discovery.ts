@@ -15,32 +15,7 @@ import { resolve, relative, extname, basename, dirname, join } from "node:path";
 import { stat, open, readFile, access } from "node:fs/promises";
 import fg from "fast-glob";
 import type { FileInfo } from "./types.js";
-
-/**
- * Checks whether `child` is within (or equal to) `parent` after
- * resolving both to absolute paths.
- *
- * Uses a trailing-separator prefix check to prevent false positives
- * where `/foo/bar` would incorrectly match `/foo/barbaz`.
- *
- * @param child - The path to test.
- * @param parent - The potential ancestor path.
- * @returns `true` if `child` is the same as or a descendant of `parent`.
- */
-export function isPathWithin(child: string, parent: string): boolean {
-  const absoluteChild = resolve(child);
-  const absoluteParent = resolve(parent);
-
-  if (absoluteChild === absoluteParent) {
-    return true;
-  }
-
-  const parentPrefix = absoluteParent.endsWith("/")
-    ? absoluteParent
-    : absoluteParent + "/";
-
-  return absoluteChild.startsWith(parentPrefix);
-}
+import { isPathWithin } from "./helpers/paths.js";
 
 /**
  * Known binary file extensions.

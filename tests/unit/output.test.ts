@@ -1,19 +1,15 @@
-import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { mkdir, rm, stat, readFile, writeFile, readdir, access, mkdtemp } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   ensureDestinationDir,
-  resolveOutputPath,
-  validateDestinationPath,
   generateTableOfContents,
   generateTocLinkList,
   replaceTocPlaceholder,
-  fileToTitle,
   writeTableOfContents,
   writeArchitectureOverview,
   scanDocFiles,
-  toKebabCase,
   removeEmptyDirs,
 } from "../../src/output.js";
 
@@ -24,16 +20,10 @@ import {
  *   - ensureDestinationDir() creates destination directory
  *   - ensureDestinationDir() handles already-existing directories idempotently
  *   - ensureDestinationDir() resolves relative paths to absolute
- *   - resolveOutputPath() resolves valid relative paths within destination
- *   - resolveOutputPath() rejects paths that escape the destination
- *   - resolveOutputPath() rejects paths with ".." traversal
- *   - validateDestinationPath() logs when destination is inside source
- *   - validateDestinationPath() stays silent when destination is outside source
  *   - scanDocFiles() discovers .md files in the destination directory
  *   - generateTableOfContents() produces correct Markdown from project name + file list
  *   - writeTableOfContents() writes content to index.md in destination
  *   - writeArchitectureOverview() writes content to architecture.md in destination
- *   - toKebabCase() converts names to kebab-case
  */
 
 // ── Test fixture paths ───────────────────────────────────────────────────
@@ -112,165 +102,6 @@ describe("output", () => {
       await ensureDestinationDir(destDir);
 
       expect(await dirExists(destDir)).toBe(true);
-    });
-  });
-
-  // ────────────────────────────────────────────────────────────────────
-  // resolveOutputPath
-  // ────────────────────────────────────────────────────────────────────
-  describe("resolveOutputPath", () => {
-    it("should resolve a simple relative path within destination", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "index.md");
-      expect(result).toBe(join(resolve(dest), "index.md"));
-    });
-
-    it("should resolve a nested relative path within destination", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "features/user.md");
-      expect(result).toBe(join(resolve(dest), "features", "user.md"));
-    });
-
-    it("should resolve paths in the layers/ subdirectory", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "layers/controllers.md");
-      expect(result).toBe(join(resolve(dest), "layers", "controllers.md"));
-    });
-
-    it("should reject paths with '..' that escape the destination", () => {
-      const dest = "/project/docs";
-      expect(() => resolveOutputPath(dest, "../secret.txt")).toThrow(
-        /escapes the destination directory/,
-      );
-    });
-
-    it("should reject paths with nested '..' that escape the destination", () => {
-      const dest = "/project/docs";
-      expect(() => resolveOutputPath(dest, "features/../../secret.txt")).toThrow(
-        /escapes the destination directory/,
-      );
-    });
-
-    it("should reject paths with deep '..' traversal", () => {
-      const dest = "/project/docs";
-      expect(() =>
-        resolveOutputPath(dest, "a/b/../../../../etc/passwd"),
-      ).toThrow(/escapes the destination directory/);
-    });
-
-    it("should allow '..' segments that stay within the destination", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "features/../layers/file.md");
-      expect(result).toBe(join(resolve(dest), "layers", "file.md"));
-    });
-
-    it("should handle relative destination paths by resolving them", () => {
-      const dest = "docs/output";
-      const result = resolveOutputPath(dest, "index.md");
-      expect(result).toBe(join(resolve(dest), "index.md"));
-    });
-
-    it("should handle paths with redundant separators", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "features//user.md");
-      expect(result).toBe(join(resolve(dest), "features", "user.md"));
-    });
-
-    it("should handle current directory segment '.'", () => {
-      const dest = "/project/docs";
-      const result = resolveOutputPath(dest, "./features/user.md");
-      expect(result).toBe(join(resolve(dest), "features", "user.md"));
-    });
-
-    it("should reject absolute paths that differ from destination", () => {
-      const dest = "/project/docs";
-      expect(() => resolveOutputPath(dest, "/etc/passwd")).toThrow(
-        /escapes the destination directory/,
-      );
-    });
-  });
-
-  // ────────────────────────────────────────────────────────────────────
-  // validateDestinationPath
-  // ────────────────────────────────────────────────────────────────────
-  describe("validateDestinationPath", () => {
-    it("should log a note when destination is inside source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/src/docs", "/project/src");
-
-      expect(logSpy).toHaveBeenCalledOnce();
-      expect(logSpy.mock.calls[0][0]).toContain("inside source");
-      expect(logSpy.mock.calls[0][0]).toContain("excluded from scanning");
-
-      logSpy.mockRestore();
-    });
-
-    it("should log a note when destination equals source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/src", "/project/src");
-
-      expect(logSpy).toHaveBeenCalledOnce();
-      expect(logSpy.mock.calls[0][0]).toContain("inside source");
-
-      logSpy.mockRestore();
-    });
-
-    it("should not log when destination is outside source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/docs", "/project/src");
-
-      expect(logSpy).not.toHaveBeenCalled();
-
-      logSpy.mockRestore();
-    });
-
-    it("should not log when destination is a sibling directory", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/docs", "/project/data");
-
-      expect(logSpy).not.toHaveBeenCalled();
-
-      logSpy.mockRestore();
-    });
-
-    it("should not log when destination starts with same prefix but is not a child", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      // /project/srcExtra is NOT inside /project/src
-      validateDestinationPath("/project/srcExtra", "/project/src");
-
-      expect(logSpy).not.toHaveBeenCalled();
-
-      logSpy.mockRestore();
-    });
-
-    it("should handle relative paths by resolving them", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      // Both resolve to the same dir, so destination === source
-      validateDestinationPath(".", ".");
-
-      expect(logSpy).toHaveBeenCalledOnce();
-
-      logSpy.mockRestore();
-    });
-
-    it("should log when destination is deeply nested inside source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath(
-        "/project/src/deep/nested/docs",
-        "/project/src",
-      );
-
-      expect(logSpy).toHaveBeenCalledOnce();
-      expect(logSpy.mock.calls[0][0]).toContain("inside source");
-
-      logSpy.mockRestore();
     });
   });
 
@@ -620,47 +451,6 @@ describe("output", () => {
   });
 
   // ────────────────────────────────────────────────────────────────────
-  // toKebabCase
-  // ────────────────────────────────────────────────────────────────────
-  describe("toKebabCase", () => {
-    it("should convert simple names to kebab-case", () => {
-      expect(toKebabCase("Database Connectivity")).toBe("database-connectivity");
-    });
-
-    it("should handle single words", () => {
-      expect(toKebabCase("Authentication")).toBe("authentication");
-    });
-
-    it("should convert uppercase names", () => {
-      expect(toKebabCase("DEPLOYMENT ISSUES")).toBe("deployment-issues");
-    });
-
-    it("should handle names with special characters", () => {
-      expect(toKebabCase("Database (Primary)")).toBe("database-primary");
-    });
-
-    it("should strip leading and trailing hyphens", () => {
-      expect(toKebabCase("  --hello-world--  ")).toBe("hello-world");
-    });
-
-    it("should collapse multiple non-alphanumeric characters to single hyphen", () => {
-      expect(toKebabCase("foo   bar___baz")).toBe("foo-bar-baz");
-    });
-
-    it("should handle empty string", () => {
-      expect(toKebabCase("")).toBe("");
-    });
-
-    it("should handle whitespace-only string", () => {
-      expect(toKebabCase("   ")).toBe("");
-    });
-
-    it("should handle names with numbers", () => {
-      expect(toKebabCase("Redis 6 Cluster")).toBe("redis-6-cluster");
-    });
-  });
-
-  // ────────────────────────────────────────────────────────────────────
   // removeEmptyDirs
   // ────────────────────────────────────────────────────────────────────
   describe("removeEmptyDirs", () => {
@@ -765,59 +555,6 @@ describe("output", () => {
 
       // Should not throw
       await expect(removeEmptyDirs(nonExistent)).resolves.toBeUndefined();
-    });
-  });
-
-  // ────────────────────────────────────────────────────────────────────
-  // fileToTitle (acronym awareness)
-  // ────────────────────────────────────────────────────────────────────
-  describe("fileToTitle", () => {
-    it("should convert kebab-case filename to Title Case", () => {
-      expect(fileToTitle("user-authentication.md")).toBe("User Authentication");
-    });
-
-    it("should uppercase known acronyms like LLM", () => {
-      expect(fileToTitle("llm-grouping-agent.md")).toBe("LLM Grouping Agent");
-    });
-
-    it("should uppercase CLI", () => {
-      expect(fileToTitle("cli-entry-point.md")).toBe("CLI Entry Point");
-    });
-
-    it("should uppercase SDK", () => {
-      expect(fileToTitle("sdk-integration.md")).toBe("SDK Integration");
-    });
-
-    it("should uppercase SSE", () => {
-      expect(fileToTitle("sse-relay-lifecycle.md")).toBe("SSE Relay Lifecycle");
-    });
-
-    it("should uppercase MCP", () => {
-      expect(fileToTitle("mcp-server.md")).toBe("MCP Server");
-    });
-
-    it("should uppercase API", () => {
-      expect(fileToTitle("api-endpoints.md")).toBe("API Endpoints");
-    });
-
-    it("should handle OpenCode special casing", () => {
-      expect(fileToTitle("opencode-server.md")).toBe("OpenCode Server");
-    });
-
-    it("should strip directory prefix", () => {
-      expect(fileToTitle("features/user-authentication.md")).toBe("User Authentication");
-    });
-
-    it("should handle deeply nested paths", () => {
-      expect(fileToTitle("a/b/c/my-file.md")).toBe("My File");
-    });
-
-    it("should handle single word filenames", () => {
-      expect(fileToTitle("overview.md")).toBe("Overview");
-    });
-
-    it("should handle multiple acronyms in one filename", () => {
-      expect(fileToTitle("llm-api-sdk.md")).toBe("LLM API SDK");
     });
   });
 

@@ -14,9 +14,11 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { extractJSON, promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
+import { extractJSON } from "../helpers/parsing.js";
+import { promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
 import type { FileInfo, FileGroup } from "../types.js";
-import { commonDirectory, toKebabCase } from "../grouping.js";
+import { commonDirectory } from "../grouping.js";
+import { toKebabCase } from "../helpers/strings.js";
 import { AuthExpiredError } from "../auth.js";
 import { BaseAgent } from "./base-agent.js";
 import pLimit from "p-limit";

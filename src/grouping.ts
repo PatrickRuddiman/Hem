@@ -11,6 +11,7 @@
 
 import { dirname } from "node:path";
 import type { FileInfo, FileGroup } from "./types.js";
+import { toKebabCase } from "./helpers/strings.js";
 
 // ── Layer detection ─────────────────────────────────────────────────────
 
@@ -106,22 +107,6 @@ const LAYER_DIRECTORIES: ReadonlyMap<string, string> = new Map([
 ]);
 
 // ── Helpers ─────────────────────────────────────────────────────────────
-
-/**
- * Converts a string to kebab-case.
- *
- * @param input - The string to convert.
- * @returns kebab-cased string.
- */
-export function toKebabCase(input: string): string {
-  return input
-    .replace(/([a-z])([A-Z])/g, "$1-$2")
-    .replace(/[\s_]+/g, "-")
-    .replace(/[^a-zA-Z0-9-]/g, "")
-    .toLowerCase()
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-}
 
 /**
  * Finds the common parent directory for a set of file paths.

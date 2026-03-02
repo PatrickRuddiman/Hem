@@ -20,26 +20,13 @@
  * Reference: spec.md US2 & US6, FR-007, FR-010.
  */
 
-import { resolve, join, normalize, relative, dirname } from "node:path";
+import { resolve, join } from "node:path";
 import { mkdir, writeFile, readdir, rmdir } from "node:fs/promises";
 import fg from "fast-glob";
-import { isPathWithin } from "./discovery.js";
+import { resolveOutputPath, validateDestinationPath } from "./helpers/paths.js";
+import { dirToHeading, fileToTitle } from "./helpers/strings.js";
 
 // ── Path Utilities ──────────────────────────────────────────────────────
-
-/**
- * Converts a name to kebab-case for use in file naming.
- *
- * @param name - The name to convert.
- * @returns Kebab-cased string suitable for use as a filename stem.
- */
-export function toKebabCase(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
 
 /**
  * Ensures the destination directory exists, creating it if necessary.
@@ -53,58 +40,6 @@ export async function ensureDestinationDir(
   const absoluteDestination = resolve(destinationPath);
 
   await mkdir(absoluteDestination, { recursive: true });
-}
-
-/**
- * Resolves the full output path for a file within the destination directory.
- *
- * Safety: Rejects any `relativePath` that would escape the destination
- * directory (e.g., paths containing `..` segments that resolve outside).
- *
- * @param destinationPath - Path to the destination directory.
- * @param relativePath    - Relative path for the output file.
- * @returns The resolved absolute output path.
- * @throws If the resolved path falls outside the destination directory.
- */
-export function resolveOutputPath(
-  destinationPath: string,
-  relativePath: string,
-): string {
-  const absoluteDestination = resolve(destinationPath);
-  const resolved = resolve(absoluteDestination, normalize(relativePath));
-
-  const rel = relative(absoluteDestination, resolved);
-  if (rel.startsWith("..") || resolve(absoluteDestination, rel) !== resolved) {
-    throw new Error(
-      `Output path "${relativePath}" escapes the destination directory "${absoluteDestination}".`,
-    );
-  }
-
-  return resolved;
-}
-
-/**
- * Validates the relationship between destination and source paths.
- *
- * When the destination directory is inside the source directory, logs
- * a note that destination files will be excluded from scanning.
- *
- * @param destinationPath - Path to the destination directory.
- * @param sourcePath - Path to the source directory.
- */
-export function validateDestinationPath(
-  destinationPath: string,
-  sourcePath: string,
-): void {
-  const absoluteDestination = resolve(destinationPath);
-  const absoluteSource = resolve(sourcePath);
-
-  if (isPathWithin(absoluteDestination, absoluteSource)) {
-    console.log(
-      `Note: Destination "${absoluteDestination}" is inside source "${absoluteSource}". ` +
-        `Destination files will be excluded from scanning.`,
-    );
-  }
 }
 
 // ── Disk Scanning ──────────────────────────────────────────────────────
@@ -284,69 +219,6 @@ export function replaceTocPlaceholder(
   }
   // Fallback: append TOC at the end
   return agentContent.trimEnd() + "\n\n" + tocLinkList;
-}
-
-/**
- * Converts a directory name to a section heading.
- *
- * Converts kebab-case directory names to Title Case:
- *   `user-auth` → `User Auth`
- *   `api` → `Api`
- *
- * @param dir - The directory name (without trailing slash).
- * @returns A human-readable heading string.
- */
-export function dirToHeading(dir: string): string {
-  return dir
-    .split("-")
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(" ");
-}
-
-/**
- * Known acronyms and special-cased words for title generation.
- *
- * When converting kebab-case filenames to Title Case, these words are
- * replaced with their canonical casing rather than naive first-letter
- * capitalization (e.g., `llm` → `LLM`, not `Llm`).
- */
-const ACRONYM_MAP: Record<string, string> = {
-  llm: "LLM",
-  cli: "CLI",
-  sdk: "SDK",
-  sse: "SSE",
-  mcp: "MCP",
-  api: "API",
-  ui: "UI",
-  opencode: "OpenCode",
-};
-
-/**
- * Derives a display title from a file path.
- *
- * Converts kebab-case filenames to Title Case with acronym awareness:
- *   `features/user-authentication.md` → `User Authentication`
- *   `llm-grouping-agent.md`          → `LLM Grouping Agent`
- *   `sse-relay-lifecycle.md`          → `SSE Relay Lifecycle`
- *
- * @param filePath - Relative file path.
- * @returns A human-readable title.
- */
-export function fileToTitle(filePath: string): string {
-  // Extract filename without extension and directory
-  const parts = filePath.split("/");
-  const filename = parts[parts.length - 1] ?? filePath;
-  const stem = filename.replace(/\.md$/, "");
-
-  // Convert kebab-case to Title Case with acronym awareness
-  return stem
-    .split("-")
-    .map((word) => {
-      const lower = word.toLowerCase();
-      if (ACRONYM_MAP[lower]) return ACRONYM_MAP[lower];
-      return word.charAt(0).toUpperCase() + word.slice(1);
-    })
-    .join(" ");
 }
 
 /**
