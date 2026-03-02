@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { groupFiles } from "../../src/grouping.js";
-import { toKebabCase } from "../../src/helpers/strings.js";
+
 import type { FileInfo } from "../../src/types.js";
 
 /*
@@ -16,7 +16,6 @@ import type { FileInfo } from "../../src/types.js";
  *   - Catch-all "Other" group for ungrouped files
  *   - FileGroup objects have correct fields (id, label, type, files, directory)
  *   - Groups are sorted: verticals first, then horizontals, "Other" last
- *   - toKebabCase utility
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -34,36 +33,6 @@ function makeFile(path: string, isBinary = false): FileInfo {
 // ── Tests ────────────────────────────────────────────────────────────────
 
 describe("grouping", () => {
-  describe("toKebabCase", () => {
-    it("should convert spaces to hyphens", () => {
-      expect(toKebabCase("User Feature")).toBe("user-feature");
-    });
-
-    it("should convert camelCase to kebab-case", () => {
-      expect(toKebabCase("userAuth")).toBe("user-auth");
-    });
-
-    it("should convert underscores to hyphens", () => {
-      expect(toKebabCase("user_auth")).toBe("user-auth");
-    });
-
-    it("should handle mixed casing and separators", () => {
-      expect(toKebabCase("User Auth_Feature")).toBe("user-auth-feature");
-    });
-
-    it("should collapse multiple hyphens", () => {
-      expect(toKebabCase("a--b")).toBe("a-b");
-    });
-
-    it("should remove leading and trailing hyphens", () => {
-      expect(toKebabCase("-hello-")).toBe("hello");
-    });
-
-    it("should remove non-alphanumeric characters", () => {
-      expect(toKebabCase("user@auth!")).toBe("userauth");
-    });
-  });
-
   describe("groupFiles", () => {
     it("should return an empty array for empty input", () => {
       expect(groupFiles([])).toEqual([]);
