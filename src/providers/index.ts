@@ -22,3 +22,4 @@ export type { CreateOpencodeFn } from "./opencode.js";
 
 export { CopilotProvider } from "./copilot.js";
 export type { CreateCopilotClientFn } from "./copilot.js";
+export { CopilotSessionAdapter } from "./copilot-adapter.js";
