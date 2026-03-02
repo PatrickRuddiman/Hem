@@ -18,8 +18,7 @@
  */
 
 import { readFile } from "node:fs/promises";
-import { resolve, join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve, join } from "node:path";
 import pLimit from "p-limit";
 import fg from "fast-glob";
 import type {
@@ -41,43 +40,12 @@ import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { AuthExpiredError } from "./auth.js";
-import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
+import { findFreePort } from "./server-utils.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
+import { OpenCodeProvider } from "./providers/index.js";
 
-// ── Permission Constants ────────────────────────────────────────────────
-
-/**
- * Read-only bash permission set for agents that need filesystem inspection
- * but must never modify files or run arbitrary commands.
- *
- * Reference: T005.
- */
-export const READ_ONLY_BASH = {
-  "cat *": "allow",
-  "head *": "allow",
-  "tail *": "allow",
-  "grep *": "allow",
-  "find *": "allow",
-  "ls *": "allow",
-  "wc *": "allow",
-  "file *": "allow",
-  "tree *": "allow",
-  "du *": "allow",
-  "git status *": "allow",
-  "git diff *": "allow",
-  "*": "deny",
-} as const;
-
-/**
- * Extended bash permission set for organization workers. Inherits all
- * read-only commands from {@link READ_ONLY_BASH} and additionally allows
- * `rm` so workers can delete files when executing arbiter DELETE decisions
- * instead of writing empty content as a deletion proxy.
- */
-export const ORG_AGENT_BASH = {
-  ...READ_ONLY_BASH,
-  "rm *": "allow",
-} as const;
+// Re-export permission constants from provider module for backward compatibility.
+export { READ_ONLY_BASH, ORG_AGENT_BASH } from "./providers/index.js";
 
 // ── Multi-Agent Exploration Constants ────────────────────────────────
 
@@ -291,17 +259,13 @@ export type CreateOpencodeFn = typeof createOpencode;
 /**
  * Starts the OpenCode server and returns a client with a shutdown function.
  *
- * Configures the server with:
- *   - `config.model` set to `"providerID/modelID"` from the resolved model.
- *   - `config.permission` — restrictive global baseline.
- *   - `config.agent` — per-agent permission overrides. Writing agents
- *     (doc, arch, org, xref) get `edit: "allow"` with `external_directory`
- *     scoped to the destination directory. Read-only agents (explore, group)
- *     get `edit: "deny"`.
+ * Delegates to {@link OpenCodeProvider} for server lifecycle management,
+ * permission configuration, and MCP tool setup.
  *
  * @param model   - The resolved model selection (provider + model ID).
  * @param options - Orchestrator options including the destination path.
  * @param factory - Optional `createOpencode` override for testing.
+ * @param findPort - Optional port finder override for testing.
  * @returns An object with `client` and `shutdown`.
  * @throws If the OpenCode server fails to start.
  * @throws If `destinationPath` is empty or blank.
@@ -312,148 +276,21 @@ export async function createOrchestrator(
   factory: CreateOpencodeFn = createOpencode,
   findPort: () => Promise<number> = findFreePort,
 ): Promise<OrchestratorResult> {
-  // Resolve destination to an absolute path to prevent path traversal issues.
-  const absoluteDestination = resolve(options.destinationPath);
+  const provider = new OpenCodeProvider(
+    {
+      model,
+      destinationPath: options.destinationPath,
+    },
+    factory,
+    findPort,
+  );
 
-  if (absoluteDestination.trim() === "") {
-    throw new Error(
-      "destinationPath must be a non-empty string. " +
-        "Provide a valid directory path for generated documentation.",
-    );
-  }
+  await provider.initialize();
 
-  // When modelID is "default", omit config.model entirely so the opencode
-  // server uses its own default model.
-  const modelString =
-    model.modelID === "default"
-      ? undefined
-      : `${model.providerID}/${model.modelID}`;
-
-  // Writing agents get scoped access to the destination directory.
-  // NOTE: The SDK's `external_directory` permission only accepts a flat
-  // "allow" | "deny" | "ask" value — NOT path-based patterns. Agents are
-  // instructed via prompt to only write within the destination directory.
-  const writingAgentPermission = {
-    edit: "allow" as const,
-    bash: READ_ONLY_BASH,
-    webfetch: "allow" as const,
-    external_directory: "allow" as const,
+  return {
+    client: provider.getClient() as OrchestratorResult["client"],
+    shutdown: () => provider.shutdown(),
   };
-
-  // Organization workers additionally need `rm` to execute arbiter DELETE
-  // decisions (instead of writing empty content as a deletion proxy).
-  const orgAgentPermission = {
-    edit: "allow" as const,
-    bash: ORG_AGENT_BASH,
-    webfetch: "allow" as const,
-    external_directory: "allow" as const,
-  };
-
-  // Resolve the path to the compiled broadcast MCP server script.
-  // At runtime, this file lives at dist/orchestrator.js, so the broadcast
-  // script is at dist/broadcast-mcp.js in the same directory.
-  const thisDir = dirname(fileURLToPath(import.meta.url));
-  const broadcastMcpPath = join(thisDir, "broadcast-mcp.js");
-
-  try {
-    const { client, server } = await startWithRetry(async () => {
-      const port = await findPort();
-      return factory({
-        port,
-        config: {
-          ...(modelString != null && { model: modelString }),
-          /*
-           * Register the broadcast MCP server for inter-agent communication.
-           * Org workers call the `broadcast` tool to relay messages to peers.
-           * The orchestrator intercepts these calls via SSE and routes them.
-           */
-          mcp: {
-            "hem-broadcast": {
-              type: "local" as const,
-              command: ["node", broadcastMcpPath],
-              enabled: true,
-            },
-          },
-          /*
-           * Safety: Global baseline denies all permissions. Per-agent overrides
-           * (below) grant narrowly-scoped access. Any agent name not listed
-           * here inherits the deny-all baseline.
-           */
-          permission: {
-            edit: "deny",
-            bash: "deny",
-            webfetch: "deny",
-          },
-          /*
-           * Per-agent permission overrides.
-           *
-           * Writing agents (doc, arch, xref):
-           *   - edit: "allow" — agents write documentation files directly
-           *   - external_directory: scoped to destination directory only
-           *   - bash: READ_ONLY_BASH — can inspect source files
-           *   - webfetch: "allow" — can fetch external documentation
-           *
-           * Organization agent (org):
-           *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
-           *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
-           *
-           * Read-only agents (explore, group):
-           *   - edit: "deny" — cannot write files
-           *   - bash: READ_ONLY_BASH or "deny"
-           */
-          agent: {
-            "hem-explore": {
-              permission: {
-                edit: "deny",
-                bash: READ_ONLY_BASH,
-                webfetch: "allow",
-              },
-            },
-            "hem-doc": {
-              permission: writingAgentPermission,
-            },
-            "hem-arch": {
-              permission: writingAgentPermission,
-            },
-            "hem-org": {
-              permission: orgAgentPermission,
-            },
-            "hem-xref": {
-              permission: writingAgentPermission,
-            },
-            "hem-group": {
-              permission: {
-                edit: "deny",
-                bash: READ_ONLY_BASH,
-                webfetch: "deny",
-              },
-            },
-          },
-        },
-      });
-    });
-
-    trackServer(() => server.close());
-
-    const shutdown = async (): Promise<void> => {
-      server.close();
-      untrackServer();
-    };
-
-    return { client, shutdown };
-  } catch (error: unknown) {
-    const message =
-      error instanceof Error ? error.message : String(error);
-    const isPortConflict = /EADDRINUSE|port.*in use|already.*listening/i.test(message);
-    const hint = isPortConflict
-      ? `  A process is already using this port. Kill stale OpenCode processes or restart your terminal.\n`
-      : `  This may be a Node.js version issue (requires 20+) or a network problem.\n`;
-    throw new Error(
-      `Failed to start OpenCode server: ${message}\n` +
-        hint +
-        `  Run with --verbose for detailed logs.`,
-    );
-  }
 }
 
 // ── Existing Docs Detection ────────────────────────────────────────────

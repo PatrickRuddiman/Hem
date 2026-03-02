@@ -18,7 +18,40 @@ import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOpencode } from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer, startWithRetry } from "../server-utils.js";
-import { READ_ONLY_BASH, ORG_AGENT_BASH } from "../orchestrator.js";
+// ── Permission Constants ────────────────────────────────────────────────
+
+/**
+ * Read-only bash permission set for agents that need filesystem inspection
+ * but must never modify files or run arbitrary commands.
+ *
+ * Reference: T005.
+ */
+export const READ_ONLY_BASH = {
+  "cat *": "allow",
+  "head *": "allow",
+  "tail *": "allow",
+  "grep *": "allow",
+  "find *": "allow",
+  "ls *": "allow",
+  "wc *": "allow",
+  "file *": "allow",
+  "tree *": "allow",
+  "du *": "allow",
+  "git status *": "allow",
+  "git diff *": "allow",
+  "*": "deny",
+} as const;
+
+/**
+ * Extended bash permission set for organization workers. Inherits all
+ * read-only commands from {@link READ_ONLY_BASH} and additionally allows
+ * `rm` so workers can delete files when executing arbiter DELETE decisions
+ * instead of writing empty content as a deletion proxy.
+ */
+export const ORG_AGENT_BASH = {
+  ...READ_ONLY_BASH,
+  "rm *": "allow",
+} as const;
 import { createSessionTracker } from "../session.js";
 import type { SessionClient, SessionTracker } from "../session.js";
 import type { Provider, ProviderConfig } from "./types.js";
@@ -273,7 +306,6 @@ export class OpenCodeProvider implements Provider {
     if (this._shutdown) {
       await this._shutdown();
       this._client = null;
-      this._shutdown = null;
     }
   }
 }
