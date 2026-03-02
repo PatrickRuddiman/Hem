@@ -6,3 +6,4 @@ opencode.json
 .claude/*
 .tmp/*
 coverage/*
+.dispatch/*
