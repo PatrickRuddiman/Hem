@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { groupFiles, toKebabCase } from "../../src/grouping.js";
+import { groupFiles } from "../../src/grouping.js";
+import { toKebabCase } from "../../src/helpers/strings.js";
 import type { FileInfo } from "../../src/types.js";
 
 /*
