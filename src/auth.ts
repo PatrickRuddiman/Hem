@@ -13,6 +13,7 @@ import type {
   ConnectedProvider,
   FreeModelInfo,
   ModelSelection,
+  ProjectConfig,
   UserPreferences,
 } from "./types.js";
 import type { AuthChoice, OAuthProviderOption } from "./progress.js";
@@ -96,6 +97,74 @@ export async function savePreferences(
   await mkdir(dir, { recursive: true });
 
   await writeFile(filePath, JSON.stringify(prefs, null, 2) + "\n", "utf-8");
+}
+
+// ── Project Config I/O ─────────────────────────────────────────────────
+
+/** Default directory for project-local Hem configuration. */
+export const PROJECT_CONFIG_DIR = join(process.cwd(), ".hem");
+
+/** Full path to the project config file. */
+export const PROJECT_CONFIG_PATH = join(PROJECT_CONFIG_DIR, "config.json");
+
+/**
+ * Resolve the project config file path.
+ * Uses the provided `configDir` override (for testing) or the default `PROJECT_CONFIG_DIR`.
+ */
+function resolveProjectConfigPath(configDir?: string): {
+  dir: string;
+  filePath: string;
+} {
+  const dir = configDir ?? PROJECT_CONFIG_DIR;
+  return { dir, filePath: join(dir, "config.json") };
+}
+
+/**
+ * Load project-local configuration from `{cwd}/.hem/config.json`.
+ *
+ * - Returns `null` if the file does not exist.
+ * - Auto-creates the `.hem/` directory if missing.
+ * - Handles JSON parse errors gracefully by returning `null`.
+ *
+ * @param configDir — Override for the config directory (used in tests).
+ */
+export async function loadProjectConfig(
+  configDir?: string,
+): Promise<ProjectConfig | null> {
+  const { dir, filePath } = resolveProjectConfigPath(configDir);
+
+  // Ensure the config directory exists (idempotent).
+  await mkdir(dir, { recursive: true });
+
+  try {
+    const raw = await readFile(filePath, "utf-8");
+    const parsed: ProjectConfig = JSON.parse(raw);
+    return parsed;
+  } catch {
+    // File doesn't exist or JSON is malformed — both are non-fatal.
+    return null;
+  }
+}
+
+/**
+ * Save project-local configuration to `{cwd}/.hem/config.json`.
+ *
+ * Writes formatted JSON (2-space indent) for human readability.
+ * Auto-creates the `.hem/` directory if missing.
+ *
+ * @param config — The project config object to persist.
+ * @param configDir — Override for the config directory (used in tests).
+ */
+export async function saveProjectConfig(
+  config: ProjectConfig,
+  configDir?: string,
+): Promise<void> {
+  const { dir, filePath } = resolveProjectConfigPath(configDir);
+
+  // Ensure the config directory exists (idempotent).
+  await mkdir(dir, { recursive: true });
+
+  await writeFile(filePath, JSON.stringify(config, null, 2) + "\n", "utf-8");
 }
 
 // ── Free Model Fetching ────────────────────────────────────────────────
