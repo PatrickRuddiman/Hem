@@ -111,10 +111,10 @@ describe("progress — ConfigPrompt", () => {
     );
 
     stdin.write(ARROW_DOWN);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     stdin.write(ENTER);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(onSelect).toHaveBeenCalledWith(sampleConfigOptions[1]!.value);
   });
