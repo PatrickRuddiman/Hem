@@ -5,6 +5,7 @@
  *   - AuthPrompt           — First-run 4-option select menu
  *   - ApiKeyInput          — Provider select + API key text entry
  *   - FreeModelPicker      — Free model list with data security annotations
+ *   - ConfigPrompt         — Project config provider/model selection
  *   - App                  — Root dashboard component holding ProgressState
  *   - Header               — Version + model display
  *   - PhaseRow             — Single pipeline phase with status indicator
@@ -19,7 +20,7 @@
 import React, { useState, useCallback } from "react";
 import { render as inkRender, Box, Text, useInput } from "ink";
 import Spinner from "ink-spinner";
-import type { FreeModelInfo, ProgressState, GroupStatus } from "./types.js";
+import type { FreeModelInfo, ModelSelection, ProgressState, GroupStatus } from "./types.js";
 import { formatElapsed } from "./helpers/format.js";
 
 // ── AuthPrompt ─────────────────────────────────────────────────────────
@@ -450,6 +451,91 @@ export function FreeModelPicker({
       <Box marginTop={1} marginLeft={2}>
         <Text dimColor>
           {"  "}Note: Free model availability is fetched live and may change.
+        </Text>
+      </Box>
+    </Box>
+  );
+}
+
+// ── ConfigPrompt ──────────────────────────────────────────────────────
+
+/** A single option shown in the config prompt. */
+export interface ConfigOption {
+  /** The model selection this option represents. */
+  value: ModelSelection;
+  /** Display label (e.g., "Anthropic — claude-sonnet-4"). */
+  label: string;
+  /** Optional description shown below the label. */
+  description?: string;
+}
+
+/** Props for the ConfigPrompt component. */
+export interface ConfigPromptProps {
+  /** Available provider/model options to choose from. */
+  options: ConfigOption[];
+  /** Callback invoked when the user selects an option. */
+  onSelect: (selection: ModelSelection) => void;
+}
+
+/**
+ * Interactive provider/model selection prompt for project configuration.
+ *
+ * Renders a list of provider/model options using arrow keys + Enter,
+ * following the same navigation pattern as AuthPrompt.
+ */
+export function ConfigPrompt({
+  options,
+  onSelect,
+}: ConfigPromptProps): React.ReactElement {
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  useInput((input, key) => {
+    if (key.upArrow) {
+      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+    } else if (key.downArrow) {
+      setSelectedIndex((prev) =>
+        prev < options.length - 1 ? prev + 1 : prev,
+      );
+    } else if (key.return && options.length > 0) {
+      onSelect(options[selectedIndex]!.value);
+    }
+  });
+
+  return (
+    <Box flexDirection="column">
+      <Box marginBottom={1}>
+        <Text>
+          {"  "}Select a provider and model for this project:
+        </Text>
+      </Box>
+
+      {options.map((option, index) => {
+        const isSelected = index === selectedIndex;
+        const pointer = isSelected ? "\u276F" : " ";
+
+        return (
+          <Box key={`${option.value.providerID}/${option.value.modelID}`} flexDirection="column" marginLeft={2}>
+            <Text>
+              <Text color={isSelected ? "cyan" : undefined} bold={isSelected}>
+                {pointer} {option.label}
+              </Text>
+            </Text>
+            {option.description && (
+              <Text>
+                <Text dimColor>
+                  {"      "}
+                  {option.description}
+                </Text>
+              </Text>
+            )}
+            {index < options.length - 1 && <Text>{""}</Text>}
+          </Box>
+        );
+      })}
+
+      <Box marginTop={1} marginLeft={2}>
+        <Text dimColor>
+          {"  "}Use arrow keys to navigate, Enter to confirm.
         </Text>
       </Box>
     </Box>

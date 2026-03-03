@@ -3,8 +3,8 @@
  *
  * This file is prefixed with _ so Vitest won't pick it up as a test file.
  */
-import type { FreeModelInfo, ProgressState, GroupStatus } from "../../../src/types.js";
-import type { OAuthProviderOption } from "../../../src/progress.js";
+import type { FreeModelInfo, ModelSelection, ProgressState, GroupStatus } from "../../../src/types.js";
+import type { ConfigOption, OAuthProviderOption } from "../../../src/progress.js";
 
 // ── Key constants ─────────────────────────────────────────────────────
 
@@ -52,6 +52,23 @@ export const sampleOAuthProviders: OAuthProviderOption[] = [
   { id: "anthropic", name: "Anthropic" },
   { id: "openai", name: "OpenAI" },
   { id: "google", name: "Google AI" },
+];
+
+export const sampleConfigOptions: ConfigOption[] = [
+  {
+    value: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+    label: "Anthropic — claude-sonnet-4",
+    description: "Fast and capable model from Anthropic.",
+  },
+  {
+    value: { providerID: "openai", modelID: "gpt-5" },
+    label: "OpenAI — gpt-5",
+    description: "Latest model from OpenAI.",
+  },
+  {
+    value: { providerID: "google", modelID: "gemini-3-pro" },
+    label: "Google — gemini-3-pro",
+  },
 ];
 
 // ── Helpers ───────────────────────────────────────────────────────────
