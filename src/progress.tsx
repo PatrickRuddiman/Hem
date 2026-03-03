@@ -64,7 +64,7 @@ const AUTH_OPTIONS: AuthOption[] = [
     value: "free",
     label: "Use free models",
     description:
-      "Try free models from OpenCode Zen. No account required to start.",
+      "Try free models from Opencode. No account required to start.",
   },
   {
     value: "exit",
@@ -351,7 +351,7 @@ export function OAuthWaiting({
 
 /** Props for the FreeModelPicker component. */
 export interface FreeModelPickerProps {
-  /** Available free models from the OpenCode Zen catalog. */
+  /** Available free models from the Opencode catalog. */
   models: FreeModelInfo[];
   /** Callback invoked when the user selects a model. */
   onSelect: (model: FreeModelInfo) => void;
@@ -672,7 +672,7 @@ function phaseIndex(phase: ProgressState["phase"]): number {
 export interface HeaderProps {
   /** Display label for the active model. */
   modelLabel: string;
-  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  /** Human-readable provider display name (e.g., "Anthropic", "Opencode"). */
   providerLabel: string;
 }
 

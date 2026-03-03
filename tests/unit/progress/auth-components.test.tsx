@@ -80,7 +80,7 @@ describe("progress — AuthPrompt", () => {
       "Manually paste an API key for any supported provider.",
     );
     expect(frame).toContain(
-      "Try free models from OpenCode Zen. No account required to start.",
+      "Try free models from Opencode. No account required to start.",
     );
     expect(frame).toContain("Set up later and come back.");
   });

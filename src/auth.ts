@@ -169,17 +169,17 @@ export async function saveProjectConfig(
 
 // ── Free Model Fetching ────────────────────────────────────────────────
 
-/** URL for the OpenCode Zen model catalog. */
+/** URL for the Opencode model catalog. */
 export const ZEN_CATALOG_URL = "https://opencode.ai/zen/v1/models";
 
 /** Error message when the Zen catalog is unreachable. */
 export const ZEN_FETCH_ERROR =
-  "Could not reach OpenCode Zen model catalog.\n" +
+  "Could not reach Opencode model catalog.\n" +
   "  Check your internet connection, or log in with an existing provider:\n" +
   "  npx hem auth login\n";
 
 /**
- * Custom error class thrown when the OpenCode Zen model catalog cannot be
+ * Custom error class thrown when the Opencode model catalog cannot be
  * reached (network error, timeout, non-200 status, invalid JSON).
  *
  * Used to distinguish catalog connectivity failures from other errors so
@@ -248,7 +248,7 @@ export function classifyRetention(
 }
 
 /**
- * Fetch free models from the OpenCode Zen model catalog.
+ * Fetch free models from the Opencode model catalog.
  *
  * 1. Fetches from `https://opencode.ai/zen/v1/models` using the global `fetch` API.
  * 2. Filters models where `pricing.input === 0 && pricing.output === 0`.
@@ -935,7 +935,7 @@ export async function handleOAuthFlow(
 /**
  * Handle the "free models" sub-flow of the first-run prompt.
  *
- * Fetches free models from the OpenCode Zen catalog via `fetchFreeModels()`,
+ * Fetches free models from the Opencode catalog via `fetchFreeModels()`,
  * renders the `FreeModelPicker` with the results, and returns the user's
  * selection as a `ModelSelection`.
  *

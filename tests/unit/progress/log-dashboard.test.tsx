@@ -31,11 +31,11 @@ describe("progress — LogDashboard (T049)", () => {
     );
   });
 
-  it("logs correct provider and model for OpenCode Zen on construction", () => {
+  it("logs correct provider and model for Opencode on construction", () => {
     const log = vi.fn();
     new LogDashboard(
       createProgressState({
-        providerLabel: "OpenCode Zen",
+        providerLabel: "Opencode",
         modelLabel: "opencode/gpt-5-nano",
       }),
       log,
@@ -43,7 +43,7 @@ describe("progress — LogDashboard (T049)", () => {
 
     expect(log).toHaveBeenCalledTimes(1);
     expect(log).toHaveBeenCalledWith(
-      "[info] Provider: OpenCode Zen, Model: opencode/gpt-5-nano",
+      "[info] Provider: Opencode, Model: opencode/gpt-5-nano",
     );
   });
 

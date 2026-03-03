@@ -799,7 +799,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
     await handleGenerate(baseOpts, deps);
 
     const stderrCall = stderrSpy.mock.calls.find(
-      (call) => typeof call[0] === "string" && (call[0] as string).includes("Could not reach OpenCode Zen model catalog"),
+      (call) => typeof call[0] === "string" && (call[0] as string).includes("Could not reach Opencode model catalog"),
     );
     expect(stderrCall).toBeDefined();
     expect(stderrCall![0]).toContain("Check your internet connection");

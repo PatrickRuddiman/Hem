@@ -21,7 +21,7 @@ export interface AuthState {
 export interface ConnectedProvider {
   /** Provider identifier (e.g., `anthropic`, `opencode`, `github-copilot`). */
   id: string;
-  /** Display name (e.g., "Anthropic", "OpenCode Zen"). */
+  /** Display name (e.g., "Anthropic", "Opencode"). */
   name: string;
   /** How the provider was authenticated. */
   authMethod: "oauth" | "api-key" | "env-var";
@@ -51,7 +51,7 @@ export interface ProjectConfig {
   model: ModelSelection;
 }
 
-/** A free model fetched from the OpenCode Zen catalog. */
+/** A free model fetched from the Opencode catalog. */
 export interface FreeModelInfo {
   /** Model identifier in Zen (e.g., `gpt-5-nano`). */
   id: string;
@@ -180,7 +180,7 @@ export interface ProgressState {
     | "error";
   /** Display label for the active model (e.g., `anthropic/claude-sonnet-4`). */
   modelLabel: string;
-  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  /** Human-readable provider display name (e.g., "Anthropic", "Opencode"). */
   providerLabel: string;
   /** Total files discovered. */
   totalFiles: number;

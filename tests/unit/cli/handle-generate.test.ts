@@ -555,19 +555,19 @@ describe("CLI entry point — handleGenerate", () => {
       expect(initialState.modelLabel).toBe("opencode/default");
     });
 
-    it("should use 'OpenCode Zen' for opencode provider when matched", async () => {
+    it("should use 'Opencode' for opencode provider when matched", async () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: true,
           connectedProviders: [
-            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+            { id: "opencode", name: "Opencode", authMethod: "oauth" as const },
           ],
           activeModel: undefined,
           isFirstRun: false,
         } satisfies AuthState),
         resolveActualModel: vi.fn().mockResolvedValue({
           modelLabel: "opencode/gpt-5-nano",
-          providerLabel: "OpenCode Zen",
+          providerLabel: "Opencode",
         }),
       });
 
@@ -583,7 +583,7 @@ describe("CLI entry point — handleGenerate", () => {
       );
 
       const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
-      expect(initialState.providerLabel).toBe("OpenCode Zen");
+      expect(initialState.providerLabel).toBe("Opencode");
     });
 
     it("should set providerLabel correctly when model comes from preferences", async () => {
@@ -627,7 +627,7 @@ describe("CLI entry point — handleGenerate", () => {
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: false,
           connectedProviders: [
-            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+            { id: "opencode", name: "Opencode", authMethod: "oauth" as const },
           ],
           activeModel: undefined,
           isFirstRun: true,
@@ -638,7 +638,7 @@ describe("CLI entry point — handleGenerate", () => {
         } satisfies ModelSelection),
         resolveActualModel: vi.fn().mockResolvedValue({
           modelLabel: "opencode/gpt-5-nano",
-          providerLabel: "OpenCode Zen",
+          providerLabel: "Opencode",
         }),
       });
 
@@ -653,7 +653,7 @@ describe("CLI entry point — handleGenerate", () => {
       );
 
       const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
-      expect(initialState.providerLabel).toBe("OpenCode Zen");
+      expect(initialState.providerLabel).toBe("Opencode");
       expect(initialState.modelLabel).toBe("opencode/gpt-5-nano");
     });
   });

@@ -102,7 +102,7 @@ describe("auth — validateStoredModel", () => {
       const client = createMockClient([
         {
           id: "opencode",
-          name: "OpenCode Zen",
+          name: "Opencode",
           key: "zen-xxx",
         },
       ]);
@@ -121,7 +121,7 @@ describe("auth — validateStoredModel", () => {
       const client = createMockClient([
         {
           id: "opencode",
-          name: "OpenCode Zen",
+          name: "Opencode",
           key: "zen-xxx",
           models: {},
         },
