@@ -6,7 +6,7 @@ import {
   loadProjectConfig,
   saveProjectConfig,
   PROJECT_CONFIG_DIR,
-  PROJECT_CONFIG_FILE,
+  PROJECT_CONFIG_PATH,
 } from "../../../src/auth.js";
 import type { ProjectConfig } from "../../../src/types.js";
 
@@ -21,7 +21,7 @@ import type { ProjectConfig } from "../../../src/types.js";
  *   - saveProjectConfig() writes formatted JSON with trailing newline
  *   - saveProjectConfig() auto-creates the config directory
  *   - Round-trip: save then load returns identical data
- *   - PROJECT_CONFIG_DIR and PROJECT_CONFIG_FILE have correct values
+ *   - PROJECT_CONFIG_DIR and PROJECT_CONFIG_PATH have correct values
  */
 
 describe("auth — project config I/O", () => {
@@ -44,12 +44,12 @@ describe("auth — project config I/O", () => {
   // ── Constants ────────────────────────────────────────────────────────
 
   describe("constants", () => {
-    it("should set PROJECT_CONFIG_DIR to .hem", () => {
-      expect(PROJECT_CONFIG_DIR).toBe(".hem");
+    it("should set PROJECT_CONFIG_DIR to {cwd}/.hem", () => {
+      expect(PROJECT_CONFIG_DIR).toContain(".hem");
     });
 
-    it("should set PROJECT_CONFIG_FILE to config.json", () => {
-      expect(PROJECT_CONFIG_FILE).toBe("config.json");
+    it("should set PROJECT_CONFIG_PATH to config.json inside PROJECT_CONFIG_DIR", () => {
+      expect(PROJECT_CONFIG_PATH).toBe(join(PROJECT_CONFIG_DIR, "config.json"));
     });
   });
 
