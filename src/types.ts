@@ -45,6 +45,12 @@ export interface UserPreferences {
   lastUsedAt: string | undefined;
 }
 
+/** Project-local configuration stored in `{cwd}/.hem/config.json`. */
+export interface ProjectConfig {
+  /** Selected provider and model for this project. */
+  model: ModelSelection;
+}
+
 /** A free model fetched from the OpenCode Zen catalog. */
 export interface FreeModelInfo {
   /** Model identifier in Zen (e.g., `gpt-5-nano`). */
@@ -250,7 +256,7 @@ export interface CLIOptions {
    */
   name: string | undefined;
   /** Which subcommand was invoked. Default: `"generate"`. */
-  command: "generate" | "auth";
+  command: "generate" | "auth" | "config";
   /** Auth subcommand action. */
   authAction: "login" | "list" | "logout" | undefined;
   /** Provider ID for `auth logout <id>`. */
