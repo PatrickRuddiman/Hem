@@ -1,0 +1,268 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { handleConfig } from "../../../src/index.js";
+import { createMockDeps } from "./_helpers.js";
+import type { AuthState, ModelSelection } from "./_helpers.js";
+import { computeMaxConcurrency } from "../../../src/resources.js";
+
+/*
+ * Tests for src/index.ts — handleConfig
+ *
+ * Verifies that:
+ *   - Config saves to .hem/
+ *   - Auth flow triggered when no providers connected
+ *   - Server is always closed (via finally block)
+ *   - CLIOptions are constructed correctly
+ */
+
+describe("CLI entry point — handleConfig", () => {
+  let stderrSpy: ReturnType<typeof vi.spyOn>;
+  let consoleSpy: ReturnType<typeof vi.spyOn>;
+  let originalExitCode: typeof process.exitCode;
+
+  beforeEach(() => {
+    stderrSpy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    consoleSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    originalExitCode = process.exitCode;
+    process.exitCode = undefined;
+  });
+
+  afterEach(() => {
+    stderrSpy.mockRestore();
+    consoleSpy.mockRestore();
+    process.exitCode = originalExitCode;
+  });
+
+  // ── Shared auth state fixtures ────────────────────────────────────
+
+  const connectedState: AuthState = {
+    hasCredentials: true,
+    connectedProviders: [
+      { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+    ],
+    activeModel: undefined,
+    isFirstRun: false,
+  };
+
+  const emptyState: AuthState = {
+    hasCredentials: true,
+    connectedProviders: [],
+    activeModel: undefined,
+    isFirstRun: false,
+  };
+
+  // ── Config saves to .hem/ ─────────────────────────────────────────
+
+  describe("config saves to .hem/", () => {
+    it("should save config when providers are connected", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        renderAndWait: vi.fn().mockResolvedValue({
+          providerID: "anthropic",
+          modelID: "claude-sonnet-4",
+        } satisfies ModelSelection),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.saveProjectConfig).toHaveBeenCalledTimes(1);
+      expect(deps.saveProjectConfig).toHaveBeenCalledWith({
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+      });
+    });
+
+    it("should save config after first-run flow completes", async () => {
+      const opencodeState: AuthState = {
+        hasCredentials: true,
+        connectedProviders: [
+          { id: "opencode", name: "OpenCode", authMethod: "oauth" as const },
+        ],
+        activeModel: undefined,
+        isFirstRun: false,
+      };
+
+      const deps = createMockDeps({
+        detectAuthState: vi.fn()
+          .mockResolvedValueOnce(emptyState)
+          .mockResolvedValueOnce(opencodeState),
+        handleFirstRun: vi.fn().mockResolvedValue({
+          providerID: "opencode",
+          modelID: "gpt-5-nano",
+        } satisfies ModelSelection),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.saveProjectConfig).toHaveBeenCalledTimes(1);
+    });
+
+    it("should print confirmation message after saving", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        renderAndWait: vi.fn().mockResolvedValue({
+          providerID: "anthropic",
+          modelID: "claude-sonnet-4",
+        } satisfies ModelSelection),
+      });
+
+      await handleConfig(deps);
+
+      const logCalls = consoleSpy.mock.calls.map((c) => c[0] as string);
+      const allOutput = logCalls.join("\n");
+      expect(allOutput).toContain("Configuration saved to .hem/config.json");
+      expect(allOutput).toContain("anthropic");
+      expect(allOutput).toContain("claude-sonnet-4");
+    });
+  });
+
+  // ── Auth flow triggered when no providers connected ───────────────
+
+  describe("auth flow triggered when no providers connected", () => {
+    it("should call handleFirstRun when no providers are connected", async () => {
+      const opencodeState: AuthState = {
+        hasCredentials: true,
+        connectedProviders: [
+          { id: "opencode", name: "OpenCode", authMethod: "oauth" as const },
+        ],
+        activeModel: undefined,
+        isFirstRun: false,
+      };
+
+      const deps = createMockDeps({
+        detectAuthState: vi.fn()
+          .mockResolvedValueOnce(emptyState)
+          .mockResolvedValueOnce(opencodeState),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.handleFirstRun).toHaveBeenCalledTimes(1);
+    });
+
+    it("should return null when user exits first-run flow", async () => {
+      const deps = createMockDeps({
+        handleFirstRun: vi.fn().mockResolvedValue(null),
+      });
+
+      const result = await handleConfig(deps);
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(0);
+    });
+
+    it("should return null with exitCode 2 when no providers after first-run", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn()
+          .mockResolvedValueOnce(emptyState)
+          .mockResolvedValueOnce(emptyState),
+        handleFirstRun: vi.fn().mockResolvedValue({
+          providerID: "opencode",
+          modelID: "gpt-5-nano",
+        } satisfies ModelSelection),
+      });
+
+      const result = await handleConfig(deps);
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(2);
+      expect(stderrSpy).toHaveBeenCalledTimes(1);
+      const msg = stderrSpy.mock.calls[0]![0] as string;
+      expect(msg).toContain("No providers connected");
+    });
+
+    it("should not call handleFirstRun when providers are already connected", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+    });
+
+    it("should re-detect auth state after first-run", async () => {
+      const opencodeState: AuthState = {
+        hasCredentials: true,
+        connectedProviders: [
+          { id: "opencode", name: "OpenCode", authMethod: "oauth" as const },
+        ],
+        activeModel: undefined,
+        isFirstRun: false,
+      };
+
+      const deps = createMockDeps({
+        detectAuthState: vi.fn()
+          .mockResolvedValueOnce(emptyState)
+          .mockResolvedValueOnce(opencodeState),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.detectAuthState).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  // ── Server lifecycle ──────────────────────────────────────────────
+
+  describe("server lifecycle", () => {
+    it("should start OpenCode server", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.createOpencode).toHaveBeenCalledTimes(1);
+    });
+
+    it("should close the server after successful config", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+      });
+
+      await handleConfig(deps);
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+
+    it("should close the server even when handler throws", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockRejectedValue(new Error("detect error")),
+      });
+
+      await expect(handleConfig(deps)).rejects.toThrow("detect error");
+
+      const { server } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
+      expect(server.close).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  // ── CLIOptions construction ───────────────────────────────────────
+
+  describe("CLIOptions construction", () => {
+    it("should set command to 'config'", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+      });
+
+      const result = await handleConfig(deps);
+
+      expect(result!.command).toBe("config");
+    });
+
+    it("should use default values for non-config options", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+      });
+
+      const result = await handleConfig(deps);
+
+      expect(result!.source).toBe("./src");
+      expect(result!.destination).toBe("./docs");
+      expect(result!.files).toBe("**/*");
+      expect(result!.concurrency).toBe(computeMaxConcurrency());
+      expect(result!.model).toBeUndefined();
+      expect(result!.apiKey).toBeUndefined();
+    });
+  });
+});
