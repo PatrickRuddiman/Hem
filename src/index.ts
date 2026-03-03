@@ -258,10 +258,21 @@ export async function handleGenerate(
     authTarget: undefined,
   };
 
+  // ── Step 1b: Exit if project not configured ────────────────────────
+  const projectConfig = await deps.loadProjectConfig();
+  if (!projectConfig && !cliOptions.model && !cliOptions.apiKey) {
+    process.stderr.write(
+      "This project has not been configured for Hem.\n" +
+        "Run `hem config` to select a provider and model for this project.\n",
+    );
+    process.exitCode = 2;
+    return null;
+  }
+
   // ── Step 2: Load preferences ───────────────────────────────────────
   const preferences = await deps.loadPreferences();
 
-  // ── Step 3: Resolve model (--model flag overrides preferences) ─────
+  // ── Step 3: Resolve model (--model flag > project config > preferences) ─
   let resolvedModel: ModelSelection | undefined;
   let modelFromPreferences = false;
   if (cliOptions.model) {
@@ -274,6 +285,8 @@ export async function handleGenerate(
     } else {
       resolvedModel = { providerID: cliOptions.model, modelID: "default" };
     }
+  } else if (projectConfig?.model) {
+    resolvedModel = projectConfig.model;
   } else if (preferences?.model) {
     resolvedModel = preferences.model;
     modelFromPreferences = true;

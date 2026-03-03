@@ -95,6 +95,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
 
   it("should warn and trigger first-run prompt when stored model is invalid", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: true,
@@ -149,6 +150,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
 
   it("should return null when user exits first-run prompt after invalidation", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: true,
@@ -223,6 +225,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
 
   it("should not warn when stored model is still valid", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: true,
@@ -248,6 +251,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
 
   it("should call validateStoredModel with the SDK client and preferences", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: true,
@@ -276,6 +280,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
     };
 
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       loadPreferences: vi.fn().mockResolvedValue(customPrefs),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: true,
@@ -305,6 +310,7 @@ describe("CLI entry point — handleGenerate — T045 invalid stored model", () 
     // stored model is invalid. The updated Step 7 condition should still
     // trigger handleFirstRun because modelFromPreferences && !resolvedModel.
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       loadPreferences: vi.fn().mockResolvedValue(prefsWithModel),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: true,
@@ -762,6 +768,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
 
   it("should set exitCode=2 when ZenCatalogError is thrown during first-run", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: false,
         connectedProviders: [],
@@ -779,6 +786,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
 
   it("should write the Zen catalog error message to stderr", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: false,
         connectedProviders: [],
@@ -800,6 +808,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
 
   it("should not proceed to discovery phase after ZenCatalogError", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: false,
         connectedProviders: [],
@@ -819,6 +828,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
 
   it("should not render dashboard after ZenCatalogError", async () => {
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: false,
         connectedProviders: [],
@@ -879,6 +889,7 @@ describe("CLI entry point — T047 Zen catalog unreachable", () => {
   it("should handle non-ZenCatalogError from handleFirstRun with exitCode 2", async () => {
     const otherError = new Error("Something else went wrong");
     const deps = createMockDeps({
+      loadProjectConfig: vi.fn().mockResolvedValue({}),
       detectAuthState: vi.fn().mockResolvedValue({
         hasCredentials: false,
         connectedProviders: [],

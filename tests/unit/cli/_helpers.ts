@@ -170,7 +170,9 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     handleAuthLogin: vi.fn().mockResolvedValue(undefined),
     handleAuthList: vi.fn().mockResolvedValue(undefined),
     handleAuthLogout: vi.fn().mockResolvedValue(undefined),
-    loadProjectConfig: vi.fn().mockResolvedValue(null),
+    loadProjectConfig: vi.fn().mockResolvedValue({
+      model: { providerID: "opencode", modelID: "default" },
+    }),
     saveProjectConfig: vi.fn().mockResolvedValue(undefined),
     renderAndWait: vi.fn().mockResolvedValue({
       providerID: "opencode",
