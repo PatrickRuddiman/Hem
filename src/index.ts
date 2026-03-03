@@ -50,6 +50,7 @@ import {
   handleAuthLogout,
   validateStoredModel,
   resolveActualModel,
+  listProviderModels,
   INVALID_MODEL_WARNING,
   AuthExpiredError,
   InvalidApiKeyError,
@@ -76,6 +77,7 @@ import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD,
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
 import { renderDashboard, ConfigPrompt } from "./progress.js";
+import type { ConfigOption } from "./progress.js";
 import {
   generateTableOfContents,
   generateTocLinkList,
@@ -123,6 +125,7 @@ export interface Dependencies {
   renderAndWait: typeof renderAndWait;
   validateStoredModel: typeof validateStoredModel;
   resolveActualModel: typeof resolveActualModel;
+  listProviderModels: typeof listProviderModels;
   checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
   detectProjectName: typeof detectProjectName;
@@ -161,6 +164,7 @@ export const defaultDeps: Dependencies = {
   renderAndWait,
   validateStoredModel,
   resolveActualModel,
+  listProviderModels,
   checkSourceExists: (path: string) => access(path),
   discoverFiles,
   detectProjectName,
@@ -952,6 +956,70 @@ export async function handleAuth(
 }
 
 /**
+ * Two-step interactive provider + model selection used by handleConfig.
+ * Step 1: Select a provider from the list of connected providers.
+ * Step 2: If the provider has models, select one; otherwise use "default".
+ * @internal
+ */
+async function selectProviderAndModel(
+  deps: Dependencies,
+  client: any,
+  providers: AuthState["connectedProviders"],
+): Promise<ModelSelection> {
+  const providerOptions: ConfigOption[] = providers.map((p) => ({
+    value: { providerID: p.id, modelID: "default" },
+    label: p.name,
+    description: `(${p.authMethod})`,
+  }));
+
+  const providerSelection = await deps.renderAndWait<ModelSelection>(
+    (resolve) =>
+      React.createElement(ConfigPrompt, {
+        options: providerOptions,
+        onSelect: resolve,
+        title: "Select a provider:",
+      }),
+  );
+
+  const availableModels = await deps.listProviderModels(
+    client,
+    providerSelection.providerID,
+  );
+
+  if (availableModels.length === 0) {
+    return providerSelection;
+  }
+
+  const modelOptions: ConfigOption[] = [
+    {
+      value: { providerID: providerSelection.providerID, modelID: "default" },
+      label: "Default",
+      description: "(let provider decide)",
+    },
+    ...availableModels.map((m) => ({
+      value: { providerID: providerSelection.providerID, modelID: m.id },
+      label: m.name,
+    })),
+  ];
+
+  return deps.renderAndWait<ModelSelection>(
+    (resolve) =>
+      React.createElement(ConfigPrompt, {
+        options: modelOptions,
+        onSelect: resolve,
+        title: "Select a model:",
+      }),
+  );
+}
+
+/** Print the confirmation message after saving config. @internal */
+function printConfigSaved(model: ModelSelection): void {
+  console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
+  console.log(`    Provider: ${model.providerID}`);
+  console.log(`    Model:    ${model.modelID}\n`);
+}
+
+/**
  * Handle the `config` subcommand.
  *
  * Interactively prompts the user to select a provider/model and saves
@@ -1005,48 +1073,24 @@ export async function handleConfig(
       }
 
       // Present config prompt with updated providers.
-      const options = updatedAuthState.connectedProviders.map((p) => ({
-        value: { providerID: p.id, modelID: "default" },
-        label: p.name,
-        description: `(${p.authMethod})`,
-      }));
-
-      const model = await deps.renderAndWait<ModelSelection>(
-        (resolve) =>
-          React.createElement(ConfigPrompt, {
-            options,
-            onSelect: resolve,
-          }),
+      const updatedModel = await selectProviderAndModel(
+        deps,
+        client,
+        updatedAuthState.connectedProviders,
       );
-
-      const config: ProjectConfig = { model };
-      await deps.saveProjectConfig(config);
-      console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
-      console.log(`    Provider: ${model.providerID}`);
-      console.log(`    Model:    ${model.modelID}\n`);
+      await deps.saveProjectConfig({ model: updatedModel });
+      printConfigSaved(updatedModel);
       return cliOptions;
     }
 
     // Present config prompt with connected providers.
-    const options = authState.connectedProviders.map((p) => ({
-      value: { providerID: p.id, modelID: "default" },
-      label: p.name,
-      description: `(${p.authMethod})`,
-    }));
-
-    const model = await deps.renderAndWait<ModelSelection>(
-      (resolve) =>
-        React.createElement(ConfigPrompt, {
-          options,
-          onSelect: resolve,
-        }),
+    const model = await selectProviderAndModel(
+      deps,
+      client,
+      authState.connectedProviders,
     );
-
-    const config: ProjectConfig = { model };
-    await deps.saveProjectConfig(config);
-    console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
-    console.log(`    Provider: ${model.providerID}`);
-    console.log(`    Model:    ${model.modelID}\n`);
+    await deps.saveProjectConfig({ model });
+    printConfigSaved(model);
     return cliOptions;
   } finally {
     server.close();

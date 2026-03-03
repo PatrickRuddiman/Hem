@@ -65,7 +65,7 @@ flowchart TB
     end
 
     subgraph External["External Services"]
-        zen["OpenCode Zen Catalog<br/>(free model discovery)"]
+        zen["OpenCode Catalog<br/>(free model discovery)"]
         llm["LLM Provider<br/>(Anthropic, OpenAI, etc.)"]
         git["Git CLI<br/>(diff, rev-parse, status)"]
     end
@@ -448,7 +448,7 @@ force push). See [incremental generation overview](incremental-generation/overvi
 ### Authentication
 
 Hem handles authentication end-to-end with three paths: OAuth (browser-based),
-API key injection (`--api-key` flag), and free models via the OpenCode Zen
+API key injection (`--api-key` flag), and free models via the OpenCode
 catalog. Credentials are detected at startup via the OpenCode SDK; a first-run
 interactive prompt guides new users through setup. User preferences (including
 chosen model and agreement to free model data-retention terms) persist to

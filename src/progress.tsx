@@ -475,6 +475,8 @@ export interface ConfigPromptProps {
   options: ConfigOption[];
   /** Callback invoked when the user selects an option. */
   onSelect: (selection: ModelSelection) => void;
+  /** Heading text shown above the option list. Defaults to "Select a provider and model for this project:". */
+  title?: string;
 }
 
 /**
@@ -486,6 +488,7 @@ export interface ConfigPromptProps {
 export function ConfigPrompt({
   options,
   onSelect,
+  title,
 }: ConfigPromptProps): React.ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(0);
 
@@ -505,7 +508,7 @@ export function ConfigPrompt({
     <Box flexDirection="column">
       <Box marginBottom={1}>
         <Text>
-          {"  "}Select a provider and model for this project:
+          {"  "}{title ?? "Select a provider and model for this project:"}
         </Text>
       </Box>
 

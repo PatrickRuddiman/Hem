@@ -186,6 +186,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
       modelID: "default",
     }),
     validateStoredModel: vi.fn().mockResolvedValue(true),
+    listProviderModels: vi.fn().mockResolvedValue([]),
     resolveActualModel: vi.fn().mockResolvedValue({
       modelLabel: "opencode/default",
       providerLabel: "Opencode",

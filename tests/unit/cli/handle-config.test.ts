@@ -237,6 +237,59 @@ describe("CLI entry point — handleConfig", () => {
     });
   });
 
+  // ── Model selection ──────────────────────────────────────────────
+
+  describe("model selection", () => {
+    it("calls listProviderModels with the selected provider ID", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        renderAndWait: vi.fn().mockResolvedValue({ providerID: "anthropic", modelID: "default" }),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.listProviderModels).toHaveBeenCalledWith(
+        expect.anything(),
+        "anthropic",
+      );
+    });
+
+    it("calls renderAndWait twice when provider has models", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        listProviderModels: vi.fn().mockResolvedValue([
+          { id: "claude-opus-4-6", name: "Claude Opus 4.6" },
+          { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
+        ]),
+        renderAndWait: vi.fn()
+          .mockResolvedValueOnce({ providerID: "anthropic", modelID: "default" })
+          .mockResolvedValueOnce({ providerID: "anthropic", modelID: "claude-opus-4-6" }),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.renderAndWait).toHaveBeenCalledTimes(2);
+      expect(deps.saveProjectConfig).toHaveBeenCalledWith({
+        model: { providerID: "anthropic", modelID: "claude-opus-4-6" },
+      });
+    });
+
+    it("saves provider default when no models are available", async () => {
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        listProviderModels: vi.fn().mockResolvedValue([]),
+        renderAndWait: vi.fn().mockResolvedValue({ providerID: "anthropic", modelID: "default" }),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.renderAndWait).toHaveBeenCalledTimes(1);
+      expect(deps.saveProjectConfig).toHaveBeenCalledWith({
+        model: { providerID: "anthropic", modelID: "default" },
+      });
+    });
+  });
+
   // ── CLIOptions construction ───────────────────────────────────────
 
   describe("CLIOptions construction", () => {

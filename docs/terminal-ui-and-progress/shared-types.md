@@ -195,7 +195,7 @@ Represents the authentication state detected at startup:
 
 ### FreeModelInfo
 
-Represents a free model from the OpenCode Zen catalog:
+Represents a free model from the OpenCode catalog:
 
 | Field | Type | Meaning |
 |---|---|---|

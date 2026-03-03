@@ -392,6 +392,30 @@ export async function validateStoredModel(
   return true;
 }
 
+// ── Provider Model Listing ─────────────────────────────────────────────
+
+/**
+ * List available models for a provider by querying the OpenCode provider metadata.
+ * Returns [] if the provider has no models map or the API call fails.
+ */
+export async function listProviderModels(
+  client: any,
+  providerID: string,
+): Promise<{ id: string; name: string }[]> {
+  try {
+    const result = await client.provider.list();
+    const data = result.data ?? result;
+    const allProviders: any[] = data.all ?? [];
+    const provider = allProviders.find((p: any) => p.id === providerID);
+    if (!provider?.models || typeof provider.models !== "object") return [];
+    return Object.entries(provider.models as Record<string, { name?: string }>)
+      .map(([id, meta]) => ({ id, name: meta?.name ?? id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
+}
+
 // ── Auth Expiry Detection ──────────────────────────────────────────────
 
 /**
