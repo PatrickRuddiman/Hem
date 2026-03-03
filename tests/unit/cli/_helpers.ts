@@ -9,6 +9,7 @@ import type {
   AuthState,
   ModelSelection,
   UserPreferences,
+  ProjectConfig,
   FileInfo,
   FileGroup,
   GenerationResult,
@@ -169,6 +170,12 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     handleAuthLogin: vi.fn().mockResolvedValue(undefined),
     handleAuthList: vi.fn().mockResolvedValue(undefined),
     handleAuthLogout: vi.fn().mockResolvedValue(undefined),
+    loadProjectConfig: vi.fn().mockResolvedValue(null),
+    saveProjectConfig: vi.fn().mockResolvedValue(undefined),
+    renderAndWait: vi.fn().mockResolvedValue({
+      providerID: "opencode",
+      modelID: "default",
+    }),
     validateStoredModel: vi.fn().mockResolvedValue(true),
     resolveActualModel: vi.fn().mockResolvedValue({
       modelLabel: "opencode/default",
@@ -219,6 +226,7 @@ export type {
   AuthState,
   ModelSelection,
   UserPreferences,
+  ProjectConfig,
   FileInfo,
   FileGroup,
   GenerationResult,

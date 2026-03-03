@@ -32,15 +32,19 @@ import type {
   AuthState,
   CLIOptions,
   ModelSelection,
+  ProjectConfig,
   GenerationResult,
   ProgressState,
   ExplorationFindings,
 } from "./types.js";
 import {
   loadPreferences,
+  loadProjectConfig,
+  saveProjectConfig,
   detectAuthState,
   injectApiKey,
   handleFirstRun,
+  renderAndWait,
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
@@ -71,7 +75,7 @@ import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD,
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
-import { renderDashboard } from "./progress.js";
+import { renderDashboard, ConfigPrompt } from "./progress.js";
 import {
   generateTableOfContents,
   generateTocLinkList,
@@ -90,6 +94,7 @@ import {
   writeChangelogEntry,
 } from "./changelog.js";
 import { scopeToChangedFiles } from "./diff-scope.js";
+import React from "react";
 
 // ── Version ────────────────────────────────────────────────────────────
 
@@ -113,6 +118,9 @@ export interface Dependencies {
   handleAuthLogin: typeof handleAuthLogin;
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
+  loadProjectConfig: typeof loadProjectConfig;
+  saveProjectConfig: typeof saveProjectConfig;
+  renderAndWait: typeof renderAndWait;
   validateStoredModel: typeof validateStoredModel;
   resolveActualModel: typeof resolveActualModel;
   checkSourceExists: (path: string) => Promise<void>;
@@ -148,6 +156,9 @@ export const defaultDeps: Dependencies = {
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
+  loadProjectConfig,
+  saveProjectConfig,
+  renderAndWait,
   validateStoredModel,
   resolveActualModel,
   checkSourceExists: (path: string) => access(path),
@@ -931,6 +942,109 @@ export async function handleAuth(
   return cliOptions;
 }
 
+/**
+ * Handle the `config` subcommand.
+ *
+ * Interactively prompts the user to select a provider/model and saves
+ * the configuration to `{cwd}/.hem/config.json`.
+ */
+export async function handleConfig(
+  deps: Dependencies = defaultDeps,
+): Promise<CLIOptions | null> {
+  const cliOptions: CLIOptions = {
+    source: "./src",
+    destination: "./docs",
+    files: "**/*",
+    concurrency: computeMaxConcurrency(),
+    model: undefined,
+    apiKey: undefined,
+    name: undefined,
+    verbose: false,
+    full: false,
+    command: "config",
+    authAction: undefined,
+    authTarget: undefined,
+  };
+
+  const { client, server } = await deps.startWithRetry(async () => {
+    const port = await deps.findFreePort();
+    return deps.createOpencode({ port });
+  });
+  trackServer(() => server.close());
+
+  try {
+    // Detect auth state to find connected providers.
+    const authState = await deps.detectAuthState(client as any);
+
+    // If no providers are connected, run auth first.
+    if (authState.connectedProviders.length === 0) {
+      const firstRunResult = await deps.handleFirstRun(client as any);
+      if (firstRunResult === null) {
+        // User chose to exit.
+        process.exitCode = 0;
+        return null;
+      }
+
+      // Re-detect auth state after first-run flow.
+      const updatedAuthState = await deps.detectAuthState(client as any);
+      if (updatedAuthState.connectedProviders.length === 0) {
+        process.stderr.write(
+          "No providers connected. Run `npx hem auth login` to set up authentication.\n",
+        );
+        process.exitCode = 2;
+        return null;
+      }
+
+      // Present config prompt with updated providers.
+      const options = updatedAuthState.connectedProviders.map((p) => ({
+        value: { providerID: p.id, modelID: "default" },
+        label: p.name,
+        description: `(${p.authMethod})`,
+      }));
+
+      const model = await deps.renderAndWait<ModelSelection>(
+        (resolve) =>
+          React.createElement(ConfigPrompt, {
+            options,
+            onSelect: resolve,
+          }),
+      );
+
+      const config: ProjectConfig = { model };
+      await deps.saveProjectConfig(config);
+      console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
+      console.log(`    Provider: ${model.providerID}`);
+      console.log(`    Model:    ${model.modelID}\n`);
+      return cliOptions;
+    }
+
+    // Present config prompt with connected providers.
+    const options = authState.connectedProviders.map((p) => ({
+      value: { providerID: p.id, modelID: "default" },
+      label: p.name,
+      description: `(${p.authMethod})`,
+    }));
+
+    const model = await deps.renderAndWait<ModelSelection>(
+      (resolve) =>
+        React.createElement(ConfigPrompt, {
+          options,
+          onSelect: resolve,
+        }),
+    );
+
+    const config: ProjectConfig = { model };
+    await deps.saveProjectConfig(config);
+    console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
+    console.log(`    Provider: ${model.providerID}`);
+    console.log(`    Model:    ${model.modelID}\n`);
+    return cliOptions;
+  } finally {
+    server.close();
+    untrackServer();
+  }
+}
+
 // ── Program builder ────────────────────────────────────────────────────
 
 /**
@@ -1012,6 +1126,15 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     )
     .action(async (action: string | undefined, target: string | undefined) => {
       await handleAuth(action, target, deps);
+    });
+
+  prog
+    .command("config")
+    .description(
+      "Configure Hem for this project. Interactively select a provider/model and save to .hem/config.json.",
+    )
+    .action(async () => {
+      await handleConfig(deps);
     });
 
   return prog;
