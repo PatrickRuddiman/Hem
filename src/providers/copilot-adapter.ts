@@ -35,7 +35,10 @@ export interface CopilotSessionLike {
  * `CopilotClient` from `@github/copilot-sdk` used by the adapter.
  */
 export interface CopilotClientLike {
-  createSession(config?: { model?: string }): Promise<CopilotSessionLike>;
+  createSession(config?: {
+    model?: string;
+    onPermissionRequest?: (request: { allow(): void; deny(): void }) => void;
+  }): Promise<CopilotSessionLike>;
   deleteSession(sessionId: string): Promise<void>;
   on(eventType: string, handler: (...args: unknown[]) => void): () => void;
 }
@@ -114,7 +117,10 @@ export class CopilotSessionAdapter implements SessionClient {
     this.session = {
       create: async (_options) => {
         try {
-          const copilotSession = await self._client.createSession({ model: self._model });
+          const copilotSession = await self._client.createSession({
+            model: self._model || undefined,
+            onPermissionRequest: (req) => req.allow(),
+          });
           const sessionId = copilotSession.sessionId;
 
           // Register in session registry

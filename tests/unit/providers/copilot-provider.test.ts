@@ -105,13 +105,14 @@ describe("CopilotProvider", () => {
       expect(factory).toHaveBeenCalledWith("copilot_token");
     });
 
-    it("throws when no GitHub token is available", async () => {
+    it("calls factory with undefined when no GitHub token env var is set", async () => {
       delete process.env.COPILOT_GITHUB_TOKEN;
       delete process.env.GH_TOKEN;
       delete process.env.GITHUB_TOKEN;
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
-      await expect(provider.initialize()).rejects.toThrow("No GitHub token found");
+      await provider.initialize();
+      expect(factory).toHaveBeenCalledWith(undefined);
     });
 
     it("throws descriptive error when client fails to start", async () => {
@@ -125,7 +126,7 @@ describe("CopilotProvider", () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory({ shouldThrow: new Error("spawn copilot ENOENT") });
       const provider = new CopilotProvider(makeConfig(), factory);
-      await expect(provider.initialize()).rejects.toThrow("copilot CLI is installed");
+      await expect(provider.initialize()).rejects.toThrow("Copilot CLI is installed");
     });
 
     it("is a no-op when called a second time (idempotent)", async () => {

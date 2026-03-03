@@ -4,6 +4,10 @@
  * Wraps the @github/copilot-sdk CopilotClient behind the {@link Provider}
  * interface, bridging the Copilot SDK's event-driven API to Hem's
  * polling-based session tracking.
+ *
+ * Authentication options (checked in order by the SDK):
+ *   1. Logged-in Copilot CLI user (default — no token needed)
+ *   2. COPILOT_GITHUB_TOKEN / GH_TOKEN / GITHUB_TOKEN env vars
  */
 
 import { createSessionTracker } from "../session.js";
@@ -16,10 +20,11 @@ import type { CopilotClientLike } from "./copilot-adapter.js";
 
 /**
  * Factory function type for creating a CopilotClient instance.
- * Accepts a GitHub token and returns an object with a client and stop method.
+ * Accepts an optional GitHub token (used when an env-var token is found).
+ * Returns an object with a client and stop method.
  * Overridable in tests.
  */
-export type CreateCopilotClientFn = (token: string) => Promise<{
+export type CreateCopilotClientFn = (token?: string) => Promise<{
   client: SessionClient;
   stop: () => Promise<void>;
 }>;
@@ -32,9 +37,13 @@ const TOKEN_ENV_VARS = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"] as c
 /**
  * Provider implementation backed by the GitHub Copilot SDK.
  *
- * Manages the Copilot client lifecycle: token discovery from environment
- * variables, client creation via the SDK, session adapter bridging, and
- * clean shutdown.
+ * Manages the Copilot client lifecycle: optional token discovery from
+ * environment variables, client creation via the SDK, session adapter
+ * bridging, and clean shutdown.
+ *
+ * When no token is found in environment variables the SDK uses the
+ * Copilot CLI's own auth state (set up via `gh auth login`), mirroring
+ * how the Dispatch project uses the SDK.
  *
  * @example
  * ```ts
@@ -62,9 +71,9 @@ export class CopilotProvider implements Provider {
     factory?: CreateCopilotClientFn,
   ) {
     this._config = config;
-    this._factory = factory ?? (async (token: string) => {
+    this._factory = factory ?? (async (token?: string) => {
       const { CopilotClient } = await import("@github/copilot-sdk");
-      const copilot = new CopilotClient({ githubToken: token });
+      const copilot = new CopilotClient(token ? { githubToken: token } : {});
       await copilot.start();
       const adapter = new CopilotSessionAdapter(copilot as unknown as CopilotClientLike, this._config.model.modelID);
       return {
@@ -80,26 +89,22 @@ export class CopilotProvider implements Provider {
   }
 
   /**
-   * Discovers a GitHub token from environment variables and creates the
-   * Copilot client.
+   * Starts the Copilot client.
    *
-   * Checks `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, and `GITHUB_TOKEN` in
-   * that order. Throws if no token is found.
+   * Checks `COPILOT_GITHUB_TOKEN`, `GH_TOKEN`, and `GITHUB_TOKEN` environment
+   * variables and passes the token to the SDK when found. When no token is
+   * present the SDK uses the Copilot CLI's own auth state — no explicit token
+   * is required for users who have run `gh auth login`.
    *
    * Idempotent — subsequent calls are no-ops if already initialized.
    *
-   * @throws {Error} If no GitHub token is available in the environment.
-   * @throws {Error} If the Copilot client fails to start.
+   * @throws {Error} If the Copilot client fails to start (e.g. CLI not installed
+   *   or not authenticated and no token env var set).
    */
   async initialize(): Promise<void> {
     if (this._client) return;
 
     const token = CopilotProvider._findToken();
-    if (!token) {
-      throw new Error(
-        "No GitHub token found. Set COPILOT_GITHUB_TOKEN, GH_TOKEN, or GITHUB_TOKEN environment variable.",
-      );
-    }
 
     try {
       const { client, stop } = await this._factory(token);
@@ -109,7 +114,8 @@ export class CopilotProvider implements Provider {
       const message = error instanceof Error ? error.message : String(error);
       throw new Error(
         `Failed to start Copilot client: ${message}\n` +
-          `  Ensure the copilot CLI is installed and your GitHub token is valid.\n` +
+          `  Ensure the Copilot CLI is installed and authenticated.\n` +
+          `  Run \`gh auth login\` or set the COPILOT_GITHUB_TOKEN environment variable.\n` +
           `  Run with --verbose for detailed logs.`,
       );
     }
@@ -166,6 +172,10 @@ export class CopilotProvider implements Provider {
 
   /**
    * Discovers a GitHub token from well-known environment variables.
+   *
+   * Returns `undefined` when no token is set — the SDK will then use the
+   * Copilot CLI's own auth state instead.
+   *
    * @internal
    */
   static _findToken(): string | undefined {
