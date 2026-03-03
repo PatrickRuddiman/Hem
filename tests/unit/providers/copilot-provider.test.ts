@@ -139,57 +139,55 @@ describe("CopilotProvider", () => {
     });
   });
 
-  describe("getClient", () => {
-    it("throws if called before initialize", () => {
+  describe("session and event properties", () => {
+    it("session.promptAsync does not throw before initialize (returns error)", async () => {
       const provider = new CopilotProvider(makeConfig(), makeMockFactory());
-      expect(() => provider.getClient()).toThrow("CopilotProvider has not been initialized");
+      const result = await provider.session.promptAsync({
+        path: { id: "no-session" },
+        body: { parts: [{ type: "text", text: "hi" }] },
+      });
+      expect(result).toHaveProperty("error");
     });
 
-    it("returns the SessionClient after initialization", async () => {
+    it("session property is accessible after initialization", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
-      const client = provider.getClient();
-      expect(client).toHaveProperty("session");
-      expect(client).toHaveProperty("event");
-    });
-
-    it("returns the same client on repeated calls", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
-      const factory = makeMockFactory();
-      const provider = new CopilotProvider(makeConfig(), factory);
-      await provider.initialize();
-      const a = provider.getClient();
-      const b = provider.getClient();
-      expect(a).toBe(b);
+      expect(provider.session).toHaveProperty("promptAsync");
+      expect(provider.event).toHaveProperty("subscribe");
     });
   });
 
-  describe("createTracker", () => {
-    it("throws if called before initialize", () => {
+  describe("createSession", () => {
+    it("throws if called before initialize", async () => {
       const provider = new CopilotProvider(makeConfig(), makeMockFactory());
-      expect(() => provider.createTracker()).toThrow("CopilotProvider has not been initialized");
+      await expect(provider.createSession()).rejects.toThrow("CopilotProvider not initialized");
     });
 
-    it("returns a SessionTracker with track and stop methods", async () => {
+    it("returns a session ID after initialization", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
-      const factory = makeMockFactory();
-      const provider = new CopilotProvider(makeConfig(), factory);
+      const mockSession = {
+        sessionId: "copilot-session-1",
+        send: vi.fn().mockResolvedValue(""),
+        abort: vi.fn().mockResolvedValue(undefined),
+        destroy: vi.fn().mockResolvedValue(undefined),
+        getMessages: vi.fn().mockResolvedValue([]),
+        on: vi.fn().mockReturnValue(() => {}),
+      };
+      const mockCopilotClient = {
+        createSession: vi.fn().mockResolvedValue(mockSession),
+        deleteSession: vi.fn().mockResolvedValue(undefined),
+        on: vi.fn().mockReturnValue(() => {}),
+      };
+      const factory = vi.fn().mockResolvedValue({
+        client: mockCopilotClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      });
+      const provider = new CopilotProvider(makeConfig(), factory as unknown as CreateCopilotClientFn);
       await provider.initialize();
-      const tracker = provider.createTracker();
-      expect(typeof tracker.track).toBe("function");
-      expect(typeof tracker.stop).toBe("function");
-    });
-
-    it("returns a new tracker on each call", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
-      const factory = makeMockFactory();
-      const provider = new CopilotProvider(makeConfig(), factory);
-      await provider.initialize();
-      const a = provider.createTracker();
-      const b = provider.createTracker();
-      expect(a).not.toBe(b);
+      const sessionId = await provider.createSession();
+      expect(sessionId).toBe("copilot-session-1");
     });
   });
 
@@ -209,13 +207,13 @@ describe("CopilotProvider", () => {
       await expect(provider.shutdown()).resolves.toBeUndefined();
     });
 
-    it("nulls the client after shutdown", async () => {
+    it("prevents createSession after shutdown", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
       await provider.shutdown();
-      expect(() => provider.getClient()).toThrow("CopilotProvider has not been initialized");
+      await expect(provider.createSession()).rejects.toThrow("CopilotProvider not initialized");
     });
   });
 });

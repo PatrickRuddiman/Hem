@@ -16,7 +16,7 @@
  */
 
 import { extractJSON } from "../helpers/parsing.js";
-import { promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
+import type { Provider } from "../providers/types.js";
 import type { FileGroup, ExplorationFindings } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
 
@@ -28,8 +28,8 @@ import { BaseAgent } from "./base-agent.js";
  * dependencies.
  */
 export class ExplorationAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -67,19 +67,8 @@ export class ExplorationAgent extends BaseAgent {
     }
 
     // 3. Send prompt and wait for response
-    const responseParts = await promptAndWait(
-      this.client,
-      sessionId,
-      [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hem-explore", tracker: this.tracker, label: `explore:${group.id}` },
-    );
-
     // 4. Extract text from response
-    const textParts = responseParts.filter(
-      (p): p is { type: "text"; text: string } =>
-        p.type === "text" && typeof p.text === "string",
-    );
-    const response = textParts.map((p) => p.text).join("\n");
+    const response = await this.provider.prompt(sessionId, prompt, { agent: "hem-explore" }) ?? "";
 
     if (verbose) {
       verbose(

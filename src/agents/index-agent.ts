@@ -17,11 +17,7 @@
  */
 
 import { extractJSON } from "../helpers/parsing.js";
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import type { ExplorationFindings } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
 import type { ArchGroupSummary } from "./architecture-agent.js";
@@ -60,8 +56,8 @@ export interface IndexPromptParams {
  * replaces with the procedural table of contents link list.
  */
 export class IndexAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -90,12 +86,7 @@ export class IndexAgent extends BaseAgent {
         verbose(`[${tag}] Session created: ${sessionId}`);
       }
 
-      await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: fullPrompt }],
-        { verbose, agent: "hem-arch", tracker: this.tracker, label: "index-overview" },
-      );
+      await this.provider.prompt(sessionId, fullPrompt, { agent: "hem-arch" });
 
       if (verbose) {
         verbose(`[${tag}] Agent completed`);
@@ -129,18 +120,8 @@ export class IndexAgent extends BaseAgent {
         verbose(`[${tag}] Chunk session created: ${sessionId}`);
       }
 
-      const responseParts = await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: chunkPrompt }],
-        { verbose, agent: "hem-arch", tracker: this.tracker, label: `index-chunk-${i + 1}` },
-      );
-
       // Extract JSON summary from the chunk response
-      const responseText = responseParts
-        .filter((p) => p.type === "text" && typeof p.text === "string")
-        .map((p) => p.text!)
-        .join("\n");
+      const responseText = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-arch" }) ?? "";
 
       try {
         const jsonStr = extractJSON(responseText);
@@ -173,12 +154,7 @@ export class IndexAgent extends BaseAgent {
       verbose(`[${tag}] Synthesis session created: ${synthesisSessionId}`);
     }
 
-    await promptAndWait(
-      this.client,
-      synthesisSessionId,
-      [{ type: "text" as const, text: synthesisPrompt }],
-      { verbose, agent: "hem-arch", tracker: this.tracker, label: "index-synthesis" },
-    );
+    await this.provider.prompt(synthesisSessionId, synthesisPrompt, { agent: "hem-arch" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed (chunked: ${chunks.length} chunks + synthesis)`);

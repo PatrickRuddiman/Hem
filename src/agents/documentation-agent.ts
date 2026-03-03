@@ -12,11 +12,7 @@
  *   - If existing docs are provided, the agent merges inline.
  */
 
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import type {
   FileGroup,
   GenerationContext,
@@ -31,8 +27,8 @@ import { BaseAgent } from "./base-agent.js";
  * file group. The agent writes files directly via the edit tool.
  */
 export class DocumentationAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -64,12 +60,7 @@ export class DocumentationAgent extends BaseAgent {
     }
 
     // 3. Send prompt and wait for response — use hem-doc agent
-    await promptAndWait(
-      this.client,
-      sessionId,
-      [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hem-doc", tracker: this.tracker, label: `doc:${group.id}` },
-    );
+    await this.provider.prompt(sessionId, prompt, { agent: "hem-doc" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed`);

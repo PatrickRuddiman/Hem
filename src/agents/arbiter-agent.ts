@@ -14,11 +14,7 @@
  *                    DECISION messages.  Non-fatal on failure.
  */
 
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 import { BaseAgent } from "./base-agent.js";
 import type { WorkerAssignment } from "./organization-agent.js";
@@ -46,8 +42,8 @@ export interface ArbiterPromptParams {
  * Does NOT edit files — directs workers to make all changes.
  */
 export class ArbiterAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -81,7 +77,7 @@ export class ArbiterAgent extends BaseAgent {
 
     // 3. Fire the initial prompt (fire-and-forget — arbiter waits for broadcasts)
     try {
-      await this.client.session.promptAsync({
+      await this.provider.session.promptAsync({
         path: { id: sessionId },
         body: {
           parts: [{ type: "text" as const, text: prompt }],
@@ -122,27 +118,15 @@ export class ArbiterAgent extends BaseAgent {
     }
 
     try {
-      const wrapUpParts = await promptAndWait(
-        this.client,
+      const wrapUpResponse = await this.provider.prompt(
         sessionId,
-        [{
-          type: "text" as const,
-          text: "All workers have completed their tasks. If you have any remaining " +
-            "DECISION messages to issue, broadcast them now. Otherwise, output your " +
-            'final `{ "status": "complete" }` response.',
-        }],
-        {
-          verbose,
-          agent: "hem-org",
-          tracker: this.tracker,
-          label: "arbiter-wrapup",
-        },
+        "All workers have completed their tasks. If you have any remaining " +
+          "DECISION messages to issue, broadcast them now. Otherwise, output your " +
+          'final `{ "status": "complete" }` response.',
+        { agent: "hem-org" },
       );
       if (verbose) {
-        const textLen = wrapUpParts
-          .filter((p) => p.type === "text")
-          .reduce((sum, p) => sum + (p.text?.length ?? 0), 0);
-        verbose(`[${tag}] wrap-up response (${textLen} chars)`);
+        verbose(`[${tag}] wrap-up response (${(wrapUpResponse ?? "").length} chars)`);
       }
     } catch (err: unknown) {
       // Arbiter failure is not fatal — workers already produced manifests

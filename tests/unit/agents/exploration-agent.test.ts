@@ -1,22 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ExplorationAgent } from "../../../src/agents/exploration-agent.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import type { FileGroup, FileInfo, ExplorationFindings } from "../../../src/types.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: "{}" },
-    ] as MessagePart[]),
-  };
-});
 
 /*
  * Tests for src/agents/exploration-agent.ts
@@ -99,52 +84,44 @@ function makeValidFindings(groupId = "user-feature"): ExplorationFindings {
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
   promptError?: unknown;
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-123";
-
-  // Configure the promptAndWait mock for this test's response
-  if (overrides?.promptError) {
-    vi.mocked(promptAndWait).mockRejectedValue(
-      overrides.promptError instanceof Error
-        ? overrides.promptError
-        : new Error(String(overrides.promptError)),
-    );
-  } else if (overrides?.responseParts) {
-    vi.mocked(promptAndWait).mockResolvedValue(
-      overrides.responseParts as MessagePart[],
-    );
-  } else {
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: JSON.stringify(makeValidFindings()) },
-    ] as MessagePart[]);
-  }
-
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-123";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(overrides.createSessionError)
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(
+          overrides?.promptResult !== undefined
+            ? overrides.promptResult
+            : JSON.stringify(makeValidFindings()),
+        ),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () { /* empty */ })(),
-      }),
+      subscribe: vi.fn().mockResolvedValue({ stream: (async function* () { /* empty */ })() }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── buildPrompt ─────────────────────────────────────────────────────────
@@ -750,43 +727,33 @@ describe("ExplorationAgent.parseResponse", () => {
 // ── run() ───────────────────────────────────────────────────────────────
 
 describe("ExplorationAgent.run", () => {
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-    // Restore default mock implementation
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: JSON.stringify(makeValidFindings()) },
-    ] as MessagePart[]);
-  });
-
   it("should create a session with the group label", async () => {
     const group = makeGroup({ label: "User Feature" });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new ExplorationAgent(client, mockTracker).run(group, "/project/src", makeAllGroups());
+    await new ExplorationAgent(provider).run(group, "/project/src", makeAllGroups());
 
-    expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "Hem: explore — User Feature" },
-    });
+    expect(provider.createSession).toHaveBeenCalled();
   });
 
   it("should send a prompt with agent: 'hem-explore'", async () => {
     const group = makeGroup();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new ExplorationAgent(client, mockTracker).run(group, "/project/src", makeAllGroups());
+    await new ExplorationAgent(provider).run(group, "/project/src", makeAllGroups());
 
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
+    const [sessionId, text, options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(sessionId).toBe("session-123");
     expect(options?.agent).toBe("hem-explore");
-    expect(parts[0].text).toContain("User Feature");
+    expect(text).toContain("User Feature");
   });
 
   it("should return parsed ExplorationFindings on success", async () => {
     const group = makeGroup();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    const result = await new ExplorationAgent(client, mockTracker).run(
+    const result = await new ExplorationAgent(provider).run(
       group,
       "/project/src",
       makeAllGroups(),
@@ -800,16 +767,11 @@ describe("ExplorationAgent.run", () => {
 
   it("should handle response wrapped in code fences", async () => {
     const findings = makeValidFindings();
-    const client = makeClient({
-      responseParts: [
-        {
-          type: "text",
-          text: "```json\n" + JSON.stringify(findings, null, 2) + "\n```",
-        },
-      ],
+    const provider = makeProvider({
+      promptResult: "```json\n" + JSON.stringify(findings, null, 2) + "\n```",
     });
 
-    const result = await new ExplorationAgent(client, mockTracker).run(
+    const result = await new ExplorationAgent(provider).run(
       makeGroup(),
       "/project/src",
       makeAllGroups(),
@@ -819,40 +781,40 @@ describe("ExplorationAgent.run", () => {
   });
 
   it("should throw when prompt fails", async () => {
-    const client = makeClient({
+    const provider = makeProvider({
       promptError: new Error("Prompt timeout"),
     });
 
     await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(provider).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Prompt timeout");
   });
 
   it("should throw when response is not valid JSON", async () => {
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "This is not JSON at all" }],
+    const provider = makeProvider({
+      promptResult: "This is not JSON at all",
     });
 
     await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(provider).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Failed to parse exploration findings");
   });
 
   it("should throw when response is empty", async () => {
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "" }],
+    const provider = makeProvider({
+      promptResult: "",
     });
 
     await expect(
-      new ExplorationAgent(client, mockTracker).run(makeGroup(), "/project/src", makeAllGroups()),
+      new ExplorationAgent(provider).run(makeGroup(), "/project/src", makeAllGroups()),
     ).rejects.toThrow("Failed to parse exploration findings");
   });
 
   it("should call verbose callback when provided", async () => {
-    const client = makeClient();
+    const provider = makeProvider();
     const verbose = vi.fn();
 
-    await new ExplorationAgent(client, mockTracker).run(
+    await new ExplorationAgent(provider).run(
       makeGroup(),
       "/project/src",
       makeAllGroups(),
@@ -867,17 +829,13 @@ describe("ExplorationAgent.run", () => {
     expect(calls.some((c) => c.includes("Parsed"))).toBe(true);
   });
 
-  it("should handle response with mixed part types", async () => {
+  it("should handle response with valid JSON embedded in text", async () => {
     const findings = makeValidFindings();
-    const client = makeClient({
-      responseParts: [
-        { type: "tool_use" },
-        { type: "text", text: JSON.stringify(findings) },
-        { type: "image" },
-      ],
+    const provider = makeProvider({
+      promptResult: JSON.stringify(findings),
     });
 
-    const result = await new ExplorationAgent(client, mockTracker).run(
+    const result = await new ExplorationAgent(provider).run(
       makeGroup(),
       "/project/src",
       makeAllGroups(),

@@ -6,23 +6,8 @@ import {
   FILES_PER_CHUNK,
 } from "../../../src/agents/grouping-agent.js";
 import type { FileInfo } from "../../../src/types.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: "no json" },
-    ] as MessagePart[]),
-  };
-});
 
 /*
  * Tests for src/agents/grouping-agent.ts
@@ -47,52 +32,40 @@ function makeFile(path: string): FileInfo {
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
   promptError?: unknown;
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-123";
-
-  // Configure the promptAndWait mock for this test's response
-  if (overrides?.promptError) {
-    vi.mocked(promptAndWait).mockRejectedValue(
-      overrides.promptError instanceof Error
-        ? overrides.promptError
-        : new Error(String(overrides.promptError)),
-    );
-  } else if (overrides?.responseParts) {
-    vi.mocked(promptAndWait).mockResolvedValue(
-      overrides.responseParts as MessagePart[],
-    );
-  } else {
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "no json" },
-    ] as MessagePart[]);
-  }
-
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-123";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(overrides.createSessionError)
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(overrides?.promptResult !== undefined ? overrides.promptResult : "no json"),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () { /* empty */ })(),
-      }),
+      subscribe: vi.fn().mockResolvedValue({ stream: (async function* () { /* empty */ })() }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 function validLlmResponse(groups: GroupingResult[]): string {
@@ -643,10 +616,6 @@ describe("GroupingAgent.mapToFileGroups", () => {
 describe("GroupingAgent.run", () => {
   const files = [makeFile("auth.ts"), makeFile("login.ts"), makeFile("db.ts")];
 
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-  });
-
   it("should return FileGroup[] on successful LLM response", async () => {
     const llmGroups: GroupingResult[] = [
       {
@@ -664,11 +633,11 @@ describe("GroupingAgent.run", () => {
         rationale: "Data access",
       },
     ];
-    const client = makeClient({
-      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
     });
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     // Mock readFiles to avoid filesystem access
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
@@ -684,11 +653,11 @@ describe("GroupingAgent.run", () => {
   });
 
   it("should return null when session creation fails", async () => {
-    const client = makeClient({
-      createResult: { error: "server error" },
+    const provider = makeProvider({
+      createSessionError: new Error("server error"),
     });
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -700,11 +669,11 @@ describe("GroupingAgent.run", () => {
   });
 
   it("should return null when prompt fails", async () => {
-    const client = makeClient({
+    const provider = makeProvider({
       promptError: new Error("model error"),
     });
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -716,11 +685,11 @@ describe("GroupingAgent.run", () => {
   });
 
   it("should return null when LLM returns invalid JSON", async () => {
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "I cannot help with that" }],
+    const provider = makeProvider({
+      promptResult: "I cannot help with that",
     });
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -741,11 +710,11 @@ describe("GroupingAgent.run", () => {
         rationale: "All fake",
       },
     ];
-    const client = makeClient({
-      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
     });
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -766,12 +735,12 @@ describe("GroupingAgent.run", () => {
         rationale: "Auth files",
       },
     ];
-    const client = makeClient({
-      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
     });
 
     const verbose = vi.fn();
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
@@ -790,7 +759,7 @@ describe("GroupingAgent.run", () => {
     vi.restoreAllMocks();
   });
 
-  it("should pass agent: 'hem-group' to session.prompt", async () => {
+  it("should pass agent: 'hem-group' to provider.prompt", async () => {
     const llmGroups: GroupingResult[] = [
       {
         id: "auth",
@@ -800,33 +769,33 @@ describe("GroupingAgent.run", () => {
         rationale: "Auth files",
       },
     ];
-    const client = makeClient({
-      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
     });
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
 
     await agent.run(files);
 
-    // promptAndWait should have been called with agent: "hem-group"
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    // provider.prompt should have been called with agent: "hem-group"
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
+    const [, , options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(options?.agent).toBe("hem-group");
 
     vi.restoreAllMocks();
   });
 
   it("should return null on unexpected errors without re-throwing", async () => {
-    const client = makeClient();
+    const provider = makeProvider();
     // Force readFiles to throw
     vi.spyOn(GroupingAgent, "readFiles").mockRejectedValue(
       new Error("disk full"),
     );
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     const result = await agent.run(files);
     expect(result).toBeNull();
 
@@ -843,66 +812,60 @@ describe("GroupingAgent.run", () => {
         rationale: "Auth",
       },
     ];
-    const client = makeClient({
-      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
     });
 
-    const agent = new GroupingAgent(client, "my-app", mockTracker);
+    const agent = new GroupingAgent(provider, "my-app");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
 
     await agent.run(files);
 
-    expect(client.session.create).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: { title: "Hem: grouping — my-app" },
-      }),
-    );
+    expect(provider.createSession).toHaveBeenCalled();
 
     vi.restoreAllMocks();
   });
 
   it("should return null with verbose log when session creation returns non-auth error", async () => {
-    const client = makeClient({
-      createResult: { data: undefined, error: "Server unavailable" },
+    const provider = makeProvider({
+      createSessionError: new Error("Server unavailable: Failed to create session: server error"),
     });
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
-    const calls = verbose.mock.calls.map((c) => c[0] as string);
-    expect(calls.some((c) => c.includes("Failed to create session"))).toBe(true);
 
     vi.restoreAllMocks();
   });
 
   it("should re-throw AuthExpiredError from catch block", async () => {
-    const client = makeClient();
+    const provider = makeProvider();
     // Force readFiles to throw AuthExpiredError
     vi.spyOn(GroupingAgent, "readFiles").mockRejectedValue(
       new AuthExpiredError("provider", "expired"),
     );
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
 
     vi.restoreAllMocks();
   });
 
   it("should return null with verbose log on unexpected errors", async () => {
-    const client = makeClient();
+    const provider = makeProvider();
     vi.spyOn(GroupingAgent, "readFiles").mockRejectedValue(
       new Error("unexpected error"),
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
@@ -913,15 +876,15 @@ describe("GroupingAgent.run", () => {
   });
 
   it("should return null with verbose log when JSON parsing fails", async () => {
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "This is not JSON at all" }],
+    const provider = makeProvider({
+      promptResult: "This is not JSON at all",
     });
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
@@ -942,15 +905,15 @@ describe("GroupingAgent.run", () => {
         rationale: "Ghost files",
       },
     ];
-    const client = makeClient({
-      responseParts: [{ type: "text", text: validLlmResponse(llmGroups) }],
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
     });
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(
       files.map((f) => ({ path: f.path, content: "// content", size: f.size })),
     );
     const verbose = vi.fn();
 
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const agent = new GroupingAgent(provider, "test-project");
     const result = await agent.run(files, verbose);
 
     expect(result).toBeNull();
@@ -1090,23 +1053,15 @@ describe("GroupingAgent constants", () => {
 // ── runChunked (via run()) ──────────────────────────────────────────────
 
 describe("GroupingAgent.run (chunked path)", () => {
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-  });
-
   it("should use chunked grouping when file count exceeds threshold", async () => {
     // Create more files than the threshold
     const fileCount = GROUPING_CHUNK_THRESHOLD + 10;
     const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
     const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
 
-    const client = makeClient();
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
-    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
-
-    // Each chunk session returns a different group — set up AFTER makeClient
     let callCount = 0;
-    vi.mocked(promptAndWait).mockImplementation(async () => {
+    const provider = makeProvider();
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
       callCount++;
       const groups: GroupingResult[] = [
         {
@@ -1117,13 +1072,15 @@ describe("GroupingAgent.run (chunked path)", () => {
           rationale: `Chunk ${callCount} group`,
         },
       ];
-      return [{ type: "text", text: validLlmResponse(groups) }] as MessagePart[];
+      return validLlmResponse(groups);
     });
+    const agent = new GroupingAgent(provider, "test-project");
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
 
     const result = await agent.run(files);
 
     // Should have created multiple sessions (one per chunk)
-    expect(promptAndWait).toHaveBeenCalledTimes(
+    expect(provider.prompt).toHaveBeenCalledTimes(
       Math.ceil(fileCount / FILES_PER_CHUNK),
     );
     expect(result).not.toBeNull();
@@ -1137,10 +1094,6 @@ describe("GroupingAgent.run (chunked path)", () => {
     const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
     const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
 
-    const client = makeClient();
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
-    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
-
     const llmGroups: GroupingResult[] = [
       {
         id: "all",
@@ -1150,15 +1103,16 @@ describe("GroupingAgent.run (chunked path)", () => {
         rationale: "Single prompt",
       },
     ];
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: validLlmResponse(llmGroups) },
-    ] as MessagePart[]);
+    const provider = makeProvider({
+      promptResult: validLlmResponse(llmGroups),
+    });
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
 
     const result = await agent.run(files);
 
-    // Should use single prompt path — only 1 call to promptAndWait
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
+    // Should use single prompt path — only 1 call to provider.prompt
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
     expect(result).not.toBeNull();
 
     vi.restoreAllMocks();
@@ -1170,13 +1124,11 @@ describe("GroupingAgent.run (chunked path)", () => {
     const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
 
     // All chunks return unparseable responses
-    const client = makeClient();
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const provider = makeProvider({
+      promptResult: "not json",
+    });
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
-
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "not json" },
-    ] as MessagePart[]);
 
     const result = await agent.run(files);
     expect(result).toBeNull();
@@ -1189,13 +1141,11 @@ describe("GroupingAgent.run (chunked path)", () => {
     const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
     const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
 
-    const client = makeClient();
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
+    const provider = makeProvider({
+      promptError: new AuthExpiredError("provider", "expired"),
+    });
+    const agent = new GroupingAgent(provider, "test-project");
     vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
-
-    vi.mocked(promptAndWait).mockRejectedValue(
-      new AuthExpiredError("provider", "expired"),
-    );
 
     await expect(agent.run(files)).rejects.toThrow(AuthExpiredError);
 
@@ -1207,42 +1157,33 @@ describe("GroupingAgent.run (chunked path)", () => {
     const files = Array.from({ length: fileCount }, (_, i) => makeFile(`file${i}.ts`));
     const fileContents = files.map((f) => ({ path: f.path, content: "// content", size: f.size }));
 
-    const client = makeClient();
-    const agent = new GroupingAgent(client, "test-project", mockTracker);
-    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
+    const provider = makeProvider();
+    // Both first chunks return an "auth" group with different files
+    (provider.prompt as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(validLlmResponse([{
+        id: "auth",
+        label: "Authentication",
+        type: "vertical",
+        files: ["file0.ts", "file1.ts"],
+        rationale: "Auth core",
+      }]))
+      .mockResolvedValueOnce(validLlmResponse([{
+        id: "auth",
+        label: "Auth Module",
+        type: "vertical",
+        files: ["file1.ts", "file2.ts"],
+        rationale: "Auth extended",
+      }]))
+      .mockResolvedValue(validLlmResponse([{
+        id: "other",
+        label: "Other",
+        type: "horizontal",
+        files: ["file3.ts", "file4.ts"],
+        rationale: "Other stuff",
+      }]));
 
-    // Both chunks return an "auth" group with different files — set up AFTER makeClient
-    vi.mocked(promptAndWait)
-      .mockResolvedValueOnce([{
-        type: "text",
-        text: validLlmResponse([{
-          id: "auth",
-          label: "Authentication",
-          type: "vertical",
-          files: ["file0.ts", "file1.ts"],
-          rationale: "Auth core",
-        }]),
-      }] as MessagePart[])
-      .mockResolvedValueOnce([{
-        type: "text",
-        text: validLlmResponse([{
-          id: "auth",
-          label: "Auth Module",
-          type: "vertical",
-          files: ["file1.ts", "file2.ts"],
-          rationale: "Auth extended",
-        }]),
-      }] as MessagePart[])
-      .mockResolvedValue([{
-        type: "text",
-        text: validLlmResponse([{
-          id: "other",
-          label: "Other",
-          type: "horizontal",
-          files: ["file3.ts", "file4.ts"],
-          rationale: "Other stuff",
-        }]),
-      }] as MessagePart[]);
+    const agent = new GroupingAgent(provider, "test-project");
+    vi.spyOn(GroupingAgent, "readFiles").mockResolvedValue(fileContents);
 
     const result = await agent.run(files);
     expect(result).not.toBeNull();

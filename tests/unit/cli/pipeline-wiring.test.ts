@@ -148,7 +148,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
           callOrder.push("groupFiles");
           return createMockGroups();
         }),
-        createProvider: vi.fn().mockImplementation(() => {
+        createProvider: vi.fn().mockImplementation(async () => {
           callOrder.push("createProvider");
           return createMockProvider();
         }),
@@ -440,11 +440,11 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
       }));
     });
 
-    it("should always call provider.shutdown even when generation throws", async () => {
+    it("should always call provider.cleanup even when generation throws", async () => {
       const mockProvider = createMockProvider();
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        createProvider: vi.fn().mockReturnValue(mockProvider),
+        createProvider: vi.fn().mockResolvedValue(mockProvider),
         generateDocumentation: vi.fn().mockRejectedValue(new Error("gen error")),
         renderDashboard: vi.fn().mockReturnValue(mockDashboard),
       });
@@ -454,7 +454,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         deps,
       );
 
-      expect(mockProvider.shutdown).toHaveBeenCalledTimes(1);
+      expect(mockProvider.cleanup).toHaveBeenCalledTimes(1);
     });
 
     it("should pass a DocumentationAgent instance to generateDocumentation", async () => {

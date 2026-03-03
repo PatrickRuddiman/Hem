@@ -15,11 +15,7 @@
  *   - The pipeline discovers the final file set by scanning disk afterward.
  */
 
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import { AuthExpiredError } from "../auth.js";
 import { BaseAgent } from "./base-agent.js";
 import { ArbiterAgent } from "./arbiter-agent.js";
@@ -91,8 +87,8 @@ export interface WorkerAssignment {
  * the final file set by scanning disk afterward.
  */
 export class OrganizationAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -136,12 +132,7 @@ export class OrganizationAgent extends BaseAgent {
     }
 
     // 3. Send prompt — use hem-org agent
-    await promptAndWait(
-      this.client,
-      sessionId,
-      [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hem-org", tracker: this.tracker, label: "organization" },
-    );
+    await this.provider.prompt(sessionId, prompt, { agent: "hem-org" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed`);
@@ -213,7 +204,7 @@ export class OrganizationAgent extends BaseAgent {
       destPath: destinationPath,
       relay: async (target, text) => {
         try {
-          await this.client.session.promptAsync({
+          await this.provider.session.promptAsync({
             path: { id: target.id },
             body: {
               parts: [{ type: "text" as const, text }],
@@ -239,7 +230,7 @@ export class OrganizationAgent extends BaseAgent {
 
     const startSseRelay = async (): Promise<void> => {
       try {
-        const subscribeResult = await this.client.event.subscribe();
+        const subscribeResult = await this.provider.event.subscribe();
         sseStream = subscribeResult.stream as AsyncGenerator<unknown, void, unknown>;
       } catch (err: unknown) {
         if (verbose) {
@@ -384,7 +375,7 @@ export class OrganizationAgent extends BaseAgent {
                     // Non-DECISION → relay directly (fire-and-forget)
                     const relayPromises = relayTargets.map(async (target) => {
                       try {
-                        await this.client.session.promptAsync({
+                        await this.provider.session.promptAsync({
                           path: { id: target.id },
                           body: {
                             parts: [{ type: "text" as const, text: relayText }],
@@ -453,7 +444,7 @@ export class OrganizationAgent extends BaseAgent {
 
     try {
       // 4. Create arbiter session (long-lived coordinator) via ArbiterAgent
-      const arbiter = new ArbiterAgent(this.client, this.tracker);
+      const arbiter = new ArbiterAgent(this.provider);
       const { sessionId: aId } = await arbiter.run(
         {
           projectName,
@@ -491,17 +482,7 @@ export class OrganizationAgent extends BaseAgent {
         }
 
         // Send prompt and wait for completion
-        await promptAndWait(
-          this.client,
-          sessionId,
-          [{ type: "text" as const, text: prompt }],
-          {
-            verbose,
-            agent: "hem-org",
-            tracker: this.tracker,
-            label: assignment.label,
-          },
-        );
+        await this.provider.prompt(sessionId, prompt, { agent: "hem-org" });
 
         // ── Kill the worker session immediately ──────────────────
         // Worker is done — free resources.  Mark as completed first
@@ -584,12 +565,12 @@ export class OrganizationAgent extends BaseAgent {
     verbose?: (msg: string) => void,
   ): Promise<void> {
     try {
-      await this.client.session.abort({ path: { id: sessionId } });
+      await this.provider.session.abort({ path: { id: sessionId } });
     } catch {
       // Session may already be idle — abort failing is fine
     }
     try {
-      await this.client.session.delete({ path: { id: sessionId } });
+      await this.provider.session.delete({ path: { id: sessionId } });
       if (verbose) {
         verbose(`[org-parallel] 🗑 Killed session ${label} (${sessionId.slice(0, 8)}…)`);
       }
@@ -653,17 +634,7 @@ export class OrganizationAgent extends BaseAgent {
     }
 
     try {
-      await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: prompt }],
-        {
-          verbose,
-          agent: "hem-org",
-          tracker: this.tracker,
-          label: tag,
-        },
-      );
+      await this.provider.prompt(sessionId, prompt, { agent: "hem-org" });
 
       if (verbose) {
         verbose(`[${tag}] Recall completed`);

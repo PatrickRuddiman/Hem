@@ -127,7 +127,7 @@ export interface Dependencies {
   discoverFiles: typeof discoverFiles;
   detectProjectName: typeof detectProjectName;
   groupFiles: typeof groupFiles;
-  createProvider: (config: import("./providers/types.js").ProviderConfig) => Provider;
+  createProvider: (config: import("./providers/types.js").ProviderConfig) => Promise<Provider>;
   generateDocumentation: typeof generateDocumentation;
   renderDashboard: (initialState: ProgressState, verbose?: boolean) => ReturnType<typeof renderDashboard>;
   generateTableOfContents: typeof generateTableOfContents;
@@ -165,12 +165,12 @@ export const defaultDeps: Dependencies = {
   discoverFiles,
   detectProjectName,
   groupFiles,
-  createProvider: (config) => {
+  createProvider: async (config) => {
     const pid = config.model.providerID;
     if (pid === "github-copilot" || pid === "copilot") {
-      return new CopilotProvider(config);
+      return CopilotProvider.create(config);
     }
-    return new OpenCodeProvider(config);
+    return OpenCodeProvider.create(config);
   },
   generateDocumentation,
   renderDashboard,
@@ -526,12 +526,11 @@ export async function handleGenerate(
 
     let provider: Provider;
     try {
-      provider = deps.createProvider({
+      provider = await deps.createProvider({
         model: resolvedModel,
         destinationPath: absoluteDestination,
         verbose: verboseLog,
       });
-      await provider.initialize();
     } catch (orchError: unknown) {
       const errorMessage =
         orchError instanceof Error ? orchError.message : String(orchError);
@@ -543,9 +542,7 @@ export async function handleGenerate(
 
     // ── Step 10c: Grouping phase (LLM with heuristic fallback) ─────────
 
-    const tracker = provider.createTracker();
-
-    const groupingAgent = new GroupingAgent(provider.getClient(), projectName, tracker);
+    const groupingAgent = new GroupingAgent(provider, projectName);
     let groups = await groupingAgent.run(textFiles, verboseLog);
     if (!groups) {
       if (cliOptions.verbose) {
@@ -609,8 +606,8 @@ export async function handleGenerate(
     let results: GenerationResult[];
     let explorationFindings: ExplorationFindings[] = [];
     try {
-      const docAgent = new DocumentationAgent(provider.getClient(), tracker);
-      const exploreAgent = new ExplorationAgent(provider.getClient(), tracker);
+      const docAgent = new DocumentationAgent(provider);
+      const exploreAgent = new ExplorationAgent(provider);
       const genResult = await deps.generateDocumentation(
         docAgent,
         groups,
@@ -630,7 +627,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "organization" });
 
-        const orgAgent = new OrganizationAgent(provider.getClient(), tracker);
+        const orgAgent = new OrganizationAgent(provider);
         await orgAgent.run(
           {
             projectName,
@@ -658,7 +655,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "crossref" });
 
-        const xrefAgent = new CrossRefAgent(provider.getClient(), tracker);
+        const xrefAgent = new CrossRefAgent(provider);
         await xrefAgent.run(
           {
             projectName,
@@ -686,7 +683,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "architecture" });
 
-        const archAgent = new ArchitectureAgent(provider.getClient(), tracker);
+        const archAgent = new ArchitectureAgent(provider);
         await archAgent.run(
           {
             projectName,
@@ -730,7 +727,7 @@ export async function handleGenerate(
 
           // Try AI-generated index.md with <!-- TOC --> placeholder
           try {
-            const indexAgent = new IndexAgent(provider.getClient(), tracker);
+            const indexAgent = new IndexAgent(provider);
             await indexAgent.run(
               {
                 projectName,
@@ -795,8 +792,7 @@ export async function handleGenerate(
       // ── Step 10j: Remove empty directories left behind by agents ─────
       await deps.removeEmptyDirs(absoluteDestination);
     } finally {
-      tracker.stop();
-      await provider.shutdown();
+      await provider.cleanup();
     }
 
     // ── Step 10k: Complete phase ──────────────────────────────────────

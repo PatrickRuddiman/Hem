@@ -442,7 +442,7 @@ describe("CLI entry point — T046: auth expired during generation", () => {
   it("should clean up the provider after AuthExpiredError", async () => {
     const mockProv = createMockProvider();
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(mockProv),
+      createProvider: vi.fn().mockResolvedValue(mockProv),
       generateDocumentation: vi.fn().mockRejectedValue(
         new AuthExpiredError("anthropic"),
       ),
@@ -450,8 +450,8 @@ describe("CLI entry point — T046: auth expired during generation", () => {
 
     await handleGenerate(baseOpts, deps);
 
-    // Provider shutdown should be called
-    expect(mockProv.shutdown).toHaveBeenCalled();
+    // Provider cleanup should be called
+    expect(mockProv.cleanup).toHaveBeenCalled();
   });
 
   it("should clean up the auth server after AuthExpiredError", async () => {
@@ -660,7 +660,7 @@ describe("CLI entry point — T048: invalid --api-key during generation", () => 
   it("should clean up the provider after invalid API key error", async () => {
     const mockProv = createMockProvider();
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(mockProv),
+      createProvider: vi.fn().mockResolvedValue(mockProv),
       generateDocumentation: vi.fn().mockRejectedValue(
         new AuthExpiredError("the configured provider"),
       ),
@@ -671,7 +671,7 @@ describe("CLI entry point — T048: invalid --api-key during generation", () => 
       deps,
     );
 
-    expect(mockProv.shutdown).toHaveBeenCalled();
+    expect(mockProv.cleanup).toHaveBeenCalled();
   });
 
   it("should clean up the auth server after invalid API key error", async () => {

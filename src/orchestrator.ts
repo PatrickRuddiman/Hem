@@ -43,6 +43,7 @@ import { AuthExpiredError } from "./auth.js";
 import { findFreePort } from "./server-utils.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 import { OpenCodeProvider } from "./providers/index.js";
+import type { Provider } from "./providers/index.js";
 
 // Re-export permission constants from provider module for backward compatibility.
 export { READ_ONLY_BASH, ORG_AGENT_BASH } from "./providers/index.js";
@@ -245,8 +246,8 @@ export interface OrchestratorOptions {
 
 /** The result of `createOrchestrator()`. */
 export interface OrchestratorResult {
-  /** The OpenCode SDK client for creating sessions and sending prompts. */
-  client: Awaited<ReturnType<typeof createOpencode>>["client"];
+  /** The provider instance for creating sessions and sending prompts. */
+  client: Provider;
   /** Cleanly stops the OpenCode server. */
   shutdown: () => Promise<void>;
 }
@@ -276,7 +277,7 @@ export async function createOrchestrator(
   factory: CreateOpencodeFn = createOpencode,
   findPort: () => Promise<number> = findFreePort,
 ): Promise<OrchestratorResult> {
-  const provider = new OpenCodeProvider(
+  const provider = await OpenCodeProvider.create(
     {
       model,
       destinationPath: options.destinationPath,
@@ -285,11 +286,9 @@ export async function createOrchestrator(
     findPort,
   );
 
-  await provider.initialize();
-
   return {
-    client: provider.getClient() as OrchestratorResult["client"],
-    shutdown: () => provider.shutdown(),
+    client: provider,
+    shutdown: () => provider.cleanup(),
   };
 }
 

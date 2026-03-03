@@ -3,13 +3,17 @@
  *
  * Wraps the OpenCode server lifecycle, permission configuration,
  * MCP tool registration, and model string formatting behind the
- * {@link Provider} interface. Agents interact with the LLM through
- * the `SessionClient` and `SessionTracker` abstractions — this
- * module handles everything underneath.
+ * {@link Provider} interface.
  *
- * The logic here is extracted from `createOrchestrator()` in
- * `orchestrator.ts` to decouple the agent/orchestration layer from
- * the specific LLM backend.
+ * Aligns with Dispatch's ProviderInstance pattern:
+ *   - `createSession()` — delegates to `client.session.create()`
+ *   - `prompt(sessionId, text)` — uses `promptAsync` + SSE wait (avoids
+ *     HTTP timeout on slow LLM responses)
+ *   - `cleanup()` — stops the server
+ *
+ * Also exposes low-level `session` and `event` properties that delegate
+ * directly to the underlying OpenCode client, for agents that need
+ * fire-and-forget prompting or SSE monitoring (OrganizationAgent etc.).
  *
  * Reference: FR-005, FR-006, FR-007.
  */
@@ -17,7 +21,14 @@
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createOpencode } from "@opencode-ai/sdk";
+import type {
+  Part,
+  TextPart,
+  Event as SdkEvent,
+} from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer, startWithRetry } from "../server-utils.js";
+import type { Provider, ProviderConfig, SseEvent } from "./types.js";
+
 // ── Permission Constants ────────────────────────────────────────────────
 
 /**
@@ -52,14 +63,42 @@ export const ORG_AGENT_BASH = {
   ...READ_ONLY_BASH,
   "rm *": "allow",
 } as const;
-import { createSessionTracker } from "../session.js";
-import type { SessionClient, SessionTracker } from "../session.js";
-import type { Provider, ProviderConfig } from "./types.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
 /** Overridable factory for `createOpencode`, used for testing. */
 export type CreateOpencodeFn = typeof createOpencode;
+
+// ── Internal session client type ────────────────────────────────────────
+
+/** Minimal OpenCode client interface used internally by the provider. */
+interface OpenCodeClient {
+  session: {
+    create(options?: { body?: { title?: string } }): Promise<{ data?: { id: string }; error?: unknown }>;
+    promptAsync(options: {
+      path: { id: string };
+      body: {
+        parts: Array<{ type: "text"; text: string }>;
+        agent?: string;
+        model?: { providerID: string; modelID: string };
+      };
+    }): Promise<{ data?: void; error?: unknown }>;
+    messages(options: { path: { id: string } }): Promise<{
+      data?: Array<{
+        info: { role: string; error?: unknown };
+        parts: Array<Part>;
+      }>;
+      error?: unknown;
+    }>;
+    abort(options: { path: { id: string } }): Promise<{ data?: boolean; error?: unknown }>;
+    delete(options: { path: { id: string } }): Promise<{ data?: boolean; error?: unknown }>;
+  };
+  event: {
+    subscribe(options?: Record<string, unknown>): Promise<{
+      stream: AsyncGenerator<SdkEvent, void, unknown>;
+    }>;
+  };
+}
 
 // ── OpenCode Provider ───────────────────────────────────────────────────
 
@@ -72,19 +111,24 @@ export type CreateOpencodeFn = typeof createOpencode;
  *
  * @example
  * ```ts
- * const provider = new OpenCodeProvider(config);
- * await provider.initialize();
- * const client = provider.getClient();
- * // ... use client ...
- * await provider.shutdown();
+ * const provider = await OpenCodeProvider.create(config);
+ * const sessionId = await provider.createSession();
+ * const result = await provider.prompt(sessionId, "Explain this code");
+ * await provider.cleanup();
  * ```
  */
 export class OpenCodeProvider implements Provider {
   private _config: ProviderConfig;
-  private _client: SessionClient | null = null;
-  private _shutdown: (() => Promise<void>) | null = null;
+  private _client: OpenCodeClient | null = null;
+  private _shutdownFn: (() => Promise<void>) | null = null;
   private _factory: CreateOpencodeFn;
   private _findPort: () => Promise<number>;
+  private _modelOverride: { providerID: string; modelID: string } | undefined;
+
+  /** Low-level session operations (implementing Provider interface). */
+  readonly session: Provider["session"];
+  /** SSE event subscription (implementing Provider interface). */
+  readonly event: Provider["event"];
 
   /**
    * Creates a new OpenCode provider.
@@ -101,19 +145,78 @@ export class OpenCodeProvider implements Provider {
     this._config = config;
     this._factory = factory;
     this._findPort = findPort;
+
+    // Parse model override from config for use in prompt() calls
+    if (config.model.modelID !== "default") {
+      this._modelOverride = {
+        providerID: config.model.providerID,
+        modelID: config.model.modelID,
+      };
+    }
+
+    // Low-level session ops — delegate to underlying client
+    const self = this;
+
+    this.session = {
+      async promptAsync(options) {
+        if (!self._client) throw new Error("OpenCodeProvider not initialized");
+        return self._client.session.promptAsync(options);
+      },
+      async abort(options) {
+        if (!self._client) throw new Error("OpenCodeProvider not initialized");
+        return self._client.session.abort(options);
+      },
+      async delete(options) {
+        if (!self._client) throw new Error("OpenCodeProvider not initialized");
+        return self._client.session.delete(options);
+      },
+    };
+
+    this.event = {
+      async subscribe(options) {
+        if (!self._client) throw new Error("OpenCodeProvider not initialized");
+        // The underlying SDK returns SdkEvent; cast to SseEvent (same shape).
+        const result = await self._client.event.subscribe(options);
+        return result as { stream: AsyncGenerator<SseEvent, void, unknown> };
+      },
+    };
   }
 
-  /** Returns the configuration used to initialize this provider. */
-  get config(): ProviderConfig {
-    return this._config;
+  // ── Identity ───────────────────────────────────────────────────────
+
+  get name(): string { return "opencode"; }
+
+  get model(): string | undefined {
+    if (this._config.model.modelID === "default") return undefined;
+    return `${this._config.model.providerID}/${this._config.model.modelID}`;
   }
+
+  get config(): ProviderConfig { return this._config; }
+
+  // ── Static factory ─────────────────────────────────────────────────
+
+  /**
+   * Creates and initializes an OpenCodeProvider.
+   * Mirrors Dispatch's `boot()` pattern — callers receive a ready-to-use
+   * provider without calling `initialize()` separately.
+   */
+  static async create(
+    config: ProviderConfig,
+    factory?: CreateOpencodeFn,
+    findPort?: () => Promise<number>,
+  ): Promise<OpenCodeProvider> {
+    const provider = new OpenCodeProvider(config, factory, findPort);
+    await provider.initialize();
+    return provider;
+  }
+
+  // ── Lifecycle ──────────────────────────────────────────────────────
 
   /**
    * Starts the OpenCode server and configures permissions and MCP tools.
    *
-   * Must be called exactly once before {@link getClient} or
-   * {@link createTracker}. Subsequent calls are no-ops if already
-   * initialized.
+   * Must be called exactly once before using the provider. Subsequent
+   * calls are no-ops if already initialized.
    *
    * @throws {Error} If `destinationPath` is empty or blank.
    * @throws {Error} If the OpenCode server fails to start.
@@ -121,7 +224,6 @@ export class OpenCodeProvider implements Provider {
   async initialize(): Promise<void> {
     if (this._client) return;
 
-    // Resolve destination to an absolute path to prevent path traversal issues.
     const absoluteDestination = resolve(this._config.destinationPath);
 
     if (absoluteDestination.trim() === "") {
@@ -131,8 +233,6 @@ export class OpenCodeProvider implements Provider {
       );
     }
 
-    // When modelID is "default", omit config.model entirely so the opencode
-    // server uses its own default model.
     const modelString =
       this._config.model.modelID === "default"
         ? undefined
@@ -156,8 +256,6 @@ export class OpenCodeProvider implements Provider {
     };
 
     // Resolve the path to the compiled broadcast MCP server script.
-    // At runtime, this file lives at dist/providers/opencode.js, so the
-    // broadcast script is at dist/broadcast-mcp.js one directory up.
     const thisDir = dirname(fileURLToPath(import.meta.url));
     const broadcastMcpPath = join(thisDir, "..", "broadcast-mcp.js");
 
@@ -168,11 +266,6 @@ export class OpenCodeProvider implements Provider {
           port,
           config: {
             ...(modelString != null && { model: modelString }),
-            /*
-             * Register the broadcast MCP server for inter-agent communication.
-             * Org workers call the `broadcast` tool to relay messages to peers.
-             * The orchestrator intercepts these calls via SSE and routes them.
-             */
             mcp: {
               "hem-broadcast": {
                 type: "local" as const,
@@ -180,33 +273,11 @@ export class OpenCodeProvider implements Provider {
                 enabled: true,
               },
             },
-            /*
-             * Safety: Global baseline denies all permissions. Per-agent overrides
-             * (below) grant narrowly-scoped access. Any agent name not listed
-             * here inherits the deny-all baseline.
-             */
             permission: {
               edit: "deny",
               bash: "deny",
               webfetch: "deny",
             },
-            /*
-             * Per-agent permission overrides.
-             *
-             * Writing agents (doc, arch, xref):
-             *   - edit: "allow" — agents write documentation files directly
-             *   - external_directory: scoped to destination directory only
-             *   - bash: READ_ONLY_BASH — can inspect source files
-             *   - webfetch: "allow" — can fetch external documentation
-             *
-             * Organization agent (org):
-             *   - Same as writing agents, but bash uses ORG_AGENT_BASH which
-             *     extends READ_ONLY_BASH with `rm` for executing DELETE decisions
-             *
-             * Read-only agents (explore, group):
-             *   - edit: "deny" — cannot write files
-             *   - bash: READ_ONLY_BASH or "deny"
-             */
             agent: {
               "hem-explore": {
                 permission: {
@@ -241,8 +312,8 @@ export class OpenCodeProvider implements Provider {
 
       trackServer(() => server.close());
 
-      this._client = client as SessionClient;
-      this._shutdown = async (): Promise<void> => {
+      this._client = client as unknown as OpenCodeClient;
+      this._shutdownFn = async (): Promise<void> => {
         server.close();
         untrackServer();
       };
@@ -261,51 +332,171 @@ export class OpenCodeProvider implements Provider {
     }
   }
 
+  // ── Provider interface methods ─────────────────────────────────────
+
   /**
-   * Returns the session client for agent interaction.
+   * Create a new OpenCode session.
    *
-   * @returns The provider's session client.
-   * @throws {Error} If called before {@link initialize}.
+   * @returns The session ID.
+   * @throws {Error} If the provider is not initialized.
    */
-  getClient(): SessionClient {
+  async createSession(): Promise<string> {
     if (!this._client) {
+      throw new Error("OpenCodeProvider not initialized. Call initialize() first.");
+    }
+    const { data: session, error } = await this._client.session.create();
+    if (error || !session) {
       throw new Error(
-        "OpenCodeProvider has not been initialized. Call initialize() first.",
+        `Failed to create OpenCode session: ${String(error ?? "unknown error")}`,
       );
     }
-    return this._client;
+    return session.id;
   }
 
   /**
-   * Creates a new session tracker for monitoring session completion.
+   * Send a prompt to an OpenCode session and wait for the response.
    *
-   * Each call returns a fresh {@link SessionTracker} instance. Callers are
-   * responsible for calling `stop()` on the returned tracker when done.
+   * Uses the async prompt flow to avoid HTTP timeout issues on slow LLM
+   * responses (mirrors Dispatch's OpenCode provider):
+   *   1. `promptAsync()` — fire-and-forget POST that returns 204 immediately
+   *   2. `event.subscribe()` — SSE stream for session lifecycle events
+   *   3. Wait for `session.idle` (success) or `session.error` (failure)
+   *   4. `session.messages()` — fetch the completed response
    *
-   * @returns A new session tracker instance.
-   * @throws {Error} If called before {@link initialize}.
+   * @param sessionId - The session ID returned by `createSession()`.
+   * @param text      - The prompt text.
+   * @param options   - Optional: `agent` selects the permission profile.
    */
-  createTracker(): SessionTracker {
+  async prompt(
+    sessionId: string,
+    text: string,
+    options?: { agent?: string },
+  ): Promise<string | null> {
     if (!this._client) {
+      throw new Error("OpenCodeProvider not initialized. Call initialize() first.");
+    }
+
+    // 1. Fire-and-forget prompt
+    const { error: promptError } = await this._client.session.promptAsync({
+      path: { id: sessionId },
+      body: {
+        parts: [{ type: "text", text }],
+        agent: options?.agent,
+        ...(this._modelOverride ? { model: this._modelOverride } : {}),
+      },
+    });
+
+    if (promptError) {
       throw new Error(
-        "OpenCodeProvider has not been initialized. Call initialize() first.",
+        `OpenCode promptAsync failed: ${JSON.stringify(promptError)}`,
       );
     }
-    return createSessionTracker(this._client, {
-      verbose: this._config.verbose,
+
+    // 2. Subscribe to SSE events
+    const controller = new AbortController();
+    const { stream } = await this._client.event.subscribe({
+      signal: controller.signal,
     });
+
+    // 3. Wait for session.idle or session.error
+    try {
+      for await (const event of stream) {
+        if (!isSessionEvent(event, sessionId)) continue;
+
+        if (event.type === "session.error") {
+          const err = (event.properties as Record<string, unknown>)?.error;
+          throw new Error(
+            `OpenCode session error: ${err ? JSON.stringify(err) : "unknown error"}`,
+          );
+        }
+
+        if (event.type === "session.idle") {
+          break;
+        }
+      }
+    } finally {
+      controller.abort();
+    }
+
+    // 4. Fetch completed messages
+    const { data: messages } = await this._client.session.messages({
+      path: { id: sessionId },
+    });
+
+    if (!messages || messages.length === 0) return null;
+
+    const lastAssistant = [...messages]
+      .reverse()
+      .find((m) => m.info.role === "assistant");
+
+    if (!lastAssistant) return null;
+
+    // Check for assistant-level error
+    if (lastAssistant.info.error) {
+      throw new Error(
+        `OpenCode assistant error: ${JSON.stringify(lastAssistant.info.error)}`,
+      );
+    }
+
+    // Extract text parts
+    const textParts = lastAssistant.parts.filter(
+      (p: Part): p is TextPart => p.type === "text" && "text" in p,
+    );
+    return textParts.map((p: TextPart) => p.text).join("\n") || null;
   }
 
   /**
    * Shuts down the OpenCode server and releases all resources.
    *
-   * After shutdown, the provider instance must not be reused.
+   * After cleanup, the provider instance must not be reused.
    * No-op if the provider was never initialized or already shut down.
    */
-  async shutdown(): Promise<void> {
-    if (this._shutdown) {
-      await this._shutdown();
+  async cleanup(): Promise<void> {
+    if (this._shutdownFn) {
+      await this._shutdownFn();
       this._client = null;
+      this._shutdownFn = null;
     }
   }
+
+  /**
+   * Alias for `cleanup()` — kept for backward compatibility with callers
+   * that use the old `shutdown()` name.
+   */
+  async shutdown(): Promise<void> {
+    return this.cleanup();
+  }
+}
+
+// ── SSE event filter ────────────────────────────────────────────────────
+
+/**
+ * Check whether an SSE event belongs to the given session.
+ *
+ * Different event types store the session ID in different places:
+ *   - `session.*` events → `properties.sessionID`
+ *   - `message.*` events → `properties.info.sessionID` or `properties.part.sessionID`
+ */
+function isSessionEvent(event: SdkEvent, sessionId: string): boolean {
+  const props = event.properties as Record<string, unknown>;
+
+  if (props.sessionID === sessionId) return true;
+
+  if (
+    props.info &&
+    typeof props.info === "object" &&
+    (props.info as Record<string, unknown>).sessionID === sessionId
+  ) {
+    return true;
+  }
+
+  if (
+    props.part &&
+    typeof props.part === "object" &&
+    (props.part as Record<string, unknown>).sessionID === sessionId
+  ) {
+    return true;
+  }
+
+  return false;
 }

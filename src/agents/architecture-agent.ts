@@ -14,11 +14,7 @@
  */
 
 import { extractJSON } from "../helpers/parsing.js";
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import type {
   ExplorationFindings,
 } from "../types.js";
@@ -89,8 +85,8 @@ export interface ArchPromptParams {
  * discovers what was written by scanning disk afterward.
  */
 export class ArchitectureAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -135,12 +131,7 @@ export class ArchitectureAgent extends BaseAgent {
     }
 
     // 4. Send prompt and wait for response — use hem-arch agent
-    await promptAndWait(
-      this.client,
-      sessionId,
-      [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hem-arch", tracker: this.tracker, label: "architecture" },
-    );
+    await this.provider.prompt(sessionId, prompt, { agent: "hem-arch" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed`);
@@ -203,24 +194,8 @@ export class ArchitectureAgent extends BaseAgent {
         `Hem: arch ${chunkLabel}`,
       );
 
-      const responseParts = await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: chunkPrompt }],
-        {
-          verbose,
-          agent: "hem-arch",
-          tracker: this.tracker,
-          label: `architecture ${chunkLabel}`,
-        },
-      );
-
       // Extract text from response
-      const textParts = responseParts.filter(
-        (p): p is { type: "text"; text: string } =>
-          p.type === "text" && typeof p.text === "string",
-      );
-      const response = textParts.map((p) => p.text).join("\n");
+      const response = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-arch" }) ?? "";
 
       const summary = ArchitectureAgent.parseChunkSummary(response, i);
       chunkSummaries.push(summary);
@@ -256,12 +231,7 @@ export class ArchitectureAgent extends BaseAgent {
       verbose(`[${tag}] Synthesis session created: ${synthSessionId}`);
     }
 
-    await promptAndWait(
-      this.client,
-      synthSessionId,
-      [{ type: "text" as const, text: synthesisPrompt }],
-      { verbose, agent: "hem-arch", tracker: this.tracker, label: "architecture synthesis" },
-    );
+    await this.provider.prompt(synthSessionId, synthesisPrompt, { agent: "hem-arch" });
 
     if (verbose) {
       verbose(`[${tag}] Chunked architecture generation completed`);

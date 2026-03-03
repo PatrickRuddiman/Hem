@@ -61,7 +61,6 @@ import { handleGenerate } from "../../../src/index.js";
 import type { GenerationResult, ProgressState } from "../../../src/types.js";
 import {
   createMockDeps,
-  createMockClient,
   createMockDashboard,
   createMockOrchestrator,
   createMockProvider,
@@ -208,7 +207,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       const mockProvider = createMockProvider();
       const mockResults = createMockResults();
       const deps = createMockDeps({
-        createProvider: vi.fn().mockReturnValue(mockProvider),
+        createProvider: vi.fn().mockResolvedValue(mockProvider),
         generateDocumentation: vi.fn().mockResolvedValue({
           results: mockResults,
           explorationFindings: [],
@@ -366,19 +365,25 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
   // ── Indexing and orchestrator lifecycle ────────────────────────────
 
   describe("indexing and orchestrator lifecycle", () => {
-    it("should call indexing before provider shutdown", async () => {
+    it("should call indexing before provider cleanup", async () => {
       const callOrder: string[] = [];
       const mockProvider = {
-        initialize: vi.fn().mockResolvedValue(undefined),
-        getClient: vi.fn().mockReturnValue(createMockClient()),
-        createTracker: vi.fn().mockReturnValue({
-          track: vi.fn().mockResolvedValue("done"),
-          stop: vi.fn(),
+        createSession: vi.fn().mockResolvedValue("mock-session-id"),
+        prompt: vi.fn().mockResolvedValue(null),
+        cleanup: vi.fn().mockImplementation(async () => {
+          callOrder.push("cleanup");
         }),
-        shutdown: vi.fn().mockImplementation(async () => {
-          callOrder.push("shutdown");
-        }),
+        session: {
+          promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
+        },
+        event: {
+          subscribe: vi.fn().mockResolvedValue({ stream: (async function* () {})() }),
+        },
         config: { model: { providerID: "opencode", modelID: "gpt-5-nano" }, destinationPath: "/tmp/docs" },
+        name: "opencode",
+        model: "opencode/gpt-5-nano",
       };
       // Track ArchitectureAgent.run via the module-level mock
       mockArchRun.mockImplementation(async () => {
@@ -387,7 +392,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
       });
 
       const deps = createMockDeps({
-        createProvider: vi.fn().mockReturnValue(mockProvider),
+        createProvider: vi.fn().mockResolvedValue(mockProvider),
         scanDocFiles: vi.fn().mockImplementation(async () => {
           callOrder.push("scanDocFiles");
           return ["features/other.md"];
@@ -406,17 +411,17 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      const shutdownIdx = callOrder.indexOf("shutdown");
-      expect(callOrder.indexOf("generateTableOfContents")).toBeLessThan(shutdownIdx);
-      expect(callOrder.indexOf("writeTableOfContents")).toBeLessThan(shutdownIdx);
-      expect(callOrder.indexOf("architectureAgent.run")).toBeLessThan(shutdownIdx);
+      const cleanupIdx = callOrder.indexOf("cleanup");
+      expect(callOrder.indexOf("generateTableOfContents")).toBeLessThan(cleanupIdx);
+      expect(callOrder.indexOf("writeTableOfContents")).toBeLessThan(cleanupIdx);
+      expect(callOrder.indexOf("architectureAgent.run")).toBeLessThan(cleanupIdx);
     });
 
-    it("should still shutdown provider when indexing fails", async () => {
+    it("should still cleanup provider when indexing fails", async () => {
       const mockProvider = createMockProvider();
       const mockDashboard = createMockDashboard();
       const deps = createMockDeps({
-        createProvider: vi.fn().mockReturnValue(mockProvider),
+        createProvider: vi.fn().mockResolvedValue(mockProvider),
         generateTableOfContents: vi.fn().mockImplementation(() => {
           throw new Error("indexing fail");
         }),
@@ -428,7 +433,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      expect(mockProvider.shutdown).toHaveBeenCalledTimes(1);
+      expect(mockProvider.cleanup).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -509,7 +514,7 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
     it("should call IndexAgent.run during indexing phase", async () => {
       const mockProvider = createMockProvider();
       const deps = createMockDeps({
-        createProvider: vi.fn().mockReturnValue(mockProvider),
+        createProvider: vi.fn().mockResolvedValue(mockProvider),
       });
 
       await handleGenerate(

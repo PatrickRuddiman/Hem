@@ -11,11 +11,11 @@
  *     (session creation with auth-error handling), not just a type contract.
  *   - No abstract `run()` — agents have intentionally different parameter
  *     lists and return types. The base class does not constrain them.
- *   - `promptAndWait` is NOT included — some agents use `promptAsync`
- *     (fire-and-forget) instead. Each subclass calls it directly.
+ *   - Low-level session ops (`promptAsync`, `session.abort`, `event.subscribe`)
+ *     are accessed via `this.provider.session.*` and `this.provider.event.*`.
  */
 
-import { type SessionClient, type SessionTracker } from "../session.js";
+import type { Provider } from "../providers/types.js";
 import { isAuthExpired, AuthExpiredError } from "../auth.js";
 
 // ── Base Agent ──────────────────────────────────────────────────────────
@@ -24,55 +24,35 @@ import { isAuthExpired, AuthExpiredError } from "../auth.js";
  * Abstract base class providing shared session lifecycle management
  * for all Hem agents.
  *
- * Subclasses receive `client` and `tracker` via the constructor and
- * use `createSession()` to create new OpenCode sessions with built-in
- * auth-error detection and handling.
+ * Subclasses receive `provider` via the constructor and use
+ * `createSession()` to create new sessions with built-in auth-error
+ * detection and handling.
  */
 export abstract class BaseAgent {
-  constructor(
-    protected client: SessionClient,
-    protected tracker: SessionTracker,
-  ) {}
+  constructor(protected provider: Provider) {}
 
   /**
-   * Create a new OpenCode session with auth-error handling.
+   * Create a new session with auth-error handling.
    *
    * Encapsulates the session-creation boilerplate:
-   *   1. Calls `this.client.session.create()` with the given title.
+   *   1. Calls `this.provider.createSession()`.
    *   2. Catches thrown errors and checks for auth expiry.
-   *   3. Checks the result for error responses and null data.
-   *   4. Returns the session ID on success.
+   *   3. Returns the session ID on success.
    *
-   * @param title - The session title (e.g., `"Hem: explore — group-1"`).
+   * @param _title - Ignored (kept for call-site compatibility; Dispatch
+   *                 pattern has no session titles).
    * @returns The created session's ID.
    * @throws {AuthExpiredError} If the creation fails due to expired auth.
    * @throws {Error} If creation fails for any other reason.
    */
-  protected async createSession(title: string): Promise<string> {
-    let createResult: Awaited<ReturnType<typeof this.client.session.create>>;
+  protected async createSession(_title?: string): Promise<string> {
     try {
-      createResult = await this.client.session.create({
-        body: { title },
-      });
+      return await this.provider.createSession();
     } catch (err: unknown) {
       if (isAuthExpired(err)) {
         throw new AuthExpiredError("the configured provider", err);
       }
       throw err;
     }
-
-    if (createResult.error || !createResult.data) {
-      if (isAuthExpired(createResult.error)) {
-        throw new AuthExpiredError(
-          "the configured provider",
-          createResult.error,
-        );
-      }
-      throw new Error(
-        `Failed to create session: ${String(createResult.error ?? "unknown error")}`,
-      );
-    }
-
-    return createResult.data.id;
   }
 }

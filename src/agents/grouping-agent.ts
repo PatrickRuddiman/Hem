@@ -15,7 +15,7 @@
 
 import { readFile } from "node:fs/promises";
 import { extractJSON } from "../helpers/parsing.js";
-import { promptAndWait, type SessionClient, type SessionTracker } from "../session.js";
+import type { Provider } from "../providers/types.js";
 import type { FileInfo, FileGroup } from "../types.js";
 import { commonDirectory } from "../grouping.js";
 import { toKebabCase } from "../helpers/strings.js";
@@ -57,11 +57,10 @@ export const FILES_PER_CHUNK = 100;
  */
 export class GroupingAgent extends BaseAgent {
   constructor(
-    client: SessionClient,
+    provider: Provider,
     private projectName: string,
-    tracker: SessionTracker,
   ) {
-    super(client, tracker);
+    super(provider);
   }
 
   /**
@@ -129,19 +128,8 @@ export class GroupingAgent extends BaseAgent {
       }
 
       // 5. Send prompt and wait for response
-      const responseParts = await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: prompt }],
-        { verbose, agent: "hem-group", tracker: this.tracker, label: "grouping" },
-      );
-
       // 6. Extract text from response
-      const textParts = responseParts.filter(
-        (p): p is { type: "text"; text: string } =>
-          p.type === "text" && typeof p.text === "string",
-      );
-      const response = textParts.map((p) => p.text).join("\n");
+      const response = await this.provider.prompt(sessionId, prompt, { agent: "hem-group" }) ?? "";
 
       if (verbose) {
         verbose(
@@ -266,23 +254,7 @@ export class GroupingAgent extends BaseAgent {
             `Hem: grouping ${chunkLabel} — ${this.projectName}`,
           );
 
-          const responseParts = await promptAndWait(
-            this.client,
-            sessionId,
-            [{ type: "text" as const, text: prompt }],
-            {
-              verbose,
-              agent: "hem-group",
-              tracker: this.tracker,
-              label: `grouping ${chunkLabel}`,
-            },
-          );
-
-          const textParts = responseParts.filter(
-            (p): p is { type: "text"; text: string } =>
-              p.type === "text" && typeof p.text === "string",
-          );
-          const response = textParts.map((p) => p.text).join("\n");
+          const response = await this.provider.prompt(sessionId, prompt, { agent: "hem-group" }) ?? "";
 
           const results = GroupingAgent.parseResponse(response);
           if (!results) {

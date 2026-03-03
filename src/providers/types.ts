@@ -3,20 +3,23 @@
  *
  * Defines the {@link Provider} interface that all LLM provider
  * implementations must satisfy, the {@link ProviderConfig} configuration
- * type, and re-exports of the agent-facing session abstractions from
- * `session.ts` for consumer convenience.
+ * type, and the {@link SseEvent} type used by the SSE relay.
  *
- * Agents interact with the LLM exclusively through `SessionClient` and
- * `SessionTracker` — the provider layer sits above these, responsible for
- * server lifecycle, client creation, tracker creation, and configuration.
+ * Aligns with Dispatch's `ProviderInstance` pattern:
+ *   - `createSession()` — create an isolated session, returns session ID
+ *   - `prompt(sessionId, text)` — send a prompt and wait for completion
+ *   - `cleanup()` — tear down the provider
+ *
+ * Also exposes low-level `session` and `event` properties for agents that
+ * need direct session control (OrganizationAgent, CrossRefAgent, etc.).
  */
 
-import type { SessionClient, SessionTracker, SessionStatus, SseEvent, MessagePart } from "../session.js";
+import type { SseEvent } from "../session.js";
 import type { ModelSelection, AgentPermissionConfig } from "../types.js";
 
 // ── Re-exports ───────────────────────────────────────────────────────
 
-export type { SessionClient, SessionTracker, SessionStatus, SseEvent, MessagePart };
+export type { SseEvent };
 
 // ── Configuration ────────────────────────────────────────────────────
 
@@ -56,57 +59,105 @@ export interface ProviderConfig {
 /**
  * Core provider interface that all LLM provider implementations must satisfy.
  *
- * A provider encapsulates the full lifecycle of an LLM backend:
- * initialization (starting a server or establishing a connection),
- * producing a {@link SessionClient} for agent interaction, creating a
- * {@link SessionTracker} for monitoring session completion, and clean
- * shutdown.
+ * Aligns with Dispatch's `ProviderInstance` pattern — providers expose
+ * `createSession()`, `prompt()`, and `cleanup()` for the common case, plus
+ * low-level `session` and `event` properties for agents that need direct
+ * session control (e.g., OrganizationAgent's broadcast relay).
  *
- * Agents remain provider-agnostic — they receive `SessionClient` and
- * `SessionTracker` from the provider and never interact with
- * provider-specific APIs directly.
+ * Providers are constructed and initialized via `static async create()`.
+ * Callers receive an already-initialized provider and never call
+ * `initialize()` through the interface.
  */
 export interface Provider {
-  /**
-   * Initialize the provider (e.g., start a local server, establish a connection).
-   *
-   * Must be called before {@link getClient} or {@link createTracker}.
-   * Implementations may throw if initialization fails (e.g., port conflict,
-   * auth failure, network error).
-   *
-   * @throws {Error} If the provider fails to initialize.
-   */
-  initialize(): Promise<void>;
+  // ── Identity ──────────────────────────────────────────────────────
+
+  /** Human-readable provider name (e.g. "copilot", "opencode"). */
+  readonly name: string;
 
   /**
-   * Returns the session client for agent interaction.
-   *
-   * The returned client satisfies the {@link SessionClient} interface and
-   * can be passed directly to agent constructors.
-   *
-   * @returns The provider's session client.
-   * @throws {Error} If called before {@link initialize}.
+   * Full model identifier (e.g. "anthropic/claude-sonnet-4"), if known.
+   * May be undefined until after the first session is created.
    */
-  getClient(): SessionClient;
+  readonly model?: string;
+
+  // ── Dispatch-compatible high-level methods ─────────────────────────
 
   /**
-   * Creates a new session tracker for monitoring session completion.
-   *
-   * Each call returns a fresh {@link SessionTracker} instance. Callers are
-   * responsible for calling `stop()` on the returned tracker when done.
-   *
-   * @returns A new session tracker instance.
-   * @throws {Error} If called before {@link initialize}.
+   * Create a new isolated session for a single task.
+   * Returns an opaque session identifier.
    */
-  createTracker(): SessionTracker;
+  createSession(): Promise<string>;
 
   /**
-   * Shut down the provider and release all resources.
+   * Send a prompt to an existing session and wait for the agent to finish.
+   * Returns the agent's text response, or null if no response was produced.
    *
-   * After shutdown, the provider instance must not be reused.
-   * Implementations should clean up servers, connections, and timers.
+   * @param sessionId - The session ID returned by `createSession()`.
+   * @param text      - The prompt text to send.
+   * @param options   - Optional: `agent` selects the permission profile
+   *                    (OpenCode only; ignored by Copilot provider).
    */
-  shutdown(): Promise<void>;
+  prompt(
+    sessionId: string,
+    text: string,
+    options?: { agent?: string },
+  ): Promise<string | null>;
+
+  /**
+   * Tear down the provider — stop servers, release resources.
+   * Safe to call multiple times.
+   */
+  cleanup(): Promise<void>;
+
+  // ── Low-level session control ──────────────────────────────────────
+  // Used by OrganizationAgent and CrossRefAgent for broadcast relay,
+  // fire-and-forget prompts, and session lifecycle management.
+
+  readonly session: {
+    /**
+     * Fire-and-forget prompt — does not wait for the session to become idle.
+     * Used by OrganizationAgent to relay broadcast messages concurrently.
+     */
+    promptAsync(options: {
+      path: { id: string };
+      body: {
+        parts: Array<{ type: "text"; text: string }>;
+        agent?: string;
+      };
+    }): Promise<{ data?: void; error?: unknown }>;
+
+    /**
+     * Abort any in-progress work in the session (best-effort).
+     * Called before `delete()` to ensure the session is idle.
+     */
+    abort(options: {
+      path: { id: string };
+    }): Promise<{ data?: boolean; error?: unknown }>;
+
+    /**
+     * Delete/destroy the session and release its resources.
+     */
+    delete(options: {
+      path: { id: string };
+    }): Promise<{ data?: boolean; error?: unknown }>;
+  };
+
+  readonly event: {
+    /**
+     * Subscribe to SSE events from the provider.
+     *
+     * Returns an async generator that yields events. Callers iterate
+     * the stream until they receive a terminal event or break.
+     *
+     * Used by OrganizationAgent and CrossRefAgent to intercept broadcast
+     * tool calls and child session creation events.
+     */
+    subscribe(options?: Record<string, unknown>): Promise<{
+      stream: AsyncGenerator<SseEvent, void, unknown>;
+    }>;
+  };
+
+  // ── Configuration ─────────────────────────────────────────────────
 
   /**
    * Returns the configuration used to initialize this provider.
