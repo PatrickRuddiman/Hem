@@ -578,6 +578,24 @@ export async function detectAuthState(
       authMethod: mapSourceToAuthMethod(p.source ?? "env"),
     }));
 
+  // Detect GitHub Copilot credentials from environment variables.
+  // This complements (does not replace) the SDK-based detection above.
+  const copilotToken =
+    process.env.COPILOT_GITHUB_TOKEN ||
+    process.env.GH_TOKEN ||
+    process.env.GITHUB_TOKEN;
+
+  if (
+    copilotToken &&
+    !connectedProviders.some((p) => p.id === "github-copilot")
+  ) {
+    connectedProviders.push({
+      id: "github-copilot",
+      name: "GitHub Copilot",
+      authMethod: "env-var",
+    });
+  }
+
   const hasCredentials = connectedProviders.length > 0;
 
   // Load user preferences.
