@@ -3,19 +3,18 @@
  *
  * Uses an OpenCode session to discover what questions the code asks.
  * Explores a file group using tools (read, glob, grep, bash) and
- * webfetch, and outputs structured findings that inform the
- * DocumentationAgent.
+ * webfetch, and outputs a structured natural-language report that
+ * informs the DocumentationAgent.
  *
  * The agent:
  *   1. Builds a structured prompt with file paths (NOT contents).
  *   2. Sends the prompt to an OpenCode session with `agent: "hem-explore"`.
- *   3. Parses the JSON response into `ExplorationFindings`.
+ *   3. Returns the response text directly — no JSON parsing needed.
  *
  * This agent implements FR-002 (answer the questions code asks),
  * FR-013 (tool-based exploration), and FR-014 (read-only plan mode).
  */
 
-import { extractJSON } from "../helpers/parsing.js";
 import type { Provider } from "../providers/types.js";
 import type { FileGroup, ExplorationFindings } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
@@ -23,9 +22,9 @@ import { BaseAgent } from "./base-agent.js";
 // ── Agent ───────────────────────────────────────────────────────────────
 
 /**
- * An agent that uses an LLM to explore a file group and discover
- * questions, integrations, complexity signals, and cross-group
- * dependencies.
+ * An agent that uses an LLM to explore a file group and produce a
+ * natural-language exploration report covering questions, integrations,
+ * complexity signals, style guides, and cross-group dependencies.
  */
 export class ExplorationAgent extends BaseAgent {
   constructor(provider: Provider) {
@@ -33,14 +32,14 @@ export class ExplorationAgent extends BaseAgent {
   }
 
   /**
-   * Run the exploration pipeline: prompt → send → parse.
+   * Run the exploration pipeline: prompt → send → return text.
    *
    * @param group       - The file group to explore.
    * @param sourceRoot  - Absolute path to the source root directory.
    * @param allGroups   - Summaries of all groups for cross-group awareness.
    * @param verbose     - Optional logging callback (writes to stderr).
-   * @returns `ExplorationFindings` with discovered questions, integrations, etc.
-   * @throws If session creation, prompting, or response parsing fails.
+   * @returns `ExplorationFindings` containing the natural-language report.
+   * @throws If session creation or prompting fails.
    */
   async run(
     group: FileGroup,
@@ -67,7 +66,6 @@ export class ExplorationAgent extends BaseAgent {
     }
 
     // 3. Send prompt and wait for response
-    // 4. Extract text from response
     const response = await this.provider.prompt(sessionId, prompt, { agent: "hem-explore" }) ?? "";
 
     if (verbose) {
@@ -76,23 +74,7 @@ export class ExplorationAgent extends BaseAgent {
       );
     }
 
-    // 5. Parse JSON response
-    const findings = ExplorationAgent.parseResponse(response, group.id);
-    if (!findings) {
-      throw new Error(
-        `Failed to parse exploration findings for group "${group.id}". The model did not return valid JSON.`,
-      );
-    }
-
-    if (verbose) {
-      verbose(
-        `[${tag}] Parsed: ${findings.questions.length} questions, ` +
-          `${findings.integrations.length} integrations, ` +
-          `${findings.complexitySignals.length} complexity signals`,
-      );
-    }
-
-    return findings;
+    return { groupId: group.id, text: response };
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -101,7 +83,7 @@ export class ExplorationAgent extends BaseAgent {
    * Builds the exploration prompt for a file group.
    *
    * Contains file paths (NOT file contents), instructions for tool-based
-   * exploration, and the expected JSON output format.
+   * exploration, and the expected natural-language report format.
    *
    * @param group      - The file group to explore.
    * @param sourceRoot - Absolute path to the source root directory.
@@ -140,11 +122,9 @@ export class ExplorationAgent extends BaseAgent {
       "For every integration you discover, you MUST:",
       "1. Identify at least 2 operational questions (e.g., \"Where is telemetry data",
       "   stored?\", \"How do I access the dashboard?\", \"How do I rotate secrets?\")",
-      "2. Categorize each question as `operational`, `conceptual`, or `architectural`",
-      "   using the `category` field",
+      "2. Categorize each question as operational, conceptual, or architectural",
       "3. Suggest sources where answers might be found (e.g., \"Azure Application",
       "   Insights docs\", \"AWS Secrets Manager console\", \"Redis CLI documentation\")",
-      "4. Populate the `operationalQuestions` array in each integration entry",
       "",
     );
 
@@ -152,25 +132,18 @@ export class ExplorationAgent extends BaseAgent {
     parts.push(
       "## No verbatim source code (FR-006)",
       "",
-      "Your exploration findings MUST NOT contain verbatim project source code.",
+      "Your exploration report MUST NOT contain verbatim project source code.",
       "Follow these rules strictly:",
       "",
-      "1. The `context` field in each question MUST reference code by file path and",
-      "   line number, NOT by embedding code snippets. For example:",
-      "   - CORRECT: `\"context\": \"Call to AddApplicationInsights() in startup.ts:42\"`",
-      "   - CORRECT: `\"context\": \"Redis connection configured in src/cache.ts:18\"`",
-      "   - WRONG: `\"context\": \"const client = new Redis({ host: 'localhost' })\"`",
+      "1. Reference code by file path and line number, NOT by embedding code snippets.",
+      "   - CORRECT: \"Call to AddApplicationInsights() in startup.ts:42\"",
+      "   - WRONG: \"const client = new Redis({ host: 'localhost' })\"",
       "",
-      "2. The `sourceLocations` array in each integration MUST contain file path",
-      "   references (optionally with line numbers), NOT code excerpts. For example:",
-      "   - CORRECT: `[\"src/user/service.ts:34\", \"src/config.ts:12\"]`",
-      "   - WRONG: `[\"import Redis from 'ioredis'\"]`",
-      "",
-      "3. If you need to describe what the code does, use prose. For example, instead",
+      "2. If you need to describe what code does, use prose. For example, instead",
       "   of copying a function body, write: \"The retry logic in `src/client.ts:85`",
       "   uses exponential backoff with a maximum of 3 attempts.\"",
       "",
-      "4. You MAY mention function names, class names, and identifiers by name (e.g.,",
+      "3. You MAY mention function names, class names, and identifiers by name (e.g.,",
       "   \"the `connectToDatabase()` function in `src/db.ts:22`\"), but you MUST NOT",
       "   reproduce their implementation code.",
       "",
@@ -180,7 +153,7 @@ export class ExplorationAgent extends BaseAgent {
     parts.push(
       "## Your task",
       "",
-      "Explore the following file group and produce structured findings.",
+      "Explore the following file group and produce a structured exploration report.",
       "",
       `**Group**: ${group.label} (ID: ${group.id})`,
       "**Files to explore**:",
@@ -213,52 +186,19 @@ export class ExplorationAgent extends BaseAgent {
       "   - What happens when this fails?",
       "   - How do I rotate credentials for this?",
       "   - What are the performance characteristics?",
-      "   For each question, classify it into one of these categories:",
-      "   - `operational` — accessing, querying, monitoring, rotating credentials",
-      "   - `conceptual` — understanding design choices, patterns, limitations",
-      "   - `architectural` — system-level fit, dependencies, failure impact",
-      "   And suggest a source where the answer might be found (e.g., official docs,",
-      "   cloud console, internal wiki, configuration files).",
-      "4. **For each integration, generate operational questions**: Every integration",
-      "   MUST have at least 2 entries in its `operationalQuestions` array. Examples:",
-      "   - Database: \"How do I access the database?\", \"How do backups work?\",",
-      "     \"How do I troubleshoot connectivity?\"",
-      "   - Monitoring: \"How do I access the dashboard?\", \"What queries are useful",
-      "     for this application's data?\", \"What is the data retention period?\"",
-      "   - Secrets: \"How do I rotate secrets?\", \"How do I access the secrets",
-      "     dashboard?\", \"What happens if a secret expires?\"",
-      "   - Messaging: \"How do I monitor queue depth?\", \"How do I replay failed",
-      "     messages?\", \"What are the retry semantics?\"",
+      "4. **Generate operational questions for every integration**: At least 2 per",
+      "   integration. Examples:",
+      "   - Database: \"How do I access the database?\", \"How do backups work?\"",
+      "   - Monitoring: \"How do I access the dashboard?\", \"What is the data retention?\"",
+      "   - Secrets: \"How do I rotate secrets?\", \"What happens if a secret expires?\"",
       "5. **Detect complexity signals**: Look for patterns that warrant diagrams:",
       "   - 3+ services interacting in a flow",
       "   - 5+ database tables with relationships",
       "   - Complex state machines or workflows",
       "   - Cloud infrastructure configuration",
-      "6. **Find style guides**: Systematically search for style guides, brand guidelines,",
-      "   and design system artifacts. For each discovered artifact, create a",
-      "   `StyleGuideReference` entry in the `styleGuides` array with `name`, `filePath`,",
-      "   `type`, and `description`. Look for the following:",
-      "",
-      "   - **`.editorconfig`** files → `type: \"coding-style\"`. Documents editor-level",
-      "     formatting (indent style, charset, line endings).",
-      "   - **ESLint config** files (`.eslintrc.*`, `eslint.config.*`) → `type: \"linter\"`.",
-      "     Documents which linting rules are enforced.",
-      "   - **Prettier config** files (`.prettierrc.*`, `prettier.config.*`) →",
-      "     `type: \"formatter\"`. Documents code formatting rules.",
-      "   - **Stylelint config** files (`.stylelintrc.*`) → `type: \"linter\"`. Documents",
-      "     CSS/SCSS linting rules.",
-      "   - **Brand asset directories** (e.g., `assets/brand/`, `public/brand/`,",
-      "     directories containing logo files, color palette definitions) →",
-      "     `type: \"brand\"`. Documents location and contents of brand assets.",
-      "   - **Design token files** (e.g., `tokens.json`, `design-tokens.*`, CSS custom",
-      "     property files defining color/spacing/typography tokens) →",
-      "     `type: \"design-system\"`. Documents the design token system.",
-      "   - **Style guide documents** (`STYLE_GUIDE.md`, `BRAND.md`, or",
-      "     `CONTRIBUTING.md` files that contain style sections) →",
-      "     `type: \"coding-style\"` or `\"brand\"` depending on content.",
-      "",
-      "   If NO style guides are found, return an empty `styleGuides` array — do NOT",
-      "   generate placeholders or invent guides that do not exist.",
+      "6. **Find style guides**: Systematically search for style guides, brand",
+      "   guidelines, and design system artifacts (`.editorconfig`, ESLint/Prettier",
+      "   configs, brand asset directories, design token files).",
       "7. **Note cross-group dependencies**: If this code depends on or shares entities",
       "   with files in other groups, note which groups",
       "",
@@ -295,21 +235,12 @@ export class ExplorationAgent extends BaseAgent {
     parts.push(
       "## Style Guide Reference",
       "",
-      "All text you produce (especially the `summary` field) MUST follow these",
-      "formatting rules, derived from the Google Markdown style guide:",
+      "All text you produce MUST follow these formatting rules:",
       "",
-      "1. **ATX-style headings only** — use `#` syntax (e.g., `## Section`),",
-      "   never Setext (underline) style.",
-      "2. **Single H1 per document** — the document title is the only `#` heading.",
-      "3. **Informative link titles** — use descriptive text like",
-      "   `[Redis documentation](https://redis.io/docs/)`, never `[click here](…)`",
-      "   or `[link](…)`.",
-      "4. **4-space indent for nested lists** — use exactly 4 spaces for each",
-      "   nesting level in bulleted or numbered lists.",
-      "5. **Prefer Markdown over HTML** — do not use `<br>`, `<b>`, `<table>`,",
-      "   or other HTML tags where Markdown syntax suffices.",
-      "6. **Keep documents short and focused** — prefer concise, single-topic",
-      "   sections over long monolithic text.",
+      "1. **ATX-style headings only** — use `#` syntax, never Setext style.",
+      "2. **Informative link titles** — use descriptive text, never `[click here](…)`.",
+      "3. **4-space indent for nested lists**.",
+      "4. **Prefer Markdown over HTML**.",
       "",
     );
 
@@ -317,181 +248,45 @@ export class ExplorationAgent extends BaseAgent {
     parts.push(
       "## Output format",
       "",
-      "Respond with a single JSON object conforming to the ExplorationFindings schema.",
-      "Do NOT wrap in markdown code fences. Return raw JSON only.",
+      "Write a structured natural-language exploration report with these sections:",
       "",
-      "Key rules:",
-      "- Questions should be phrased as a reader would ask them, not as code comments",
-      "- Every question MUST include a `category` field: `operational`, `conceptual`,",
-      "  or `architectural`",
-      "- Every question SHOULD include a `suggestedSource` field indicating where the",
-      "  answer might be found (e.g., \"Azure Portal > Application Insights\",",
-      "  \"PostgreSQL official docs\", \"AWS Secrets Manager console\")",
-      "- Every integration MUST have at least 2 operational questions in its",
-      "  `operationalQuestions` array — these are questions about how to ACCESS,",
-      "  QUERY, MONITOR, and TROUBLESHOOT the integration",
-      "- The `context` field MUST be a file path + line number reference, NOT a code",
-      "  snippet (see FR-006 rules above)",
-      "- The `sourceLocations` array MUST contain file paths (with optional line",
-      "  numbers), NOT code excerpts (see FR-006 rules above)",
-      "- Complexity signals should suggest a specific Mermaid diagram type",
-      "- The summary should be one paragraph explaining WHAT the group does and WHY",
+      "### Summary",
+      "One paragraph explaining what this group does and why it exists.",
       "",
-      "Expected JSON structure:",
+      "### Questions to Answer",
+      "Key questions a reader of this code would have. For each question:",
+      "- State the question",
+      "- Classify it: **operational**, **conceptual**, or **architectural**",
+      "- Note what in the source raised it (file:line reference)",
+      "- Suggest where the answer might be found",
       "",
-      JSON.stringify(
-        {
-          groupId: group.id,
-          questions: [
-            {
-              question: "Example question?",
-              context: "Call to exampleFunction() in src/example.ts:42",
-              category: "operational | conceptual | architectural",
-              suggestedSource: "Where answer might be found",
-            },
-          ],
-          integrations: [
-            {
-              name: "Integration Name",
-              type: "cloud-service | database | messaging | auth | monitoring | storage | other",
-              sourceLocations: ["src/file/path.ts:34", "src/config.ts:12"],
-              officialDocsUrl: "https://example.com/docs",
-              operationalQuestions: ["Question 1?", "Question 2?"],
-            },
-          ],
-          complexitySignals: [
-            {
-              type: "multi-service | database-schema | data-flow | infrastructure | state-machine",
-              description: "What makes this complex",
-              involvedFiles: ["file1.ts", "file2.ts"],
-              diagramType: "flowchart | sequence | er | c4 | state",
-            },
-          ],
-          crossGroupDependencies: ["other-group-id"],
-          styleGuides: [
-            {
-              name: "Guide name",
-              filePath: "path/to/guide",
-              type: "coding-style | brand | design-system | linter | formatter | other",
-              description: "What this guide governs",
-            },
-          ],
-          summary: "One paragraph explaining what this group does and why.",
-        },
-        null,
-        2,
-      ),
+      "### Integrations Discovered",
+      "External services, libraries, databases, APIs, or cloud services found.",
+      "For each integration:",
+      "- Name and type (e.g., database, cloud-service, messaging, auth, monitoring)",
+      "- Source file(s) where configured or used (file:line references)",
+      "- Official docs URL if known",
+      "- At least 2 operational questions about how to access/monitor/troubleshoot it",
+      "",
+      "### Complexity Signals",
+      "Patterns that warrant a diagram or deeper architectural explanation.",
+      "For each signal:",
+      "- What makes it complex",
+      "- Which files are involved",
+      "- What diagram type would help (flowchart, sequence, er, c4, or state)",
+      "",
+      "### Style Guides Found",
+      "Any linting, formatting, brand, or design system artifacts found.",
+      "If none found, write: \"None found.\"",
+      "",
+      "### Cross-Group Dependencies",
+      "Other group IDs this group depends on or shares entities with.",
+      "Use the group IDs from the list above (e.g., `agent-system`, `orchestrator`).",
+      "If none, write: \"None.\"",
+      "",
+      "Write clear, concise prose. Do not use JSON. Do not include verbatim source code.",
     );
 
     return parts.join("\n");
-  }
-
-  /**
-   * Parses the LLM response into an `ExplorationFindings` object.
-   *
-   * Tries to find a fenced ```json block first, then falls back to
-   * parsing the entire response as JSON.
-   *
-   * @param response - The raw text response from the LLM.
-   * @param groupId  - The expected group ID (used as fallback).
-   * @returns Validated `ExplorationFindings`, or `null` if invalid.
-   */
-  static parseResponse(
-    response: string,
-    groupId: string,
-  ): ExplorationFindings | null {
-    try {
-      // Extract JSON from LLM response (handles fenced blocks, preamble text)
-      const raw = extractJSON(response);
-
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null) return null;
-
-      const obj = parsed as Record<string, unknown>;
-
-      // Validate required fields
-      if (!Array.isArray(obj.questions)) return null;
-      if (!Array.isArray(obj.integrations)) return null;
-      if (!Array.isArray(obj.complexitySignals)) return null;
-      if (!Array.isArray(obj.crossGroupDependencies)) return null;
-      if (!Array.isArray(obj.styleGuides)) return null;
-      if (typeof obj.summary !== "string") return null;
-
-      // Validate questions
-      for (const q of obj.questions) {
-        if (typeof q !== "object" || q === null) return null;
-        const qObj = q as Record<string, unknown>;
-        if (typeof qObj.question !== "string") return null;
-        if (typeof qObj.context !== "string") return null;
-        if (typeof qObj.category !== "string") return null;
-        const validCategories = [
-          "operational",
-          "conceptual",
-          "architectural",
-        ];
-        if (!validCategories.includes(qObj.category)) return null;
-      }
-
-      // Validate integrations
-      for (const i of obj.integrations) {
-        if (typeof i !== "object" || i === null) return null;
-        const iObj = i as Record<string, unknown>;
-        if (typeof iObj.name !== "string") return null;
-        if (typeof iObj.type !== "string") return null;
-        const validTypes = [
-          "cloud-service",
-          "database",
-          "messaging",
-          "auth",
-          "monitoring",
-          "storage",
-          "other",
-        ];
-        if (!validTypes.includes(iObj.type)) return null;
-        if (!Array.isArray(iObj.sourceLocations)) return null;
-        if (!Array.isArray(iObj.operationalQuestions)) return null;
-      }
-
-      // Validate complexity signals
-      for (const c of obj.complexitySignals) {
-        if (typeof c !== "object" || c === null) return null;
-        const cObj = c as Record<string, unknown>;
-        if (typeof cObj.type !== "string") return null;
-        if (typeof cObj.description !== "string") return null;
-        if (!Array.isArray(cObj.involvedFiles)) return null;
-        if (typeof cObj.diagramType !== "string") return null;
-      }
-
-      // Validate crossGroupDependencies
-      for (const dep of obj.crossGroupDependencies) {
-        if (typeof dep !== "string") return null;
-      }
-
-      // Validate styleGuides
-      for (const sg of obj.styleGuides) {
-        if (typeof sg !== "object" || sg === null) return null;
-        const sgObj = sg as Record<string, unknown>;
-        if (typeof sgObj.name !== "string") return null;
-        if (typeof sgObj.filePath !== "string") return null;
-        if (typeof sgObj.type !== "string") return null;
-        if (typeof sgObj.description !== "string") return null;
-      }
-
-      // Use the groupId from the response if present, otherwise fallback
-      const resolvedGroupId =
-        typeof obj.groupId === "string" ? obj.groupId : groupId;
-
-      return {
-        groupId: resolvedGroupId,
-        questions: obj.questions,
-        integrations: obj.integrations,
-        complexitySignals: obj.complexitySignals,
-        crossGroupDependencies: obj.crossGroupDependencies,
-        styleGuides: obj.styleGuides,
-        summary: obj.summary,
-      } as ExplorationFindings;
-    } catch {
-      return null;
-    }
   }
 }

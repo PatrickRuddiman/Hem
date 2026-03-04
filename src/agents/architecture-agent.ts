@@ -400,61 +400,9 @@ export class ArchitectureAgent extends BaseAgent {
    * Formats all exploration findings for the architecture prompt.
    */
   static formatAllFindings(allFindings: ExplorationFindings[]): string {
-    const parts: string[] = [];
-
-    for (const findings of allFindings) {
-      parts.push(`### Group: ${findings.groupId}`);
-      parts.push("");
-      parts.push(`**Summary**: ${findings.summary}`);
-      parts.push("");
-
-      if (findings.integrations.length > 0) {
-        parts.push("**Integrations**:");
-        for (const integ of findings.integrations) {
-          parts.push(`- **${integ.name}** (${integ.type})`);
-          parts.push(`  Files: ${integ.sourceLocations.join(", ")}`);
-          if (integ.officialDocsUrl) {
-            parts.push(`  Official docs: ${integ.officialDocsUrl}`);
-          }
-          if (integ.operationalQuestions.length > 0) {
-            for (const oq of integ.operationalQuestions) {
-              parts.push(`  - ${oq}`);
-            }
-          }
-        }
-        parts.push("");
-      }
-
-      if (findings.complexitySignals.length > 0) {
-        parts.push("**Complexity signals**:");
-        for (const sig of findings.complexitySignals) {
-          parts.push(`- [${sig.type}] ${sig.description}`);
-          parts.push(`  Suggested diagram: ${sig.diagramType}`);
-          parts.push(`  Files: ${sig.involvedFiles.join(", ")}`);
-        }
-        parts.push("");
-      }
-
-      if (findings.crossGroupDependencies.length > 0) {
-        parts.push(
-          `**Cross-group dependencies**: ${findings.crossGroupDependencies.join(", ")}`,
-        );
-        parts.push("");
-      }
-
-      if (findings.questions.length > 0) {
-        parts.push("**Architectural questions**:");
-        for (const q of findings.questions.filter(
-          (q) => q.category === "architectural" || q.category === "operational",
-        )) {
-          parts.push(`- ${q.question}`);
-          parts.push(`  Context: ${q.context}`);
-        }
-        parts.push("");
-      }
-    }
-
-    return parts.join("\n");
+    return allFindings
+      .map((f) => `### Group: ${f.groupId}\n\n${f.text}`)
+      .join("\n\n");
   }
 
   /**
@@ -498,14 +446,13 @@ export class ArchitectureAgent extends BaseAgent {
       charSize: number;
     }> = allFindings.map((f) => {
       const group = groupById.get(f.groupId);
-      const findingText = ArchitectureAgent.formatAllFindings([f]);
       const groupText = group
         ? ArchitectureAgent.formatGroupSummaries([group])
         : "";
       return {
         finding: f,
         group,
-        charSize: findingText.length + groupText.length,
+        charSize: f.text.length + groupText.length,
       };
     });
 

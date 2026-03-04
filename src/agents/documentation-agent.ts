@@ -70,75 +70,14 @@ export class DocumentationAgent extends BaseAgent {
   // ── Static helpers (pure functions, easy to unit test) ───────────────
 
   /**
-   * Formats exploration findings as readable text for the prompt.
+   * Returns the exploration findings text for inclusion in the prompt.
    */
   static formatFindings(findings: ExplorationFindings): string {
-    const parts: string[] = [];
-
-    parts.push(`**Summary**: ${findings.summary}`);
-    parts.push("");
-
-    if (findings.questions.length > 0) {
-      parts.push("**Questions to answer**:");
-      for (const q of findings.questions) {
-        parts.push(`- [${q.category}] ${q.question}`);
-        parts.push(`  Context: ${q.context}`);
-        if (q.suggestedSource) {
-          parts.push(`  Suggested source: ${q.suggestedSource}`);
-        }
-      }
-      parts.push("");
-    }
-
-    if (findings.integrations.length > 0) {
-      parts.push("**Integrations discovered**:");
-      for (const integ of findings.integrations) {
-        parts.push(`- **${integ.name}** (${integ.type})`);
-        parts.push(`  Files: ${integ.sourceLocations.join(", ")}`);
-        if (integ.officialDocsUrl) {
-          parts.push(`  Official docs: ${integ.officialDocsUrl}`);
-        }
-        if (integ.operationalQuestions.length > 0) {
-          for (const oq of integ.operationalQuestions) {
-            parts.push(`  - ${oq}`);
-          }
-        }
-      }
-      parts.push("");
-    }
-
-    if (findings.complexitySignals.length > 0) {
-      parts.push("**Complexity signals** (diagrams needed):");
-      for (const sig of findings.complexitySignals) {
-        parts.push(`- [${sig.type}] ${sig.description}`);
-        parts.push(`  Suggested diagram: ${sig.diagramType}`);
-        parts.push(`  Files: ${sig.involvedFiles.join(", ")}`);
-      }
-      parts.push("");
-    }
-
-    if (findings.styleGuides.length > 0) {
-      parts.push("**Style guides found**:");
-      for (const sg of findings.styleGuides) {
-        parts.push(`- **${sg.name}** (${sg.type}) — ${sg.filePath}`);
-        parts.push(`  ${sg.description}`);
-      }
-      parts.push("");
-    }
-
-    if (findings.crossGroupDependencies.length > 0) {
-      parts.push(
-        `**Cross-group dependencies**: ${findings.crossGroupDependencies.join(", ")}`,
-      );
-      parts.push("");
-    }
-
-    return parts.join("\n");
+    return findings.text;
   }
 
   /**
-   * Summarizes all findings for cross-group context: shared integrations
-   * and dependencies (excludes the current group's findings).
+   * Summarizes all findings for cross-group context (excludes the current group).
    */
   static summarizeCrossGroupFindings(
     allFindings: ExplorationFindings[],
@@ -146,21 +85,7 @@ export class DocumentationAgent extends BaseAgent {
   ): string {
     const others = allFindings.filter((f) => f.groupId !== currentGroupId);
     if (others.length === 0) return "No other groups explored.";
-
-    const parts: string[] = [];
-    for (const f of others) {
-      parts.push(`- **${f.groupId}**: ${f.summary}`);
-      if (f.integrations.length > 0) {
-        const integNames = f.integrations.map((i) => i.name).join(", ");
-        parts.push(`  Integrations: ${integNames}`);
-      }
-      if (f.crossGroupDependencies.length > 0) {
-        parts.push(
-          `  Dependencies: ${f.crossGroupDependencies.join(", ")}`,
-        );
-      }
-    }
-    return parts.join("\n");
+    return others.map((f) => `### ${f.groupId}\n${f.text}`).join("\n\n");
   }
 
   /**

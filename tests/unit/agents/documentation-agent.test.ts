@@ -6,10 +6,6 @@ import type {
   FileGroup,
   FileInfo,
   ExplorationFindings,
-  CodeQuestion,
-  IntegrationDiscovery,
-  ComplexitySignal,
-  StyleGuideReference,
 } from "../../../src/types.js";
 
 /*
@@ -48,12 +44,7 @@ function makeGroup(overrides?: Partial<FileGroup>): FileGroup {
 function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
     groupId: overrides?.groupId ?? "test-group",
-    questions: overrides?.questions ?? [],
-    integrations: overrides?.integrations ?? [],
-    complexitySignals: overrides?.complexitySignals ?? [],
-    crossGroupDependencies: overrides?.crossGroupDependencies ?? [],
-    styleGuides: overrides?.styleGuides ?? [],
-    summary: overrides?.summary ?? "Test group handles authentication and user management.",
+    text: overrides?.text ?? "Test group handles authentication and user management.",
   };
 }
 
@@ -111,132 +102,29 @@ function makeProvider(overrides?: {
 // ── formatFindings ──────────────────────────────────────────────────────
 
 describe("DocumentationAgent.formatFindings", () => {
-  it("should include the summary", () => {
-    const findings = makeFindings({ summary: "Manages user authentication flows." });
+  it("should return the findings text verbatim", () => {
+    const findings = makeFindings({ text: "Manages user authentication flows." });
 
     const result = DocumentationAgent.formatFindings(findings);
 
-    expect(result).toContain("**Summary**: Manages user authentication flows.");
+    expect(result).toBe("Manages user authentication flows.");
   });
 
-  it("should format questions with category and context", () => {
-    const question: CodeQuestion = {
-      question: "How does the JWT token refresh work?",
-      context: "Token refresh logic in auth.ts:42",
-      category: "operational",
-      suggestedSource: "RFC 7519",
-    };
-    const findings = makeFindings({ questions: [question] });
+  it("should return the full exploration report text unchanged", () => {
+    const text = "### Summary\nHandles JWT auth.\n\n### Integrations Discovered\nRedis for sessions.";
+    const findings = makeFindings({ text });
 
     const result = DocumentationAgent.formatFindings(findings);
 
-    expect(result).toContain("**Questions to answer**:");
-    expect(result).toContain("[operational] How does the JWT token refresh work?");
-    expect(result).toContain("Context: Token refresh logic in auth.ts:42");
-    expect(result).toContain("Suggested source: RFC 7519");
+    expect(result).toBe(text);
   });
 
-  it("should format integrations with type and operational questions", () => {
-    const integration: IntegrationDiscovery = {
-      name: "PostgreSQL",
-      type: "database",
-      sourceLocations: ["db/connection.ts", "db/migrations.ts"],
-      officialDocsUrl: "https://www.postgresql.org/docs/",
-      operationalQuestions: ["How to monitor connection pool?"],
-    };
-    const findings = makeFindings({ integrations: [integration] });
+  it("should return empty string when text is empty", () => {
+    const findings = makeFindings({ text: "" });
 
     const result = DocumentationAgent.formatFindings(findings);
 
-    expect(result).toContain("**Integrations discovered**:");
-    expect(result).toContain("**PostgreSQL** (database)");
-    expect(result).toContain("Files: db/connection.ts, db/migrations.ts");
-    expect(result).toContain("Official docs: https://www.postgresql.org/docs/");
-    expect(result).toContain("How to monitor connection pool?");
-  });
-
-  it("should format complexity signals with diagram type", () => {
-    const signal: ComplexitySignal = {
-      type: "multi-service",
-      description: "Auth flow involves 3 microservices",
-      involvedFiles: ["auth.ts", "gateway.ts", "token-service.ts"],
-      diagramType: "sequence",
-    };
-    const findings = makeFindings({ complexitySignals: [signal] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Complexity signals** (diagrams needed):");
-    expect(result).toContain("[multi-service] Auth flow involves 3 microservices");
-    expect(result).toContain("Suggested diagram: sequence");
-    expect(result).toContain("Files: auth.ts, gateway.ts, token-service.ts");
-  });
-
-  it("should format style guides", () => {
-    const guide: StyleGuideReference = {
-      name: "ESLint config",
-      filePath: ".eslintrc.json",
-      type: "linter",
-      description: "Enforces strict TypeScript rules",
-    };
-    const findings = makeFindings({ styleGuides: [guide] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Style guides found**:");
-    expect(result).toContain("**ESLint config** (linter) — .eslintrc.json");
-    expect(result).toContain("Enforces strict TypeScript rules");
-  });
-
-  it("should format cross-group dependencies", () => {
-    const findings = makeFindings({
-      crossGroupDependencies: ["user-group", "order-group"],
-    });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Cross-group dependencies**: user-group, order-group");
-  });
-
-  it("should omit empty sections", () => {
-    const findings = makeFindings();
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).not.toContain("Questions to answer");
-    expect(result).not.toContain("Integrations discovered");
-    expect(result).not.toContain("Complexity signals");
-    expect(result).not.toContain("Style guides found");
-    expect(result).not.toContain("Cross-group dependencies");
-  });
-
-  it("should handle integration without official docs URL", () => {
-    const integration: IntegrationDiscovery = {
-      name: "Redis",
-      type: "database",
-      sourceLocations: ["cache.ts"],
-      operationalQuestions: [],
-    };
-    const findings = makeFindings({ integrations: [integration] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Redis** (database)");
-    expect(result).not.toContain("Official docs:");
-  });
-
-  it("should handle question without suggested source", () => {
-    const question: CodeQuestion = {
-      question: "Why is retry logic needed?",
-      context: "Retry wrapper in client.ts",
-      category: "conceptual",
-    };
-    const findings = makeFindings({ questions: [question] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("[conceptual] Why is retry logic needed?");
-    expect(result).not.toContain("Suggested source:");
+    expect(result).toBe("");
   });
 });
 
@@ -251,76 +139,46 @@ describe("DocumentationAgent.summarizeCrossGroupFindings", () => {
 
   it("should exclude the current group from the summary", () => {
     const findings = [
-      makeFindings({ groupId: "test-group", summary: "Current group" }),
-      makeFindings({ groupId: "other-group", summary: "Other group summary" }),
+      makeFindings({ groupId: "test-group", text: "Current group text" }),
+      makeFindings({ groupId: "other-group", text: "Other group report" }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
 
-    expect(result).not.toContain("Current group");
+    expect(result).not.toContain("Current group text");
     expect(result).toContain("other-group");
-    expect(result).toContain("Other group summary");
+    expect(result).toContain("Other group report");
   });
 
-  it("should include integration names from other groups", () => {
+  it("should format each other group as a heading + text", () => {
     const findings = [
-      makeFindings({
-        groupId: "db-group",
-        summary: "Database layer",
-        integrations: [
-          {
-            name: "PostgreSQL",
-            type: "database",
-            sourceLocations: ["db.ts"],
-            operationalQuestions: [],
-          },
-          {
-            name: "Redis",
-            type: "database",
-            sourceLocations: ["cache.ts"],
-            operationalQuestions: [],
-          },
-        ],
-      }),
+      makeFindings({ groupId: "db-group", text: "Database layer report." }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
 
-    expect(result).toContain("Integrations: PostgreSQL, Redis");
-  });
-
-  it("should include cross-group dependencies from other groups", () => {
-    const findings = [
-      makeFindings({
-        groupId: "api-group",
-        summary: "API layer",
-        crossGroupDependencies: ["auth-group", "db-group"],
-      }),
-    ];
-
-    const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
-
-    expect(result).toContain("Dependencies: auth-group, db-group");
+    expect(result).toContain("### db-group");
+    expect(result).toContain("Database layer report.");
   });
 
   it("should handle multiple other groups", () => {
     const findings = [
-      makeFindings({ groupId: "test-group", summary: "Skip me" }),
-      makeFindings({ groupId: "group-a", summary: "Group A does X" }),
-      makeFindings({ groupId: "group-b", summary: "Group B does Y" }),
+      makeFindings({ groupId: "test-group", text: "Skip me" }),
+      makeFindings({ groupId: "group-a", text: "Group A does X" }),
+      makeFindings({ groupId: "group-b", text: "Group B does Y" }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
 
-    expect(result).toContain("group-a");
+    expect(result).toContain("### group-a");
     expect(result).toContain("Group A does X");
-    expect(result).toContain("group-b");
+    expect(result).toContain("### group-b");
     expect(result).toContain("Group B does Y");
   });
 
   it("should return no-groups message when only the current group exists", () => {
     const findings = [
-      makeFindings({ groupId: "test-group", summary: "Only me" }),
+      makeFindings({ groupId: "test-group", text: "Only me" }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
@@ -423,14 +281,7 @@ describe("DocumentationAgent.buildPrompt", () => {
   it("should include exploration findings when present", () => {
     const group = makeGroup();
     const findings = makeFindings({
-      summary: "Auth module uses JWT tokens.",
-      questions: [
-        {
-          question: "How does token refresh work?",
-          context: "auth.ts:42",
-          category: "operational",
-        },
-      ],
+      text: "Auth module uses JWT tokens.\n\nHow does token refresh work? (auth.ts:42)",
     });
     const context = makeContext({ groupFindings: findings });
 
@@ -455,18 +306,10 @@ describe("DocumentationAgent.buildPrompt", () => {
     const group = makeGroup();
     const context = makeContext({
       explorationFindings: [
-        makeFindings({ groupId: "test-group", summary: "Current group" }),
+        makeFindings({ groupId: "test-group", text: "Current group findings" }),
         makeFindings({
           groupId: "db-group",
-          summary: "Database operations",
-          integrations: [
-            {
-              name: "PostgreSQL",
-              type: "database",
-              sourceLocations: ["db.ts"],
-              operationalQuestions: [],
-            },
-          ],
+          text: "Database operations\n\nPostgreSQL integration via db.ts",
         }),
       ],
     });
@@ -912,14 +755,7 @@ describe("DocumentationAgent.run", () => {
     const group = makeGroup();
     const provider = makeProvider();
     const findings = makeFindings({
-      summary: "Handles JWT-based auth.",
-      questions: [
-        {
-          question: "How are tokens refreshed?",
-          context: "auth.ts:42",
-          category: "operational",
-        },
-      ],
+      text: "Handles JWT-based auth.\n\nHow are tokens refreshed? (auth.ts:42)",
     });
     const context = makeContext({ groupFindings: findings });
 

@@ -24,12 +24,7 @@ import type {
 function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
     groupId: overrides?.groupId ?? "auth-group",
-    summary: overrides?.summary ?? "Authentication module with OAuth2 and JWT support.",
-    questions: overrides?.questions ?? [],
-    integrations: overrides?.integrations ?? [],
-    complexitySignals: overrides?.complexitySignals ?? [],
-    crossGroupDependencies: overrides?.crossGroupDependencies ?? [],
-    styleGuides: overrides?.styleGuides ?? [],
+    text: overrides?.text ?? "Authentication module with OAuth2 and JWT support.",
   };
 }
 
@@ -173,7 +168,7 @@ describe("IndexAgent.buildPrompt", () => {
 
   it("should include exploration findings", () => {
     const params = makeParams({
-      allFindings: [makeFindings({ groupId: "test-group", summary: "Test summary" })],
+      allFindings: [makeFindings({ groupId: "test-group", text: "Test summary" })],
     });
 
     const prompt = IndexAgent.buildPrompt(params);
@@ -272,7 +267,7 @@ describe("IndexAgent.chunkInputs", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "A".repeat(2000),
+        text: "A".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -565,7 +560,7 @@ describe("IndexAgent.run — chunked mode", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "X".repeat(2000),
+        text: "X".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -598,7 +593,7 @@ describe("IndexAgent.run — chunked mode", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "X".repeat(2000),
+        text: "X".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -632,7 +627,7 @@ describe("IndexAgent.run — chunked mode", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "X".repeat(2000),
+        text: "X".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>

@@ -284,7 +284,7 @@ export class IndexAgent extends BaseAgent {
       for (const findings of allFindings) {
         parts.push(`### Group: ${findings.groupId}`);
         parts.push("");
-        parts.push(`**Summary**: ${findings.summary}`);
+        parts.push(findings.text);
         parts.push("");
       }
     } else {
@@ -460,7 +460,7 @@ export class IndexAgent extends BaseAgent {
       for (const findings of chunkFindings) {
         parts.push(`### Group: ${findings.groupId}`);
         parts.push("");
-        parts.push(`**Summary**: ${findings.summary}`);
+        parts.push(findings.text);
         parts.push("");
       }
     } else {

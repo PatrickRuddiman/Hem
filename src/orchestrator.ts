@@ -31,10 +31,6 @@ import type {
   ProgressState,
   GroupStatus,
   ExplorationFindings,
-  CodeQuestion,
-  IntegrationDiscovery,
-  ComplexitySignal,
-  StyleGuideReference,
 } from "./types.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
@@ -147,93 +143,19 @@ export function mergeExplorationFindings(
   findingsArray: ExplorationFindings[],
 ): ExplorationFindings {
   if (findingsArray.length === 0) {
-    return {
-      groupId,
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
+    return { groupId, text: "" };
   }
 
   if (findingsArray.length === 1) {
     return { ...findingsArray[0]!, groupId };
   }
 
-  // Deduplicate questions by question text
-  const questionMap = new Map<string, CodeQuestion>();
-  for (const f of findingsArray) {
-    for (const q of f.questions) {
-      if (!questionMap.has(q.question)) {
-        questionMap.set(q.question, q);
-      }
-    }
-  }
+  const text = findingsArray
+    .map((f) => f.text.trim())
+    .filter((t) => t.length > 0)
+    .join("\n\n");
 
-  // Deduplicate integrations by name, merging sourceLocations + operationalQuestions
-  const integrationMap = new Map<string, IntegrationDiscovery>();
-  for (const f of findingsArray) {
-    for (const integ of f.integrations) {
-      const existing = integrationMap.get(integ.name);
-      if (existing) {
-        const locSet = new Set([...existing.sourceLocations, ...integ.sourceLocations]);
-        const qSet = new Set([...existing.operationalQuestions, ...integ.operationalQuestions]);
-        integrationMap.set(integ.name, {
-          ...existing,
-          sourceLocations: [...locSet],
-          operationalQuestions: [...qSet],
-        });
-      } else {
-        integrationMap.set(integ.name, { ...integ });
-      }
-    }
-  }
-
-  // Deduplicate complexity signals by description
-  const signalMap = new Map<string, ComplexitySignal>();
-  for (const f of findingsArray) {
-    for (const s of f.complexitySignals) {
-      if (!signalMap.has(s.description)) {
-        signalMap.set(s.description, s);
-      }
-    }
-  }
-
-  // Merge cross-group dependencies (unique strings)
-  const depsSet = new Set<string>();
-  for (const f of findingsArray) {
-    for (const dep of f.crossGroupDependencies) {
-      depsSet.add(dep);
-    }
-  }
-
-  // Deduplicate style guides by filePath
-  const guideMap = new Map<string, StyleGuideReference>();
-  for (const f of findingsArray) {
-    for (const g of f.styleGuides) {
-      if (!guideMap.has(g.filePath)) {
-        guideMap.set(g.filePath, g);
-      }
-    }
-  }
-
-  // Combine summaries
-  const summaries = findingsArray
-    .map((f) => f.summary)
-    .filter((s) => s.length > 0);
-  const summary = summaries.join("\n\n");
-
-  return {
-    groupId,
-    questions: [...questionMap.values()],
-    integrations: [...integrationMap.values()],
-    complexitySignals: [...signalMap.values()],
-    crossGroupDependencies: [...depsSet],
-    styleGuides: [...guideMap.values()],
-    summary,
-  };
+  return { groupId, text };
 }
 
 // ── Types ───────────────────────────────────────────────────────────────
@@ -464,27 +386,7 @@ function scoreDoc(
  */
 function buildTopicKeywords(findings: ExplorationFindings | undefined): Set<string> {
   if (!findings) return new Set();
-
-  const parts: string[] = [];
-
-  if (findings.summary) {
-    parts.push(findings.summary);
-  }
-  for (const q of findings.questions) {
-    parts.push(q.question);
-    if (q.context) parts.push(q.context);
-  }
-  for (const i of findings.integrations) {
-    parts.push(i.name);
-    for (const oq of i.operationalQuestions) {
-      parts.push(oq);
-    }
-  }
-  for (const cs of findings.complexitySignals) {
-    parts.push(cs.description);
-  }
-
-  return extractKeywords(parts.join(" "));
+  return extractKeywords(findings.text);
 }
 
 /**
@@ -880,7 +782,7 @@ export async function runExploration(
         if (verbose) {
           verbose(
             `[orchestrator] Group "${group.id}": merged ${successfulFindings.length}/${subAgentCount} sub-findings → ` +
-              `${merged.questions.length} questions, ${merged.integrations.length} integrations`,
+              `${merged.text.length.toLocaleString()} chars`,
           );
         }
 

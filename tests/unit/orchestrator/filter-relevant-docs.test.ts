@@ -157,22 +157,7 @@ describe("filterRelevantDocs", () => {
   it("should rank docs higher when they contain exploration topic keywords", () => {
     const group = makeGroup("api-layer", "API Layer", "vertical", ["api/routes.ts"]);
     const findings = makeExplorationFindings("api-layer", {
-      summary: "The API layer handles HTTP routing, request validation, and JSON serialization.",
-      questions: [
-        {
-          question: "How does rate limiting work?",
-          context: "Rate limiter middleware in api/routes.ts",
-          category: "operational",
-        },
-      ],
-      integrations: [
-        {
-          name: "Redis",
-          type: "database",
-          sourceLocations: ["api/cache.ts"],
-          operationalQuestions: ["How is the cache invalidated?"],
-        },
-      ],
+      text: "The API layer handles HTTP routing, request validation, and JSON serialization.\n\nHow does rate limiting work? (Rate limiter middleware in api/routes.ts)\n\nRedis integration (api/cache.ts): How is the cache invalidated?",
     });
 
     const docs = [
@@ -206,15 +191,7 @@ describe("filterRelevantDocs", () => {
       "user/repository.ts",
     ]);
     const findings = makeExplorationFindings("user-service", {
-      summary: "The user service manages user registration, profile updates, and authentication.",
-      integrations: [
-        {
-          name: "PostgreSQL",
-          type: "database",
-          sourceLocations: ["user/repository.ts"],
-          operationalQuestions: ["How is the user table structured?"],
-        },
-      ],
+      text: "The user service manages user registration, profile updates, and authentication.\n\nPostgreSQL integration (user/repository.ts): How is the user table structured?",
     });
 
     // 12 docs: one is highly relevant (path + label + topic), rest are generic

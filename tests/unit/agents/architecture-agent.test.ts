@@ -24,48 +24,36 @@ import type {
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
+const DEFAULT_FINDINGS_TEXT = [
+  "**Summary**: Authentication module with OAuth2 and JWT support.",
+  "",
+  "**Architectural questions**: How are JWT tokens refreshed? (Token refresh logic in auth.ts)",
+  "",
+  "**Integrations**:",
+  "**Auth0** (auth)",
+  "Files: src/auth/provider.ts",
+  "Official docs: https://auth0.com/docs",
+  "How to rotate client secrets?",
+  "",
+  "**Complexity signals**:",
+  "[data-flow] OAuth2 authorization code flow with PKCE",
+  "Suggested diagram: sequence",
+  "Involved files: src/auth/oauth.ts, src/auth/callback.ts",
+  "",
+  "**Cross-group dependencies**: user-group",
+].join("\n");
+
 function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
     groupId: overrides?.groupId ?? "auth-group",
-    summary: overrides?.summary ?? "Authentication module with OAuth2 and JWT support.",
-    questions: overrides?.questions ?? [
-      {
-        question: "How are JWT tokens refreshed?",
-        context: "Token refresh logic in auth.ts",
-        category: "operational",
-      },
-    ],
-    integrations: overrides?.integrations ?? [
-      {
-        name: "Auth0",
-        type: "auth",
-        sourceLocations: ["src/auth/provider.ts"],
-        officialDocsUrl: "https://auth0.com/docs",
-        operationalQuestions: ["How to rotate client secrets?"],
-      },
-    ],
-    complexitySignals: overrides?.complexitySignals ?? [
-      {
-        type: "data-flow",
-        description: "OAuth2 authorization code flow with PKCE",
-        involvedFiles: ["src/auth/oauth.ts", "src/auth/callback.ts"],
-        diagramType: "sequence",
-      },
-    ],
-    crossGroupDependencies: overrides?.crossGroupDependencies ?? ["user-group"],
-    styleGuides: overrides?.styleGuides ?? [],
+    text: overrides?.text ?? DEFAULT_FINDINGS_TEXT,
   };
 }
 
 function makeEmptyFindings(groupId: string): ExplorationFindings {
   return {
     groupId,
-    summary: `Group ${groupId} summary.`,
-    questions: [],
-    integrations: [],
-    complexitySignals: [],
-    crossGroupDependencies: [],
-    styleGuides: [],
+    text: `**Summary**: Group ${groupId} summary.`,
   };
 }
 
@@ -183,7 +171,9 @@ describe("ArchitectureAgent.formatAllFindings", () => {
   });
 
   it("should include cross-group dependencies", () => {
-    const findings = [makeFindings({ crossGroupDependencies: ["user-group", "db-group"] })];
+    const findings = [makeFindings({
+      text: "**Summary**: Auth.\n\n**Cross-group dependencies**: user-group, db-group",
+    })];
 
     const result = ArchitectureAgent.formatAllFindings(findings);
 
@@ -202,21 +192,15 @@ describe("ArchitectureAgent.formatAllFindings", () => {
     expect(result).toContain("### Group: user-group");
   });
 
-  it("should include architectural and operational questions", () => {
+  it("should include all text content from findings verbatim", () => {
     const findings = [makeFindings({
-      questions: [
-        { question: "Arch question?", context: "ctx1", category: "architectural" },
-        { question: "Ops question?", context: "ctx2", category: "operational" },
-        { question: "Conceptual q?", context: "ctx3", category: "conceptual" },
-      ],
+      text: "**Summary**: Test.\n\nArch question? (ctx1)\nOps question? (ctx2)",
     })];
 
     const result = ArchitectureAgent.formatAllFindings(findings);
 
     expect(result).toContain("Arch question?");
     expect(result).toContain("Ops question?");
-    // Conceptual questions are filtered out for the architecture view
-    expect(result).not.toContain("Conceptual q?");
   });
 
   it("should skip empty sections for groups with no findings", () => {
@@ -607,7 +591,7 @@ describe("ArchitectureAgent.chunkFindings", () => {
     const findings = Array.from({ length: 20 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "A".repeat(500), // ~500 chars per finding summary alone
+        text: "A".repeat(500), // ~500 chars per finding text alone
       }),
     );
     const groups = findings.map((f) =>
@@ -660,7 +644,7 @@ describe("ArchitectureAgent.chunkFindings", () => {
     const findings = [
       makeFindings({
         groupId: "huge-group",
-        summary: "X".repeat(10_000),
+        text: "X".repeat(10_000),
       }),
     ];
     const groups = [makeGroupSummary({ id: "huge-group" })];
@@ -1081,7 +1065,7 @@ describe("ArchitectureAgent.run (chunked mode)", () => {
     const bigFindings = Array.from({ length: 200 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "Summary ".repeat(500), // ~4000 chars each
+        text: "Summary ".repeat(500), // ~4000 chars each
       }),
     );
     const bigGroups = bigFindings.map((f) =>
@@ -1120,7 +1104,7 @@ describe("ArchitectureAgent.run (chunked mode)", () => {
     const bigFindings = Array.from({ length: 100 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "A".repeat(5000),
+        text: "A".repeat(5000),
       }),
     );
     const bigGroups = bigFindings.map((f) =>

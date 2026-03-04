@@ -274,106 +274,18 @@ export interface CLIOptions {
 // ── Exploration ────────────────────────────────────────────────────────
 
 /**
- * A question that the code raises which documentation should answer.
- */
-export interface CodeQuestion {
-  /** The question, phrased as a reader would ask it. */
-  question: string;
-  /** What in the source code raised this question. */
-  context: string;
-  /** Question classification. */
-  category:
-    | "operational"
-    | "conceptual"
-    | "architectural";
-  /** Where the answer might be found. */
-  suggestedSource?: string;
-}
-
-/**
- * An external integration or dependency discovered in the source code.
- */
-export interface IntegrationDiscovery {
-  /** Integration name (e.g., "Application Insights", "PostgreSQL"). */
-  name: string;
-  /** Integration category. */
-  type:
-    | "cloud-service"
-    | "database"
-    | "messaging"
-    | "auth"
-    | "monitoring"
-    | "storage"
-    | "other";
-  /** File paths where this integration is configured or used. */
-  sourceLocations: string[];
-  /** URL to the official documentation. */
-  officialDocsUrl?: string;
-  /** Operational questions this integration raises. */
-  operationalQuestions: string[];
-}
-
-/**
- * An indicator that a section of the codebase warrants a diagram
- * or deeper architectural explanation.
- */
-export interface ComplexitySignal {
-  /** Type of complexity. */
-  type:
-    | "multi-service"
-    | "database-schema"
-    | "data-flow"
-    | "infrastructure"
-    | "state-machine";
-  /** What makes this complex. */
-  description: string;
-  /** Files that contribute to this complexity. */
-  involvedFiles: string[];
-  /** Suggested Mermaid diagram type. */
-  diagramType: "flowchart" | "sequence" | "er" | "c4" | "state";
-}
-
-/**
- * A style guide, brand guideline, or design system artifact
- * discovered in the codebase.
- */
-export interface StyleGuideReference {
-  /** Name of the guide (e.g., "ESLint config", "Brand colors"). */
-  name: string;
-  /** Path to the configuration or guide file. */
-  filePath: string;
-  /** Guide category. */
-  type:
-    | "coding-style"
-    | "brand"
-    | "design-system"
-    | "linter"
-    | "formatter"
-    | "other";
-  /** Brief description of what this guide governs. */
-  description: string;
-}
-
-/**
  * Output of the ExplorationAgent for a single file group.
- * Captures what questions the code asks, integrations discovered,
- * complexity signals, and cross-group dependencies.
+ *
+ * The exploration agent writes a natural-language report covering:
+ * summary, questions to answer, integrations discovered, complexity
+ * signals, style guides found, and cross-group dependencies.
+ * Downstream agents (doc, arch) consume `text` directly in their prompts.
  */
 export interface ExplorationFindings {
   /** The `FileGroup.id` this exploration covers. */
   groupId: string;
-  /** Questions the code asks that documentation should answer. */
-  questions: CodeQuestion[];
-  /** External services, libraries, and integrations found. */
-  integrations: IntegrationDiscovery[];
-  /** Indicators that a diagram or deeper explanation is warranted. */
-  complexitySignals: ComplexitySignal[];
-  /** IDs of other file groups this group depends on or shares entities with. */
-  crossGroupDependencies: string[];
-  /** Style guides, brand guidelines, or design system artifacts found. */
-  styleGuides: StyleGuideReference[];
-  /** One-paragraph summary of what the group does and why it exists. */
-  summary: string;
+  /** Natural-language exploration report produced by the explore agent. */
+  text: string;
 }
 
 // (Removed: MergeDecision — merge is now handled inline by the doc agent.)
