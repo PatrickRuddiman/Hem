@@ -453,7 +453,9 @@ export class CopilotProvider implements Provider {
           // Intercept broadcast tool calls and emit a normalized SSE event.
           // Mirrors OpenCode's message.part.updated SSE event for broadcast detection
           // in OrganizationAgent and CrossRefAgent.
-          if (toolName === "hem-broadcast_broadcast") {
+          // NOTE: Copilot CLI passes plain MCP tool names (e.g. "broadcast"), not the
+          // "{server}_{tool}" format OpenCode uses in SSE events.
+          if (toolName === "broadcast") {
             const message = (toolArgs as Record<string, unknown> | undefined)?.message as string | undefined;
             if (message) {
               this._emit({

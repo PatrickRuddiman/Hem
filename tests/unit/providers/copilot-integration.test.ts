@@ -327,7 +327,7 @@ describe("CopilotProvider integration", () => {
   });
 
   describe("broadcast interception (onPreToolUse)", () => {
-    it("emits message.part.updated when hem-broadcast_broadcast tool is invoked", async () => {
+    it("emits message.part.updated when broadcast tool is invoked (Copilot CLI plain name)", async () => {
       let capturedHooks: Parameters<CopilotClientLike["createSession"]>[0];
       const mockSession = makeMockCopilotSession({ sessionId: "broadcast-session-1" });
       const mockClient = makeMockCopilotClient({
@@ -353,10 +353,12 @@ describe("CopilotProvider integration", () => {
         }
       })();
 
-      // Simulate the onPreToolUse hook being called with the broadcast tool
+      // Simulate the onPreToolUse hook being called with the broadcast tool.
+      // The Copilot CLI passes plain MCP tool names (e.g. "broadcast"), not
+      // the "{server}_{tool}" format (e.g. "hem-broadcast_broadcast") used by OpenCode.
       const hook = capturedHooks!.hooks!.onPreToolUse!;
       await hook(
-        { toolName: "hem-broadcast_broadcast", toolArgs: { message: "Hello workers!" } },
+        { toolName: "broadcast", toolArgs: { message: "Hello workers!" } },
         { sessionId },
       );
 
