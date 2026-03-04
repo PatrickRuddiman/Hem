@@ -292,6 +292,9 @@ export class OpenCodeProvider implements Provider {
               "hem-arch": {
                 permission: writingAgentPermission,
               },
+              "hem-index": {
+                permission: writingAgentPermission,
+              },
               "hem-org": {
                 permission: orgAgentPermission,
               },

@@ -86,7 +86,7 @@ export class IndexAgent extends BaseAgent {
         verbose(`[${tag}] Session created: ${sessionId}`);
       }
 
-      await this.provider.prompt(sessionId, fullPrompt, { agent: "hem-arch" });
+      await this.provider.prompt(sessionId, fullPrompt, { agent: "hem-index" });
 
       if (verbose) {
         verbose(`[${tag}] Agent completed`);
@@ -121,7 +121,7 @@ export class IndexAgent extends BaseAgent {
       }
 
       // Extract JSON summary from the chunk response
-      const responseText = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-arch" }) ?? "";
+      const responseText = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-index" }) ?? "";
 
       try {
         const jsonStr = extractJSON(responseText);
@@ -154,7 +154,7 @@ export class IndexAgent extends BaseAgent {
       verbose(`[${tag}] Synthesis session created: ${synthesisSessionId}`);
     }
 
-    await this.provider.prompt(synthesisSessionId, synthesisPrompt, { agent: "hem-arch" });
+    await this.provider.prompt(synthesisSessionId, synthesisPrompt, { agent: "hem-index" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed (chunked: ${chunks.length} chunks + synthesis)`);
