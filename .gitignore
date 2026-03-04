@@ -7,3 +7,4 @@ opencode.json
 .tmp/*
 coverage/*
 .dispatch/*
+.dispatch/worktrees/

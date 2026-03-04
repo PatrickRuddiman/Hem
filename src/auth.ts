@@ -401,11 +401,29 @@ export async function validateStoredModel(
 export async function listProviderModels(
   client: any,
   providerID: string,
-): Promise<{ id: string; name: string }[]> {
+): Promise<{ id: string; name: string; providerID?: string }[]> {
   try {
-    const result = await client.provider.list();
+    const result = await client.config.providers();
     const data = result.data ?? result;
-    const allProviders: any[] = data.all ?? [];
+    const allProviders: any[] = data.providers ?? [];
+
+    // For the "opencode" meta-provider, flatten models from all sub-providers
+    // (e.g. anthropic, openai) so the user can pick any available model.
+    if (providerID === "opencode") {
+      return allProviders
+        .flatMap((p: any) => {
+          if (!p.models || typeof p.models !== "object") return [];
+          return Object.entries(
+            p.models as Record<string, { name?: string }>,
+          ).map(([modelId, meta]) => ({
+            id: modelId,
+            name: `${p.name ?? p.id} \u2014 ${(meta as any)?.name ?? modelId}`,
+            providerID: p.id as string,
+          }));
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
     const provider = allProviders.find((p: any) => p.id === providerID);
     if (!provider?.models || typeof provider.models !== "object") return [];
     return Object.entries(provider.models as Record<string, { name?: string }>)

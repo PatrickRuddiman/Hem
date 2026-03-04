@@ -11,14 +11,15 @@ import { listProviderModels } from "../../../src/auth.js";
  *   - Returns [] when models map is not an object
  *   - Returns [] when API call throws
  *   - Uses modelID as name fallback when name is missing
+ *   - Handles response without data wrapper
  */
 
 describe("auth — listProviderModels", () => {
   /** Helper to create a mock client with a given providers array. */
   function createMockClient(allProviders: any[] = []) {
     return {
-      provider: {
-        list: vi.fn().mockResolvedValue({ data: { all: allProviders } }),
+      config: {
+        providers: vi.fn().mockResolvedValue({ data: { providers: allProviders } }),
       },
     };
   }
@@ -72,8 +73,8 @@ describe("auth — listProviderModels", () => {
 
   it("returns [] when API call throws", async () => {
     const client = {
-      provider: {
-        list: vi.fn().mockRejectedValue(new Error("network error")),
+      config: {
+        providers: vi.fn().mockRejectedValue(new Error("network error")),
       },
     };
 
@@ -101,11 +102,41 @@ describe("auth — listProviderModels", () => {
     ]);
   });
 
+  it("flattens all sub-providers when providerID is 'opencode'", async () => {
+    const client = createMockClient([
+      {
+        id: "anthropic",
+        name: "Anthropic",
+        models: { "claude-sonnet-4": { name: "Claude Sonnet 4" } },
+      },
+      {
+        id: "openai",
+        name: "OpenAI",
+        models: { "codex-mini": { name: "Codex Mini" } },
+      },
+    ]);
+
+    const result = await listProviderModels(client, "opencode");
+
+    expect(result).toEqual([
+      { id: "claude-sonnet-4", name: "Anthropic \u2014 Claude Sonnet 4", providerID: "anthropic" },
+      { id: "codex-mini", name: "OpenAI \u2014 Codex Mini", providerID: "openai" },
+    ]);
+  });
+
+  it("returns [] for opencode when no sub-providers have models", async () => {
+    const client = createMockClient([{ id: "anthropic", name: "Anthropic" }]);
+
+    const result = await listProviderModels(client, "opencode");
+
+    expect(result).toEqual([]);
+  });
+
   it("handles response without data wrapper", async () => {
     const client = {
-      provider: {
-        list: vi.fn().mockResolvedValue({
-          all: [{ id: "anthropic", models: { "claude-sonnet-4": { name: "Claude Sonnet 4" } } }],
+      config: {
+        providers: vi.fn().mockResolvedValue({
+          providers: [{ id: "anthropic", models: { "claude-sonnet-4": { name: "Claude Sonnet 4" } } }],
         }),
       },
     };

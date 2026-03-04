@@ -968,7 +968,7 @@ async function selectProviderAndModel(
 ): Promise<ModelSelection> {
   const providerOptions: ConfigOption[] = providers.map((p) => ({
     value: { providerID: p.id, modelID: "default" },
-    label: p.name,
+    label: p.id === "opencode" ? "OpenCode" : p.name,
     description: `(${p.authMethod})`,
   }));
 
@@ -997,7 +997,7 @@ async function selectProviderAndModel(
       description: "(let provider decide)",
     },
     ...availableModels.map((m) => ({
-      value: { providerID: providerSelection.providerID, modelID: m.id },
+      value: { providerID: m.providerID ?? providerSelection.providerID, modelID: m.id },
       label: m.name,
     })),
   ];
