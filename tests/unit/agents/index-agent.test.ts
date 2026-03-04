@@ -470,7 +470,7 @@ describe("IndexAgent.run", () => {
     expect(provider.prompt).toHaveBeenCalledTimes(1);
   });
 
-  it("should send a prompt to the session with agent: hem-arch", async () => {
+  it("should send a prompt to the session with agent: hem-index", async () => {
     const params = makeParams();
     const provider = makeProvider();
 
@@ -480,7 +480,7 @@ describe("IndexAgent.run", () => {
     const [sessionId, text, options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(sessionId).toBe("session-456");
     expect(text).toContain("My Project");
-    expect(options?.agent).toBe("hem-arch");
+    expect(options?.agent).toBe("hem-index");
   });
 
   it("should resolve successfully (void) with a text response", async () => {

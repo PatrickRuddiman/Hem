@@ -11,6 +11,22 @@ function makeConfig(overrides?: Partial<ProviderConfig>): ProviderConfig {
   };
 }
 
+function makeMockCopilotClientForUnit() {
+  const mockSession = {
+    sessionId: "unit-session-1",
+    send: vi.fn().mockResolvedValue(""),
+    abort: vi.fn().mockResolvedValue(undefined),
+    destroy: vi.fn().mockResolvedValue(undefined),
+    getMessages: vi.fn().mockResolvedValue([]),
+    on: vi.fn().mockReturnValue(() => {}),
+  };
+  return {
+    createSession: vi.fn().mockResolvedValue(mockSession),
+    deleteSession: vi.fn().mockResolvedValue(undefined),
+    on: vi.fn().mockReturnValue(() => {}),
+  };
+}
+
 function makeMockFactory(overrides?: {
   client?: unknown;
   stop?: ReturnType<typeof vi.fn>;
@@ -20,23 +36,7 @@ function makeMockFactory(overrides?: {
     return vi.fn().mockRejectedValue(overrides.shouldThrow) as unknown as CreateCopilotClientFn;
   }
 
-  const mockClient = overrides?.client ?? {
-    session: {
-      create: vi.fn(),
-      promptAsync: vi.fn(),
-      status: vi.fn().mockResolvedValue({ data: {} }),
-      messages: vi.fn(),
-      abort: vi.fn(),
-      delete: vi.fn(),
-    },
-    event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () {
-          /* empty */
-        })(),
-      }),
-    },
-  };
+  const mockClient = overrides?.client ?? makeMockCopilotClientForUnit();
 
   const stopFn = overrides?.stop ?? vi.fn().mockResolvedValue(undefined);
 
@@ -188,6 +188,56 @@ describe("CopilotProvider", () => {
       await provider.initialize();
       const sessionId = await provider.createSession();
       expect(sessionId).toBe("copilot-session-1");
+    });
+  });
+
+  describe("verbose logging", () => {
+    it("calls verbose with client start message during initialize", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const verboseFn = vi.fn();
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig({ verbose: verboseFn }), factory);
+      await provider.initialize();
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Starting client"));
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Client started"));
+    });
+
+    it("calls verbose with session created message during createSession", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const verboseFn = vi.fn();
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig({ verbose: verboseFn }), factory);
+      await provider.initialize();
+      await provider.createSession();
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Session created"));
+    });
+
+    it("calls verbose with client stopped message during cleanup", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const verboseFn = vi.fn();
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig({ verbose: verboseFn }), factory);
+      await provider.initialize();
+      await provider.cleanup();
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Client stopped"));
+    });
+
+    it("does not call verbose when no verbose function is provided", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig(), factory);
+      // Should not throw even without verbose configured
+      await expect(provider.initialize()).resolves.toBeUndefined();
+    });
+  });
+
+  describe("model format", () => {
+    it("returns undefined for model before any session is created", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      expect(provider.model).toBeUndefined();
     });
   });
 

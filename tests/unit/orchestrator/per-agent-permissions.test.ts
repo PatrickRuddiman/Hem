@@ -48,16 +48,16 @@ describe("orchestrator", () => {
       expect(typeof config.agent).toBe("object");
     });
 
-    it("configures exactly 6 agent profiles", async () => {
+    it("configures exactly 7 agent profiles", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const agentNames = Object.keys(config.agent);
-      expect(agentNames).toHaveLength(6);
+      expect(agentNames).toHaveLength(7);
     });
 
-    it("configures the correct 6 agent names", async () => {
+    it("configures the correct 7 agent names", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
@@ -68,6 +68,7 @@ describe("orchestrator", () => {
         "hem-doc",
         "hem-explore",
         "hem-group",
+        "hem-index",
         "hem-org",
         "hem-xref",
       ]);
@@ -318,6 +319,7 @@ describe("orchestrator", () => {
         "hem-arch",
         "hem-doc",
         "hem-explore",
+        "hem-index",
         "hem-org",
         "hem-xref",
       ]);
