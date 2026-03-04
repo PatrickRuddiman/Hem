@@ -38,7 +38,7 @@ TypeScript 5.x, compiled to ESM, targeting Node.js 20+: Follow standard conventi
 ## Key Design Decisions
 
 - OpenCode is bundled as an npm dependency — users do NOT need to install it globally
-- Free models are fetched dynamically from the OpenCode Zen catalog, never hardcoded
+- Free models are fetched dynamically from the OpenCode catalog, never hardcoded
 - Auth is handled end-to-end by Hem (first-run prompt, OAuth, API keys, free models)
 - All writes confined to destination directory via OpenCode permission system
 - User preferences persisted in `~/.config/hem/preferences.json`

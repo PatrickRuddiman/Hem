@@ -84,39 +84,13 @@ export type { ProgressState };
  */
 export function makeExplorationFindings(
   groupId: string,
-  overrides?: Partial<ExplorationFindings>,
+  overrides?: { text?: string },
 ): ExplorationFindings {
   return {
     groupId,
-    questions: [
-      {
-        question: `How does ${groupId} handle errors?`,
-        context: `Error handling pattern in ${groupId}`,
-        category: "operational",
-        suggestedSource: `${groupId}/error-handler.ts`,
-      },
-      {
-        question: `What is the data flow in ${groupId}?`,
-        context: `Data flow patterns in ${groupId}`,
-        category: "architectural",
-      },
-    ],
-    integrations: [
-      {
-        name: "Test Database",
-        type: "database",
-        sourceLocations: [`${groupId}/db.ts`],
-        operationalQuestions: [
-          "How do I connect?",
-          "How do I troubleshoot connection issues?",
-        ],
-      },
-    ],
-    complexitySignals: [],
-    crossGroupDependencies: [],
-    styleGuides: [],
-    summary: `The ${groupId} group handles core business logic.`,
-    ...overrides,
+    text:
+      overrides?.text ??
+      `The ${groupId} group handles core business logic.\n\nHow does ${groupId} handle errors? (Error handling pattern in ${groupId})\n\nWhat is the data flow in ${groupId}? (Data flow patterns in ${groupId})\n\nTest Database integration (${groupId}/db.ts)`,
   };
 }
 

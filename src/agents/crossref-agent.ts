@@ -16,11 +16,7 @@
  *   - The pipeline discovers the final file set by scanning disk afterward.
  */
 
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import { AuthExpiredError } from "../auth.js";
 import { BaseAgent } from "./base-agent.js";
 import { computeMaxConcurrency } from "../resources.js";
@@ -83,8 +79,8 @@ export interface XrefWorkerAssignment {
  * final file set by scanning disk afterward.
  */
 export class CrossRefAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -128,12 +124,7 @@ export class CrossRefAgent extends BaseAgent {
     }
 
     // 3. Send prompt — use hem-xref agent
-    await promptAndWait(
-      this.client,
-      sessionId,
-      [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hem-xref", tracker: this.tracker, label: "cross-references" },
-    );
+    await this.provider.prompt(sessionId, prompt, { agent: "hem-xref" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed`);
@@ -206,7 +197,7 @@ export class CrossRefAgent extends BaseAgent {
 
     const startSseRelay = async (): Promise<void> => {
       try {
-        const subscribeResult = await this.client.event.subscribe();
+        const subscribeResult = await this.provider.event.subscribe();
         sseStream = subscribeResult.stream as AsyncGenerator<unknown, void, unknown>;
       } catch (err: unknown) {
         if (verbose) {
@@ -340,7 +331,7 @@ export class CrossRefAgent extends BaseAgent {
                 if (relayTargets.length > 0) {
                   const relayPromises = relayTargets.map(async (target) => {
                     try {
-                      await this.client.session.promptAsync({
+                      await this.provider.session.promptAsync({
                         path: { id: target.id },
                         body: {
                           parts: [{ type: "text" as const, text: relayText }],
@@ -405,7 +396,7 @@ export class CrossRefAgent extends BaseAgent {
 
     try {
       // 4. Create arbiter session (long-lived coordinator) via CrossRefArbiterAgent
-      const arbiter = new CrossRefArbiterAgent(this.client, this.tracker);
+      const arbiter = new CrossRefArbiterAgent(this.provider);
       const { sessionId: aId } = await arbiter.run(
         {
           projectName,
@@ -443,17 +434,7 @@ export class CrossRefAgent extends BaseAgent {
         }
 
         // Send prompt and wait for completion
-        await promptAndWait(
-          this.client,
-          sessionId,
-          [{ type: "text" as const, text: prompt }],
-          {
-            verbose,
-            agent: "hem-xref",
-            tracker: this.tracker,
-            label: assignment.label,
-          },
-        );
+        await this.provider.prompt(sessionId, prompt, { agent: "hem-xref" });
 
         // ── Kill the worker session immediately ──────────────────
         // Worker is done — free resources.  Mark as completed first
@@ -531,12 +512,12 @@ export class CrossRefAgent extends BaseAgent {
     verbose?: (msg: string) => void,
   ): Promise<void> {
     try {
-      await this.client.session.abort({ path: { id: sessionId } });
+      await this.provider.session.abort({ path: { id: sessionId } });
     } catch {
       // Session may already be idle — abort failing is fine
     }
     try {
-      await this.client.session.delete({ path: { id: sessionId } });
+      await this.provider.session.delete({ path: { id: sessionId } });
       if (verbose) {
         verbose(`[xref-parallel] 🗑 Killed session ${label} (${sessionId.slice(0, 8)}…)`);
       }
@@ -600,17 +581,7 @@ export class CrossRefAgent extends BaseAgent {
     }
 
     try {
-      await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: prompt }],
-        {
-          verbose,
-          agent: "hem-xref",
-          tracker: this.tracker,
-          label: tag,
-        },
-      );
+      await this.provider.prompt(sessionId, prompt, { agent: "hem-xref" });
 
       if (verbose) {
         verbose(`[${tag}] Recall completed`);

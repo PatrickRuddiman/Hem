@@ -3,23 +3,8 @@ import {
   ArbiterAgent,
   type ArbiterPromptParams,
 } from "../../../src/agents/arbiter-agent.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: '{ "status": "complete" }' },
-    ] as MessagePart[]),
-  };
-});
 
 /*
  * Tests for src/agents/arbiter-agent.ts
@@ -27,7 +12,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  * Covers:
  *   - ArbiterAgent.buildPrompt: arbiter prompt construction
  *   - run(): session creation + initial promptAsync (fire-and-forget)
- *   - wrapUp(): final prompt via promptAndWait, non-fatal on failure
+ *   - wrapUp(): final prompt via provider.prompt, non-fatal on failure
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -49,25 +34,34 @@ function makeArbiterParams(overrides?: Partial<ArbiterPromptParams>): ArbiterPro
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  createError?: unknown;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
+  promptError?: unknown;
+  createSessionError?: unknown;
   promptAsyncError?: unknown;
   promptAsyncResult?: { data?: unknown; error?: unknown };
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-arbiter";
-
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-arbiter";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(
+          overrides.createSessionError instanceof Error
+            ? overrides.createSessionError
+            : new Error(String(overrides.createSessionError)),
+        )
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(overrides?.promptResult ?? '{ "status": "complete" }'),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: overrides?.promptAsyncError
         ? vi.fn().mockRejectedValue(
             overrides.promptAsyncError instanceof Error
@@ -77,15 +71,19 @@ function makeClient(overrides?: {
         : vi.fn().mockResolvedValue(
             overrides?.promptAsyncResult ?? { data: undefined },
           ),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
       subscribe: vi.fn().mockResolvedValue({
         stream: (async function* () { /* empty */ })(),
       }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────
@@ -330,25 +328,23 @@ describe("ArbiterAgent", () => {
   // ── run() ─────────────────────────────────────────────────────────────
 
   describe("run()", () => {
-    it("should create a session with title 'Hem: arbiter'", async () => {
+    it("should create a session", async () => {
       const params = makeArbiterParams();
-      const client = makeClient();
+      const provider = makeProvider();
 
-      await new ArbiterAgent(client, mockTracker).run(params);
+      await new ArbiterAgent(provider).run(params);
 
-      expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "Hem: arbiter" },
-      });
+      expect(provider.createSession).toHaveBeenCalled();
     });
 
     it("should send initial prompt via promptAsync with agent 'hem-org'", async () => {
       const params = makeArbiterParams();
-      const client = makeClient({ createResult: { data: { id: "session-abc" } } });
+      const provider = makeProvider({ sessionId: "session-abc" });
 
-      await new ArbiterAgent(client, mockTracker).run(params);
+      await new ArbiterAgent(provider).run(params);
 
-      expect(client.session.promptAsync).toHaveBeenCalledTimes(1);
-      const call = vi.mocked(client.session.promptAsync).mock.calls[0]!;
+      expect(provider.session.promptAsync).toHaveBeenCalledTimes(1);
+      const call = vi.mocked(provider.session.promptAsync).mock.calls[0]!;
       expect(call[0]?.path?.id).toBe("session-abc");
       expect(call[0]?.body?.agent).toBe("hem-org");
       // The prompt text should include the arbiter role
@@ -358,30 +354,30 @@ describe("ArbiterAgent", () => {
 
     it("should return the session ID", async () => {
       const params = makeArbiterParams();
-      const client = makeClient({ createResult: { data: { id: "session-xyz" } } });
+      const provider = makeProvider({ sessionId: "session-xyz" });
 
-      const result = await new ArbiterAgent(client, mockTracker).run(params);
+      const result = await new ArbiterAgent(provider).run(params);
 
       expect(result).toEqual({ sessionId: "session-xyz" });
     });
 
     it("should throw AuthExpiredError when promptAsync throws auth error", async () => {
       const params = makeArbiterParams();
-      const client = makeClient({
+      const provider = makeProvider({
         promptAsyncError: new AuthExpiredError("provider", "expired"),
       });
 
       await expect(
-        new ArbiterAgent(client, mockTracker).run(params),
+        new ArbiterAgent(provider).run(params),
       ).rejects.toThrow(AuthExpiredError);
     });
 
     it("should call verbose callback with progress messages", async () => {
       const params = makeArbiterParams();
-      const client = makeClient();
+      const provider = makeProvider();
       const verbose = vi.fn();
 
-      await new ArbiterAgent(client, mockTracker).run(params, verbose);
+      await new ArbiterAgent(provider).run(params, verbose);
 
       expect(verbose).toHaveBeenCalled();
       const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -394,37 +390,36 @@ describe("ArbiterAgent", () => {
   // ── wrapUp() ──────────────────────────────────────────────────────────
 
   describe("wrapUp()", () => {
-    it("should call promptAndWait with the arbiter session ID", async () => {
-      const client = makeClient();
+    it("should call provider.prompt with the arbiter session ID", async () => {
+      const provider = makeProvider();
 
-      await new ArbiterAgent(client, mockTracker).wrapUp("session-arbiter");
+      await new ArbiterAgent(provider).wrapUp("session-arbiter");
 
-      expect(promptAndWait).toHaveBeenCalledTimes(1);
-      const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
+      expect(provider.prompt).toHaveBeenCalledTimes(1);
+      const [sessionId, text, options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
       expect(sessionId).toBe("session-arbiter");
-      expect(parts[0].text).toContain("All workers have completed");
+      expect(text).toContain("All workers have completed");
       expect(options?.agent).toBe("hem-org");
-      expect(options?.label).toBe("arbiter-wrapup");
     });
 
-    it("should not throw when promptAndWait fails (non-fatal)", async () => {
-      const client = makeClient();
-      vi.mocked(promptAndWait).mockRejectedValueOnce(new Error("Arbiter timed out"));
+    it("should not throw when provider.prompt fails (non-fatal)", async () => {
+      const provider = makeProvider({
+        promptError: new Error("Arbiter timed out"),
+      });
 
       // Should NOT throw
       await expect(
-        new ArbiterAgent(client, mockTracker).wrapUp("session-arbiter"),
+        new ArbiterAgent(provider).wrapUp("session-arbiter"),
       ).resolves.toBeUndefined();
     });
 
     it("should call verbose callback on success", async () => {
-      const client = makeClient();
-      vi.mocked(promptAndWait).mockResolvedValueOnce([
-        { type: "text", text: '{ "status": "complete" }' },
-      ] as MessagePart[]);
+      const provider = makeProvider({
+        promptResult: '{ "status": "complete" }',
+      });
       const verbose = vi.fn();
 
-      await new ArbiterAgent(client, mockTracker).wrapUp("session-arbiter", verbose);
+      await new ArbiterAgent(provider).wrapUp("session-arbiter", verbose);
 
       const calls = verbose.mock.calls.map((c) => c[0] as string);
       expect(calls.some((c) => c.includes("all workers done"))).toBe(true);
@@ -432,11 +427,12 @@ describe("ArbiterAgent", () => {
     });
 
     it("should call verbose callback on failure", async () => {
-      const client = makeClient();
-      vi.mocked(promptAndWait).mockRejectedValueOnce(new Error("Network failure"));
+      const provider = makeProvider({
+        promptError: new Error("Network failure"),
+      });
       const verbose = vi.fn();
 
-      await new ArbiterAgent(client, mockTracker).wrapUp("session-arbiter", verbose);
+      await new ArbiterAgent(provider).wrapUp("session-arbiter", verbose);
 
       const calls = verbose.mock.calls.map((c) => c[0] as string);
       expect(calls.some((c) => c.includes("wrap-up failed"))).toBe(true);

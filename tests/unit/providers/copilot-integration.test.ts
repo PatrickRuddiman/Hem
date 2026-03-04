@@ -1,11 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { CopilotProvider } from "../../../src/providers/copilot.js";
-import { CopilotSessionAdapter } from "../../../src/providers/copilot-adapter.js";
-import type { CopilotSessionLike, CopilotClientLike } from "../../../src/providers/copilot-adapter.js";
+import type { CopilotSessionLike, CopilotClientLike, CreateCopilotClientFn } from "../../../src/providers/copilot.js";
 import type { ProviderConfig } from "../../../src/providers/types.js";
-import type { CreateCopilotClientFn } from "../../../src/providers/copilot.js";
-import { createSessionTracker } from "../../../src/session.js";
-import type { SessionTracker } from "../../../src/session.js";
 
 vi.mock("@github/copilot-sdk", () => ({
   CopilotClient: vi.fn(),
@@ -17,24 +13,20 @@ vi.mock("@github/copilot-sdk", () => ({
 
 interface MockCopilotSession extends CopilotSessionLike {
   _dispatchEvent: (event: { type: string; data?: Record<string, unknown>; [key: string]: unknown }) => void;
-}
-
-interface MockCopilotClient extends CopilotClientLike {
-  _dispatchLifecycleEvent: (event: { type: string; sessionId: string }) => void;
+  _capturedConfig?: Parameters<CopilotClientLike["createSession"]>[0];
 }
 
 // ── Helper Factories ────────────────────────────────────────────────────
 
 function makeMockCopilotSession(overrides?: {
   sessionId?: string;
-  sendResult?: string;
   messages?: Array<{ type: string; data?: { content?: string } }>;
 }): MockCopilotSession {
   const eventHandlers = new Map<string, Array<(...args: unknown[]) => void>>();
 
   return {
     sessionId: overrides?.sessionId ?? "copilot-session-1",
-    send: vi.fn().mockResolvedValue(overrides?.sendResult ?? "msg-1"),
+    send: vi.fn().mockResolvedValue("msg-1"),
     getMessages: vi.fn().mockResolvedValue(overrides?.messages ?? []),
     destroy: vi.fn().mockResolvedValue(undefined),
     abort: vi.fn().mockResolvedValue(undefined),
@@ -43,9 +35,7 @@ function makeMockCopilotSession(overrides?: {
         const handlers = eventHandlers.get(eventType) ?? [];
         handlers.push(handler);
         eventHandlers.set(eventType, handlers);
-        return () => {
-          /* unsubscribe */
-        };
+        return () => { /* unsubscribe */ };
       },
     ),
     _dispatchEvent: (event: { type: string; data?: Record<string, unknown>; [key: string]: unknown }) => {
@@ -57,30 +47,20 @@ function makeMockCopilotSession(overrides?: {
 
 function makeMockCopilotClient(overrides?: {
   sessions?: MockCopilotSession[];
-}): MockCopilotClient {
-  const lifecycleHandlers = new Map<string, Array<(...args: unknown[]) => void>>();
+  captureConfig?: (config: Parameters<CopilotClientLike["createSession"]>[0]) => void;
+}): CopilotClientLike {
   let sessionIndex = 0;
   const sessions = overrides?.sessions ?? [makeMockCopilotSession()];
 
   return {
-    createSession: vi.fn().mockImplementation(async () => {
+    createSession: vi.fn().mockImplementation(async (config?: Parameters<CopilotClientLike["createSession"]>[0]) => {
+      overrides?.captureConfig?.(config);
       const session = sessions[sessionIndex] ?? sessions[sessions.length - 1]!;
       sessionIndex++;
       return session;
     }),
     deleteSession: vi.fn().mockResolvedValue(undefined),
-    on: vi.fn().mockImplementation(
-      (eventType: string, handler: (...args: unknown[]) => void) => {
-        const handlers = lifecycleHandlers.get(eventType) ?? [];
-        handlers.push(handler);
-        lifecycleHandlers.set(eventType, handlers);
-        return () => {};
-      },
-    ),
-    _dispatchLifecycleEvent: (event: { type: string; sessionId: string }) => {
-      const handlers = lifecycleHandlers.get(event.type) ?? [];
-      for (const h of handlers) h(event);
-    },
+    on: vi.fn().mockReturnValue(() => {}),
   };
 }
 
@@ -99,17 +79,15 @@ describe("CopilotProvider integration", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.COPILOT_GITHUB_TOKEN = "ghp_integration_test";
   });
 
   afterEach(() => {
     process.env = { ...originalEnv };
-    vi.useRealTimers();
   });
 
   describe("full lifecycle", () => {
-    it("initialize -> getClient -> create session -> promptAsync -> poll status -> read messages -> shutdown", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_integration_test";
-
+    it("initialize -> createSession -> prompt -> cleanup", async () => {
       const mockSession = makeMockCopilotSession({
         sessionId: "integ-session-1",
         messages: [
@@ -117,11 +95,9 @@ describe("CopilotProvider integration", () => {
         ],
       });
       const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
-      const adapter = new CopilotSessionAdapter(mockClient, "gpt-4o");
-
       const stopFn = vi.fn().mockResolvedValue(undefined);
       const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
-        client: adapter,
+        client: mockClient,
         stop: stopFn,
       }) as unknown as CreateCopilotClientFn;
 
@@ -129,312 +105,491 @@ describe("CopilotProvider integration", () => {
 
       // Step 1: Initialize
       await provider.initialize();
+      expect(factory).toHaveBeenCalledOnce();
 
-      // Step 2: Get client
-      const client = provider.getClient();
-      expect(client).toBeDefined();
-      expect(client).toHaveProperty("session");
-      expect(client).toHaveProperty("event");
+      // Step 2: Create session
+      const sessionId = await provider.createSession();
+      expect(sessionId).toBe("integ-session-1");
 
-      // Step 3: Create session
-      const createResult = await client.session.create();
-      expect(createResult.data?.id).toBe("integ-session-1");
-
-      // Step 4: Send prompt
-      await client.session.promptAsync({
-        path: { id: "integ-session-1" },
-        body: { parts: [{ type: "text", text: "Generate docs for auth module" }] },
-      });
-
-      // Step 5: Verify status is busy
-      const statusResult = await client.session.status();
-      expect(statusResult.data?.["integ-session-1"]?.type).toBe("busy");
-
-      // Step 6: Simulate session completion
+      // Step 3: Prompt — dispatch session.idle after send() has registered the handler
+      const promptPromise = provider.prompt(sessionId, "Generate docs for auth module");
+      // Allow prompt()'s await send() to complete so the on("session.idle") handler is registered
+      await new Promise<void>((r) => setImmediate(r));
       mockSession._dispatchEvent({ type: "session.idle", data: {} });
+      const result = await promptPromise;
+      expect(result).toBe("Generated documentation content");
 
-      // Step 7: Verify status no longer contains the session
-      const doneStatus = await client.session.status();
-      expect(doneStatus.data?.["integ-session-1"]).toBeUndefined();
-
-      // Step 8: Wait for message store to populate (async getMessages() call)
-      await vi.waitFor(async () => {
-        const msgResult = await client.session.messages({ path: { id: "integ-session-1" } });
-        expect(msgResult.data).toEqual([
-          {
-            info: { role: "assistant" },
-            parts: [{ type: "text", text: "Generated documentation content" }],
-          },
-        ]);
-      });
-
-      // Step 9: Shutdown
-      await provider.shutdown();
+      // Step 4: Cleanup
+      await provider.cleanup();
       expect(stopFn).toHaveBeenCalledOnce();
+    });
 
-      // Step 10: Verify client throws after shutdown
-      expect(() => provider.getClient()).toThrow("CopilotProvider has not been initialized");
+    it("prompt returns null when no assistant message in session", async () => {
+      const mockSession = makeMockCopilotSession({
+        sessionId: "empty-session-1",
+        messages: [], // no assistant message
+      });
+      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      const sessionId = await provider.createSession();
+
+      const promptPromise = provider.prompt(sessionId, "Hello");
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle", data: {} });
+      const result = await promptPromise;
+      expect(result).toBeNull();
+
+      await provider.cleanup();
+    });
+
+    it("prompt rejects on session.error event", async () => {
+      const mockSession = makeMockCopilotSession({ sessionId: "error-session-1" });
+      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      const sessionId = await provider.createSession();
+
+      const promptPromise = provider.prompt(sessionId, "Hello");
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.error", data: { message: "API error" } });
+      await expect(promptPromise).rejects.toThrow("Copilot session error: API error");
+
+      await provider.cleanup();
+    });
+
+    it("createSession throws when not initialized", async () => {
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: makeMockCopilotClient(),
+        stop: vi.fn(),
+      }) as unknown as CreateCopilotClientFn;
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await expect(provider.createSession()).rejects.toThrow("CopilotProvider not initialized");
     });
   });
 
-  describe("SessionTracker resolution", () => {
-    it("resolves sessions when adapter marks them complete via status map removal", async () => {
-      vi.useFakeTimers();
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_tracker_test";
-
-      const mockSession = makeMockCopilotSession({
-        sessionId: "tracker-session-1",
-        messages: [
-          { type: "assistant.message", data: { content: "Tracker test content" } },
-        ],
-      });
-      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
-      const adapter = new CopilotSessionAdapter(mockClient, "gpt-4o");
-
-      const stopFn = vi.fn().mockResolvedValue(undefined);
-      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
-        client: adapter,
-        stop: stopFn,
-      }) as unknown as CreateCopilotClientFn;
-
-      const provider = new CopilotProvider(makeConfig(), factory);
-      await provider.initialize();
-
-      const client = provider.getClient();
-
-      // Create tracker directly with short poll interval for testing
-      const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
-
-      // Create session and prompt
-      await client.session.create();
-      await client.session.promptAsync({
-        path: { id: "tracker-session-1" },
-        body: { parts: [{ type: "text", text: "Generate docs" }] },
-      });
-
-      // Start tracking
-      const trackPromise = tracker.track("tracker-session-1", "integration-test");
-
-      // Advance timers to trigger a poll — session should be busy
-      await vi.advanceTimersByTimeAsync(10);
-
-      // Verify the track promise has NOT resolved yet
-      let resolved = false;
-      void trackPromise.then(() => { resolved = true; });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(resolved).toBe(false);
-
-      // Dispatch session.idle to trigger completion
-      mockSession._dispatchEvent({ type: "session.idle", data: {} });
-
-      // Advance timers to trigger another poll — session should now be gone from status map
-      await vi.advanceTimersByTimeAsync(10);
-
-      // Assert the track promise resolves to "done"
-      const result = await trackPromise;
-      expect(result).toBe("done");
-
-      tracker.stop();
-      await provider.shutdown();
-    });
-
-    it("tracks multiple sessions and resolves them independently", async () => {
-      vi.useFakeTimers();
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_multi_test";
-
-      const mockSession1 = makeMockCopilotSession({
-        sessionId: "multi-session-1",
-        messages: [
-          { type: "assistant.message", data: { content: "Content from session 1" } },
-        ],
-      });
-      const mockSession2 = makeMockCopilotSession({
-        sessionId: "multi-session-2",
-        messages: [
-          { type: "assistant.message", data: { content: "Content from session 2" } },
-        ],
-      });
+  describe("MCP server configuration", () => {
+    it("passes mcpServers config with hem-broadcast to createSession", async () => {
+      let capturedConfig: Parameters<CopilotClientLike["createSession"]>[0];
       const mockClient = makeMockCopilotClient({
-        sessions: [mockSession1, mockSession2],
+        captureConfig: (cfg) => { capturedConfig = cfg; },
       });
-      const adapter = new CopilotSessionAdapter(mockClient, "gpt-4o");
-
-      const stopFn = vi.fn().mockResolvedValue(undefined);
       const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
-        client: adapter,
-        stop: stopFn,
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      await provider.createSession();
+
+      expect(capturedConfig!.mcpServers).toHaveProperty("hem-broadcast");
+      expect(capturedConfig!.mcpServers!["hem-broadcast"]).toMatchObject({
+        type: "local",
+        command: "node",
+        tools: ["*"],
+      });
+      expect(capturedConfig!.mcpServers!["hem-broadcast"]!.args).toHaveLength(1);
+      expect(capturedConfig!.mcpServers!["hem-broadcast"]!.args![0]).toContain("broadcast-mcp.js");
+    });
+
+    it("passes workingDirectory matching destinationPath", async () => {
+      let capturedConfig: Parameters<CopilotClientLike["createSession"]>[0];
+      const mockClient = makeMockCopilotClient({
+        captureConfig: (cfg) => { capturedConfig = cfg; },
+      });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig({ destinationPath: "/my/docs" }), factory);
+      await provider.initialize();
+      await provider.createSession();
+
+      expect(capturedConfig!.workingDirectory).toBe("/my/docs");
+    });
+  });
+
+  describe("permission enforcement", () => {
+    async function makeProviderWithPermissionCapture() {
+      let capturedPermHandler: ((req: { kind: string; command?: string }, ctx: { sessionId: string }) => { kind: string }) | undefined;
+      const mockClient = makeMockCopilotClient({
+        captureConfig: (cfg) => {
+          capturedPermHandler = cfg?.onPermissionRequest as typeof capturedPermHandler;
+        },
+      });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      const sessionId = await provider.createSession();
+
+      return { provider, sessionId, getPermHandler: () => capturedPermHandler! };
+    }
+
+    it("allows write for hem-doc agent", async () => {
+      const { provider, sessionId, getPermHandler } = await makeProviderWithPermissionCapture();
+      const mockSession = (provider as any)._sessions.get(sessionId) as MockCopilotSession;
+
+      // Trigger agent context by prompting with agent name
+      const promptPromise = provider.prompt(sessionId, "write docs", { agent: "hem-doc" });
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle" });
+      await promptPromise;
+
+      const result = getPermHandler()({ kind: "write" }, { sessionId });
+      expect(result.kind).toBe("approved");
+    });
+
+    it("denies write for hem-explore agent", async () => {
+      const { provider, sessionId, getPermHandler } = await makeProviderWithPermissionCapture();
+      const mockSession = (provider as any)._sessions.get(sessionId) as MockCopilotSession;
+
+      const promptPromise = provider.prompt(sessionId, "explore", { agent: "hem-explore" });
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle" });
+      await promptPromise;
+
+      const result = getPermHandler()({ kind: "write" }, { sessionId });
+      expect(result.kind).toBe("denied-by-rules");
+    });
+
+    it("allows read-only shell commands for hem-explore", async () => {
+      const { provider, sessionId, getPermHandler } = await makeProviderWithPermissionCapture();
+      const mockSession = (provider as any)._sessions.get(sessionId) as MockCopilotSession;
+
+      const promptPromise = provider.prompt(sessionId, "explore", { agent: "hem-explore" });
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle" });
+      await promptPromise;
+
+      expect(getPermHandler()({ kind: "shell", command: "cat src/index.ts" }, { sessionId }).kind).toBe("approved");
+      expect(getPermHandler()({ kind: "shell", command: "grep pattern src/" }, { sessionId }).kind).toBe("approved");
+      expect(getPermHandler()({ kind: "shell", command: "rm -rf /tmp" }, { sessionId }).kind).toBe("denied-by-rules");
+    });
+
+    it("allows rm for hem-org agent (ORG_AGENT_BASH)", async () => {
+      const { provider, sessionId, getPermHandler } = await makeProviderWithPermissionCapture();
+      const mockSession = (provider as any)._sessions.get(sessionId) as MockCopilotSession;
+
+      const promptPromise = provider.prompt(sessionId, "organize", { agent: "hem-org" });
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle" });
+      await promptPromise;
+
+      expect(getPermHandler()({ kind: "shell", command: "rm old-file.md" }, { sessionId }).kind).toBe("approved");
+      expect(getPermHandler()({ kind: "shell", command: "cat file.ts" }, { sessionId }).kind).toBe("approved");
+    });
+
+    it("denies url (webfetch) for hem-group agent", async () => {
+      const { provider, sessionId, getPermHandler } = await makeProviderWithPermissionCapture();
+      const mockSession = (provider as any)._sessions.get(sessionId) as MockCopilotSession;
+
+      const promptPromise = provider.prompt(sessionId, "group", { agent: "hem-group" });
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle" });
+      await promptPromise;
+
+      expect(getPermHandler()({ kind: "url" }, { sessionId }).kind).toBe("denied-by-rules");
+    });
+
+    it("always allows mcp requests regardless of agent", async () => {
+      const { provider, sessionId, getPermHandler } = await makeProviderWithPermissionCapture();
+      const mockSession = (provider as any)._sessions.get(sessionId) as MockCopilotSession;
+
+      const promptPromise = provider.prompt(sessionId, "explore", { agent: "hem-explore" });
+      await new Promise<void>((r) => setImmediate(r));
+      mockSession._dispatchEvent({ type: "session.idle" });
+      await promptPromise;
+
+      expect(getPermHandler()({ kind: "mcp" }, { sessionId }).kind).toBe("approved");
+    });
+
+    it("defaults to approve-all before agent name is set", async () => {
+      const { getPermHandler } = await makeProviderWithPermissionCapture();
+      // No prompt called yet, so agentContext.name is undefined
+      expect(getPermHandler()({ kind: "write" }, { sessionId: "any" }).kind).toBe("approved");
+    });
+  });
+
+  describe("broadcast interception (onPreToolUse)", () => {
+    it("emits message.part.updated when broadcast tool is invoked (Copilot CLI plain name)", async () => {
+      let capturedHooks: Parameters<CopilotClientLike["createSession"]>[0];
+      const mockSession = makeMockCopilotSession({ sessionId: "broadcast-session-1" });
+      const mockClient = makeMockCopilotClient({
+        sessions: [mockSession],
+        captureConfig: (cfg) => { capturedHooks = cfg; },
+      });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      const sessionId = await provider.createSession();
+
+      // Subscribe to SSE events
+      const { stream } = await provider.event.subscribe();
+      const receivedEvents: { type: string; properties: Record<string, unknown> }[] = [];
+      const streamDone = (async () => {
+        for await (const event of stream) {
+          receivedEvents.push(event as { type: string; properties: Record<string, unknown> });
+          if (receivedEvents.length >= 1) break;
+        }
+      })();
+
+      // Simulate the onPreToolUse hook being called with the broadcast tool.
+      // The Copilot CLI passes plain MCP tool names (e.g. "broadcast"), not
+      // the "{server}_{tool}" format (e.g. "hem-broadcast_broadcast") used by OpenCode.
+      const hook = capturedHooks!.hooks!.onPreToolUse!;
+      await hook(
+        { toolName: "broadcast", toolArgs: { message: "Hello workers!" } },
+        { sessionId },
+      );
+
+      await streamDone;
+
+      expect(receivedEvents).toHaveLength(1);
+      expect(receivedEvents[0]!.type).toBe("message.part.updated");
+      const part = (receivedEvents[0]!.properties.part as Record<string, unknown>);
+      expect(part.type).toBe("tool");
+      expect(part.sessionID).toBe("broadcast-session-1");
+      expect(part.tool).toBe("hem-broadcast_broadcast");
+      expect((part.state as Record<string, unknown>).status).toBe("running");
+      expect(((part.state as Record<string, unknown>).input as Record<string, unknown>).message).toBe("Hello workers!");
+
+      await provider.cleanup();
+    });
+
+    it("does not emit for non-broadcast tools", async () => {
+      let capturedHooks: Parameters<CopilotClientLike["createSession"]>[0];
+      const mockClient = makeMockCopilotClient({
+        captureConfig: (cfg) => { capturedHooks = cfg; },
+      });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      const sessionId = await provider.createSession();
+
+      const { stream } = await provider.event.subscribe();
+      const receivedEvents: unknown[] = [];
+      const collectPromise = (async () => {
+        for await (const event of stream) {
+          receivedEvents.push(event);
+        }
+      })();
+
+      // Invoke a non-broadcast tool
+      const hook = capturedHooks!.hooks!.onPreToolUse!;
+      await hook(
+        { toolName: "bash", toolArgs: { command: "ls" } },
+        { sessionId },
+      );
+
+      await provider.cleanup();
+      await collectPromise;
+
+      expect(receivedEvents).toHaveLength(0);
+    });
+  });
+
+  describe("SSE event stream", () => {
+    it("emits session.idle event when session fires idle", async () => {
+      const mockSession = makeMockCopilotSession({ sessionId: "idle-session-1" });
+      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      await provider.createSession();
+
+      const { stream } = await provider.event.subscribe();
+      const receivedEvents: { type: string; properties: Record<string, unknown> }[] = [];
+      const streamDone = (async () => {
+        for await (const event of stream) {
+          receivedEvents.push(event as { type: string; properties: Record<string, unknown> });
+          if (receivedEvents.length >= 1) break;
+        }
+      })();
+
+      // Fire session.idle on the Copilot session
+      mockSession._dispatchEvent({ type: "session.idle" });
+
+      await streamDone;
+
+      expect(receivedEvents[0]!.type).toBe("session.idle");
+      expect(receivedEvents[0]!.properties.sessionID).toBe("idle-session-1");
+
+      await provider.cleanup();
+    });
+
+    it("emits session.error event when session fires error", async () => {
+      const mockSession = makeMockCopilotSession({ sessionId: "err-session-1" });
+      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
+
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      await provider.createSession();
+
+      const { stream } = await provider.event.subscribe();
+      const receivedEvents: { type: string; properties: Record<string, unknown> }[] = [];
+      const streamDone = (async () => {
+        for await (const event of stream) {
+          receivedEvents.push(event as { type: string; properties: Record<string, unknown> });
+          if (receivedEvents.length >= 1) break;
+        }
+      })();
+
+      mockSession._dispatchEvent({ type: "session.error", data: { message: "provider error" } });
+
+      await streamDone;
+
+      expect(receivedEvents[0]!.type).toBe("session.error");
+      expect(receivedEvents[0]!.properties.sessionID).toBe("err-session-1");
+
+      await provider.cleanup();
+    });
+
+    it("SSE generator terminates cleanly after cleanup()", async () => {
+      const mockClient = makeMockCopilotClient();
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
       }) as unknown as CreateCopilotClientFn;
 
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
 
-      const client = provider.getClient();
-      const tracker = createSessionTracker(client, { pollIntervalMs: 10 });
+      const { stream } = await provider.event.subscribe();
+      let generatorDone = false;
 
-      // Create and prompt both sessions
-      await client.session.create();
-      await client.session.create();
-      await client.session.promptAsync({
-        path: { id: "multi-session-1" },
-        body: { parts: [{ type: "text", text: "Docs for module A" }] },
-      });
-      await client.session.promptAsync({
-        path: { id: "multi-session-2" },
-        body: { parts: [{ type: "text", text: "Docs for module B" }] },
-      });
+      const consumePromise = (async () => {
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars
+        for await (const _ of stream) { /* drain */ }
+        generatorDone = true;
+      })();
 
-      // Track both sessions
-      const track1 = tracker.track("multi-session-1", "session-1");
-      const track2 = tracker.track("multi-session-2", "session-2");
+      // Generator should be blocked waiting — not done yet
+      await new Promise<void>((r) => setImmediate(r));
+      expect(generatorDone).toBe(false);
 
-      // Advance timers — both should be busy
-      await vi.advanceTimersByTimeAsync(10);
+      // cleanup() should terminate the generator
+      await provider.cleanup();
+      await consumePromise;
+      expect(generatorDone).toBe(true);
+    });
+  });
 
-      let resolved1 = false;
-      let resolved2 = false;
-      void track1.then(() => { resolved1 = true; });
-      void track2.then(() => { resolved2 = true; });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(resolved1).toBe(false);
-      expect(resolved2).toBe(false);
+  describe("model format", () => {
+    it("returns github-copilot/{modelId} format after model is detected", async () => {
+      const mockSession = makeMockCopilotSession({ sessionId: "model-session-1" });
+      // Simulate rpc.model.getCurrent() returning a modelId
+      (mockSession as any).rpc = {
+        model: {
+          getCurrent: vi.fn().mockResolvedValue({ modelId: "gpt-4o-detected" }),
+        },
+      };
+      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
 
-      // Dispatch session.idle on only the FIRST mock session
-      mockSession1._dispatchEvent({ type: "session.idle", data: {} });
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      await provider.createSession();
 
-      // Advance timers — first should resolve, second should not
-      await vi.advanceTimersByTimeAsync(10);
-      const result1 = await track1;
-      expect(result1).toBe("done");
+      // Allow model detection microtask to complete
+      await new Promise<void>((r) => setImmediate(r));
 
-      // Second should still be pending
-      await vi.advanceTimersByTimeAsync(0);
-      expect(resolved2).toBe(false);
+      expect(provider.model).toBe("github-copilot/gpt-4o-detected");
 
-      // Dispatch session.idle on the second mock session
-      mockSession2._dispatchEvent({ type: "session.idle", data: {} });
-
-      // Advance timers — second should resolve
-      await vi.advanceTimersByTimeAsync(10);
-      const result2 = await track2;
-      expect(result2).toBe("done");
-
-      tracker.stop();
-      await provider.shutdown();
+      await provider.cleanup();
     });
 
-    it("verifies the adapter-tracker contract: tracker resolves via status map removal", async () => {
-      vi.useFakeTimers();
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_contract_test";
+    it("returns undefined model when rpc is not available", async () => {
+      const mockClient = makeMockCopilotClient();
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: mockClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
 
-      const mockSession = makeMockCopilotSession({
-        sessionId: "contract-session-1",
-        messages: [
-          { type: "assistant.message", data: { content: "Contract test content" } },
-        ],
-      });
-      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
-      const adapter = new CopilotSessionAdapter(mockClient, "gpt-4o");
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      await provider.createSession();
 
-      // Create tracker directly on the adapter
-      const tracker = createSessionTracker(adapter, { pollIntervalMs: 10 });
+      await new Promise<void>((r) => setImmediate(r));
 
-      // Create session, prompt it, track it
-      await adapter.session.create();
-      await adapter.session.promptAsync({
-        path: { id: "contract-session-1" },
-        body: { parts: [{ type: "text", text: "Contract test prompt" }] },
-      });
+      expect(provider.model).toBeUndefined();
 
-      const trackPromise = tracker.track("contract-session-1", "contract-test");
-
-      // Poll once — session is "busy" in status map, tracker should NOT resolve
-      await vi.advanceTimersByTimeAsync(10);
-
-      let resolved = false;
-      void trackPromise.then(() => { resolved = true; });
-      await vi.advanceTimersByTimeAsync(0);
-      expect(resolved).toBe(false);
-
-      // Dispatch session.idle event — adapter removes from status map
-      mockSession._dispatchEvent({ type: "session.idle", data: {} });
-
-      // Poll again — tracker should resolve "done"
-      await vi.advanceTimersByTimeAsync(10);
-
-      const result = await trackPromise;
-      expect(result).toBe("done");
-
-      tracker.stop();
+      await provider.cleanup();
     });
   });
 
   describe("shutdown and cleanup", () => {
-    it("shutdown after initialize cleans up properly", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_shutdown_test";
-
-      const mockSession = makeMockCopilotSession({ sessionId: "shutdown-session-1" });
-      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
-      const adapter = new CopilotSessionAdapter(mockClient, "gpt-4o");
-
+    it("cleanup after initialize calls stop()", async () => {
       const stopFn = vi.fn().mockResolvedValue(undefined);
       const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
-        client: adapter,
+        client: makeMockCopilotClient(),
         stop: stopFn,
       }) as unknown as CreateCopilotClientFn;
 
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
-
-      const client = provider.getClient();
-      await client.session.create();
-      await client.session.promptAsync({
-        path: { id: "shutdown-session-1" },
-        body: { parts: [{ type: "text", text: "Some prompt" }] },
-      });
-
-      // Shutdown
-      await provider.shutdown();
-
-      // Verify stop function was called
+      await provider.cleanup();
       expect(stopFn).toHaveBeenCalledOnce();
+    });
 
-      // Verify getClient throws after shutdown
-      expect(() => provider.getClient()).toThrow("CopilotProvider has not been initialized");
+    it("createSession throws after cleanup", async () => {
+      const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
+        client: makeMockCopilotClient(),
+        stop: vi.fn().mockResolvedValue(undefined),
+      }) as unknown as CreateCopilotClientFn;
 
-      // Verify createTracker throws after shutdown
-      expect(() => provider.createTracker()).toThrow("CopilotProvider has not been initialized");
+      const provider = new CopilotProvider(makeConfig(), factory);
+      await provider.initialize();
+      await provider.cleanup();
+      await expect(provider.createSession()).rejects.toThrow("CopilotProvider not initialized");
     });
   });
 
   describe("idempotency", () => {
     it("double initialize is a no-op — factory called only once", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_idempotent_test";
-
-      const mockSession = makeMockCopilotSession({ sessionId: "idempotent-session-1" });
-      const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
-      const adapter = new CopilotSessionAdapter(mockClient, "gpt-4o");
-
-      const stopFn = vi.fn().mockResolvedValue(undefined);
       const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
-        client: adapter,
-        stop: stopFn,
+        client: makeMockCopilotClient(),
+        stop: vi.fn().mockResolvedValue(undefined),
       }) as unknown as CreateCopilotClientFn;
 
       const provider = new CopilotProvider(makeConfig(), factory);
-
-      // Initialize twice
       await provider.initialize();
       await provider.initialize();
-
-      // Assert factory was called only once
       expect(factory).toHaveBeenCalledOnce();
-
-      // Verify client is the same object on both getClient() calls
-      const client1 = provider.getClient();
-      const client2 = provider.getClient();
-      expect(client1).toBe(client2);
-
-      await provider.shutdown();
     });
   });
 });

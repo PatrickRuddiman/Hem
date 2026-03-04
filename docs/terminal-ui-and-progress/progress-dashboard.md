@@ -160,7 +160,7 @@ First-run 4-option interactive select menu. Navigated with arrow keys + Enter.
 |---|---|---|
 | Log in with a provider | `"oauth"` | Opens browser for OAuth flow |
 | Enter an API key | `"api-key"` | Manual API key entry |
-| Use free models | `"free"` | Select from OpenCode Zen catalog |
+| Use free models | `"free"` | Select from OpenCode catalog |
 | Exit | `"exit"` | Defer setup to later |
 
 #### ApiKeyInput
@@ -195,7 +195,7 @@ message.
 
 #### FreeModelPicker
 
-Displays available free models from the OpenCode Zen catalog with data retention
+Displays available free models from the OpenCode catalog with data retention
 annotations. See [Shared Type Definitions -- FreeModelInfo](./shared-types.md#auth-types) for the underlying type. See also [Shared Type Definitions -- CLIOptions](./shared-types.md#clioptions) for the `--verbose` flag that controls log mode.
 
 **Data retention classifications** (`src/progress.tsx:362-378`): Each free model

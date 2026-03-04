@@ -7,21 +7,8 @@ import {
   type CrossRefPromptParams,
   type CrossRefWorkerPromptParams,
 } from "../../../src/agents/crossref-agent.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([] as MessagePart[]),
-  };
-});
 
 // Mock computeMaxConcurrency to return a deterministic high value
 // so tests don't depend on host machine resources (memory/CPU).
@@ -41,8 +28,8 @@ vi.mock("../../../src/resources.js", async (importOriginal) => {
  *   - CrossRefAgent.buildPrompt: single-agent prompt construction
  *   - CrossRefAgent.buildWorkerPrompt: parallel worker prompt construction
  *   - run(): dispatch logic (single vs parallel)
- *   - runSingle(): single-agent path with mock client
- *   - runParallel(): parallel worker path with arbiter + mock client
+ *   - runSingle(): single-agent path with mock provider
+ *   - runParallel(): parallel worker path with arbiter + mock provider
  *   - Exported constants
  */
 
@@ -60,43 +47,33 @@ function makeParams(overrides?: Partial<CrossRefPromptParams>): CrossRefPromptPa
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
   promptError?: unknown;
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-123";
-
-  // Configure the promptAndWait mock for this test's response
-  if (overrides?.promptError) {
-    vi.mocked(promptAndWait).mockRejectedValue(
-      overrides.promptError instanceof Error
-        ? overrides.promptError
-        : new Error(String(overrides.promptError)),
-    );
-  } else if (overrides?.responseParts) {
-    vi.mocked(promptAndWait).mockResolvedValue(
-      overrides.responseParts as MessagePart[],
-    );
-  } else {
-    vi.mocked(promptAndWait).mockResolvedValue([]);
-  }
-
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-123";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(
+          overrides.createSessionError instanceof Error
+            ? overrides.createSessionError
+            : new Error(String(overrides.createSessionError)),
+        )
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(overrides?.promptResult ?? null),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
       abort: vi.fn().mockResolvedValue({ data: true }),
       delete: vi.fn().mockResolvedValue({ data: true }),
     },
@@ -105,7 +82,11 @@ function makeClient(overrides?: {
         stream: (async function* () { /* empty */ })(),
       }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── Top-level beforeEach ────────────────────────────────────────────────
@@ -476,9 +457,9 @@ describe("CrossRefAgent", () => {
     it("should call runSingle when allDocFiles.length <= XREF_PARALLEL_THRESHOLD (8)", async () => {
       const files = Array.from({ length: XREF_PARALLEL_THRESHOLD }, (_, i) => `dir${i}/file.md`);
       const params = makeParams({ allDocFiles: files });
-      const client = makeClient();
+      const provider = makeProvider();
 
-      const agent = new CrossRefAgent(client, mockTracker);
+      const agent = new CrossRefAgent(provider);
       const runSingleSpy = vi.spyOn(agent, "runSingle" as any);
       const runParallelSpy = vi.spyOn(agent, "runParallel" as any);
 
@@ -499,23 +480,17 @@ describe("CrossRefAgent", () => {
 
       const createMock = vi.fn();
       for (const id of sessionIds) {
-        createMock.mockResolvedValueOnce({ data: { id } });
+        createMock.mockResolvedValueOnce(id);
       }
 
-      const mock = vi.mocked(promptAndWait);
-      // Worker promptAndWait calls
-      for (let i = 0; i < numWorkers; i++) {
-        mock.mockResolvedValueOnce([]);
-      }
-      // Arbiter wrap-up promptAndWait call
-      mock.mockResolvedValueOnce([]);
-
-      const client: SessionClient = {
+      const provider: Provider = {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: vi.fn().mockResolvedValue(null),
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
@@ -524,9 +499,13 @@ describe("CrossRefAgent", () => {
             stream: (async function* () { /* empty */ })(),
           }),
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
 
-      const agent = new CrossRefAgent(client, mockTracker);
+      const agent = new CrossRefAgent(provider);
       const runSingleSpy = vi.spyOn(agent, "runSingle" as any);
       const runParallelSpy = vi.spyOn(agent, "runParallel" as any);
 
@@ -539,9 +518,9 @@ describe("CrossRefAgent", () => {
     it("should use runSingle for exactly 8 files (boundary)", async () => {
       const files = Array.from({ length: 8 }, (_, i) => `dir${i}/file.md`);
       const params = makeParams({ allDocFiles: files });
-      const client = makeClient();
+      const provider = makeProvider();
 
-      const agent = new CrossRefAgent(client, mockTracker);
+      const agent = new CrossRefAgent(provider);
       const runSingleSpy = vi.spyOn(agent, "runSingle" as any);
 
       await agent.run(params);
@@ -557,23 +536,17 @@ describe("CrossRefAgent", () => {
       const totalSessions = numWorkers + 1; // workers + arbiter
       const createMock = vi.fn();
       for (let i = 0; i < totalSessions; i++) {
-        createMock.mockResolvedValueOnce({ data: { id: `session-${i}` } });
+        createMock.mockResolvedValueOnce(`session-${i}`);
       }
 
-      const mock = vi.mocked(promptAndWait);
-      // Worker promptAndWait calls
-      for (let i = 0; i < numWorkers; i++) {
-        mock.mockResolvedValueOnce([]);
-      }
-      // Arbiter wrap-up
-      mock.mockResolvedValueOnce([]);
-
-      const client: SessionClient = {
+      const provider: Provider = {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: vi.fn().mockResolvedValue(null),
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
@@ -582,9 +555,13 @@ describe("CrossRefAgent", () => {
             stream: (async function* () { /* empty */ })(),
           }),
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
 
-      const agent = new CrossRefAgent(client, mockTracker);
+      const agent = new CrossRefAgent(provider);
       const runParallelSpy = vi.spyOn(agent, "runParallel" as any);
 
       await agent.run(params);
@@ -596,45 +573,44 @@ describe("CrossRefAgent", () => {
   // ── runSingle() ───────────────────────────────────────────────────────
 
   describe("runSingle()", () => {
-    it("should create a session with title 'Hem: cross-references'", async () => {
+    it("should create a session and send a prompt", async () => {
       const params = makeParams();
-      const client = makeClient();
+      const provider = makeProvider();
 
-      await new CrossRefAgent(client, mockTracker).runSingle(params);
+      await new CrossRefAgent(provider).runSingle(params);
 
-      expect(client.session.create).toHaveBeenCalledWith({
-        body: { title: "Hem: cross-references" },
-      });
+      expect(provider.createSession).toHaveBeenCalled();
+      expect(provider.prompt).toHaveBeenCalledTimes(1);
     });
 
-    it("should call promptAndWait with buildPrompt output and agent 'hem-xref'", async () => {
+    it("should call provider.prompt with buildPrompt output and agent 'hem-xref'", async () => {
       const params = makeParams();
-      const client = makeClient();
+      const provider = makeProvider();
 
-      await new CrossRefAgent(client, mockTracker).runSingle(params);
+      await new CrossRefAgent(provider).runSingle(params);
 
-      expect(promptAndWait).toHaveBeenCalledTimes(1);
-      const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
+      expect(provider.prompt).toHaveBeenCalledTimes(1);
+      const [sessionId, text, options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
       expect(sessionId).toBe("session-123");
-      expect(parts[0].text).toContain("My Project");
+      expect(text).toContain("My Project");
       expect(options?.agent).toBe("hem-xref");
     });
 
     it("should return void", async () => {
       const params = makeParams();
-      const client = makeClient();
+      const provider = makeProvider();
 
-      const result = await new CrossRefAgent(client, mockTracker).runSingle(params);
+      const result = await new CrossRefAgent(provider).runSingle(params);
 
       expect(result).toBeUndefined();
     });
 
     it("should call verbose callback with progress messages", async () => {
       const params = makeParams();
-      const client = makeClient();
+      const provider = makeProvider();
       const verbose = vi.fn();
 
-      await new CrossRefAgent(client, mockTracker).runSingle(params, verbose);
+      await new CrossRefAgent(provider).runSingle(params, verbose);
 
       expect(verbose).toHaveBeenCalled();
       const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -661,45 +637,47 @@ describe("CrossRefAgent", () => {
     }
 
     /**
-     * Build a SessionClient for runParallel tests.
+     * Build a Provider for runParallel tests.
      *
      * runParallel creates: 1 arbiter session + N worker sessions.
-     * session.create is called (numWorkers + 1) times.
-     * promptAndWait is called: numWorkers times (workers) + 1 time (arbiter wrap-up).
-     * session.promptAsync is called once (arbiter initial prompt, fire-and-forget).
+     * createSession() is called (numWorkers + 1) times.
+     * provider.prompt() is called: numWorkers times (workers) + 1 time (arbiter wrap-up).
+     * provider.session.promptAsync() is called once (arbiter initial prompt, fire-and-forget).
      */
-    function buildParallelClient(opts: {
+    function buildParallelProvider(opts: {
       numWorkers: number;
-      workerResponses?: Array<Array<{ type: string; text?: string }>>;
-    }): SessionClient {
+      workerResponses?: Array<string | null>;
+    }): Provider {
       const createMock = vi.fn();
       // First create call: arbiter session
-      createMock.mockResolvedValueOnce({ data: { id: "session-arbiter" } });
+      createMock.mockResolvedValueOnce("session-arbiter");
       // Remaining create calls: worker sessions
       for (let i = 0; i < opts.numWorkers; i++) {
-        createMock.mockResolvedValueOnce({ data: { id: `session-w${i + 1}` } });
+        createMock.mockResolvedValueOnce(`session-w${i + 1}`);
       }
 
-      const mock = vi.mocked(promptAndWait);
-      // Worker promptAndWait calls (run concurrently, but mock is consumed in order)
+      const promptMock = vi.fn();
+      // Worker prompt calls (run concurrently, but mock is consumed in order)
       if (opts.workerResponses) {
-        for (const parts of opts.workerResponses) {
-          mock.mockResolvedValueOnce(parts as MessagePart[]);
+        for (const response of opts.workerResponses) {
+          promptMock.mockResolvedValueOnce(response);
         }
       } else {
         for (let i = 0; i < opts.numWorkers; i++) {
-          mock.mockResolvedValueOnce([]);
+          promptMock.mockResolvedValueOnce(null);
         }
       }
-      // Arbiter wrap-up promptAndWait call
-      mock.mockResolvedValueOnce([]);
+      // Arbiter wrap-up prompt call
+      promptMock.mockResolvedValueOnce(null);
 
       return {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: promptMock,
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
@@ -708,7 +686,11 @@ describe("CrossRefAgent", () => {
             stream: (async function* () { /* empty */ })(),
           }),
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
     }
 
     it("should create N+1 sessions (1 arbiter + N workers)", async () => {
@@ -716,37 +698,41 @@ describe("CrossRefAgent", () => {
       const params = makeParams({ allDocFiles: files });
       // 6 files, maxWorkers=4 → min(4, 6)=4 workers + 1 arbiter = 5 sessions
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
 
-      await new CrossRefAgent(client, mockTracker).runParallel(params);
+      await new CrossRefAgent(provider).runParallel(params);
 
-      expect(client.session.create).toHaveBeenCalledTimes(numWorkers + 1);
+      expect(provider.createSession).toHaveBeenCalledTimes(numWorkers + 1);
     });
 
     it("should create the arbiter session first", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
 
-      await new CrossRefAgent(client, mockTracker).runParallel(params);
+      await new CrossRefAgent(provider).runParallel(params);
 
-      // First session.create call should be for the arbiter
-      const firstCall = vi.mocked(client.session.create).mock.calls[0]!;
-      expect(firstCall[0]).toEqual({ body: { title: "Hem: xref-arbiter" } });
+      // Arbiter session is verified by checking promptAsync was called with "session-arbiter" ID
+      expect(provider.session.promptAsync).toHaveBeenCalled();
+      const promptAsyncCalls = vi.mocked(provider.session.promptAsync).mock.calls;
+      const arbiterCall = promptAsyncCalls.find(
+        (c) => c[0]?.path?.id === "session-arbiter",
+      );
+      expect(arbiterCall).toBeDefined();
     });
 
     it("should send arbiter initial prompt via promptAsync (fire-and-forget)", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
 
-      await new CrossRefAgent(client, mockTracker).runParallel(params);
+      await new CrossRefAgent(provider).runParallel(params);
 
       // promptAsync should have been called for the arbiter's initial prompt
-      expect(client.session.promptAsync).toHaveBeenCalled();
-      const promptAsyncCalls = vi.mocked(client.session.promptAsync).mock.calls;
+      expect(provider.session.promptAsync).toHaveBeenCalled();
+      const promptAsyncCalls = vi.mocked(provider.session.promptAsync).mock.calls;
       const arbiterCall = promptAsyncCalls.find(
         (c) => c[0]?.path?.id === "session-arbiter",
       );
@@ -754,24 +740,24 @@ describe("CrossRefAgent", () => {
       expect(arbiterCall![0]?.body?.agent).toBe("hem-xref");
     });
 
-    it("should call promptAndWait for each worker + arbiter wrap-up", async () => {
+    it("should call provider.prompt for each worker + arbiter wrap-up", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
 
-      await new CrossRefAgent(client, mockTracker).runParallel(params);
+      await new CrossRefAgent(provider).runParallel(params);
 
       // N worker calls + 1 arbiter wrap-up call
-      expect(promptAndWait).toHaveBeenCalledTimes(numWorkers + 1);
+      expect(provider.prompt).toHaveBeenCalledTimes(numWorkers + 1);
     });
 
     it("should return void", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
-      const client = buildParallelClient({ numWorkers: 4 });
+      const provider = buildParallelProvider({ numWorkers: 4 });
 
-      const result = await new CrossRefAgent(client, mockTracker).runParallel(params);
+      const result = await new CrossRefAgent(provider).runParallel(params);
 
       expect(result).toBeUndefined();
     });
@@ -782,27 +768,29 @@ describe("CrossRefAgent", () => {
 
       const createMock = vi.fn();
       // Arbiter session
-      createMock.mockResolvedValueOnce({ data: { id: "session-arbiter" } });
+      createMock.mockResolvedValueOnce("session-arbiter");
       // 4 worker sessions
       for (let i = 0; i < 4; i++) {
-        createMock.mockResolvedValueOnce({ data: { id: `session-w${i + 1}` } });
+        createMock.mockResolvedValueOnce(`session-w${i + 1}`);
       }
 
       // Workers: first succeeds, second fails, third+fourth succeed
-      vi.mocked(promptAndWait)
-        .mockResolvedValueOnce([])
+      const promptMock = vi.fn()
+        .mockResolvedValueOnce(null)
         .mockRejectedValueOnce(new Error("Worker timed out"))
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
         // Arbiter wrap-up
-        .mockResolvedValueOnce([]);
+        .mockResolvedValueOnce(null);
 
-      const client: SessionClient = {
+      const provider: Provider = {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: promptMock,
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
@@ -811,10 +799,14 @@ describe("CrossRefAgent", () => {
             stream: (async function* () { /* empty */ })(),
           }),
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
 
       // Should not throw — non-auth worker failures are tolerated
-      const result = await new CrossRefAgent(client, mockTracker).runParallel(params);
+      const result = await new CrossRefAgent(provider).runParallel(params);
 
       expect(result).toBeUndefined();
     });
@@ -825,25 +817,27 @@ describe("CrossRefAgent", () => {
 
       const createMock = vi.fn();
       // Arbiter session
-      createMock.mockResolvedValueOnce({ data: { id: "session-arbiter" } });
+      createMock.mockResolvedValueOnce("session-arbiter");
       // 4 worker sessions
       for (let i = 0; i < 4; i++) {
-        createMock.mockResolvedValueOnce({ data: { id: `session-w${i + 1}` } });
+        createMock.mockResolvedValueOnce(`session-w${i + 1}`);
       }
 
       // Workers: some succeed, one throws AuthExpiredError
-      vi.mocked(promptAndWait)
-        .mockResolvedValueOnce([])
+      const promptMock = vi.fn()
+        .mockResolvedValueOnce(null)
         .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"))
-        .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([]);
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null);
 
-      const client: SessionClient = {
+      const provider: Provider = {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: promptMock,
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
@@ -852,10 +846,14 @@ describe("CrossRefAgent", () => {
             stream: (async function* () { /* empty */ })(),
           }),
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
 
       await expect(
-        new CrossRefAgent(client, mockTracker).runParallel(params),
+        new CrossRefAgent(provider).runParallel(params),
       ).rejects.toThrow(AuthExpiredError);
     });
 
@@ -863,20 +861,20 @@ describe("CrossRefAgent", () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
 
-      await new CrossRefAgent(client, mockTracker).runParallel(params);
+      await new CrossRefAgent(provider).runParallel(params);
 
-      expect(client.event.subscribe).toHaveBeenCalled();
+      expect(provider.event.subscribe).toHaveBeenCalled();
     });
 
     it("should clean up SSE (sseLoopDone flag) in finally block", async () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
 
-      const result = await new CrossRefAgent(client, mockTracker).runParallel(params);
+      const result = await new CrossRefAgent(provider).runParallel(params);
 
       // The method should complete successfully — the finally block ran
       expect(result).toBeUndefined();
@@ -888,14 +886,14 @@ describe("CrossRefAgent", () => {
 
       const createMock = vi.fn();
       // Arbiter session
-      createMock.mockResolvedValueOnce({ data: { id: "session-arbiter" } });
+      createMock.mockResolvedValueOnce("session-arbiter");
       // 4 worker sessions
       for (let i = 0; i < 4; i++) {
-        createMock.mockResolvedValueOnce({ data: { id: `session-w${i + 1}` } });
+        createMock.mockResolvedValueOnce(`session-w${i + 1}`);
       }
 
       // All workers fail with auth error
-      vi.mocked(promptAndWait)
+      const promptMock = vi.fn()
         .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"))
         .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"))
         .mockRejectedValueOnce(new AuthExpiredError("provider", "expired"))
@@ -905,23 +903,29 @@ describe("CrossRefAgent", () => {
         stream: (async function* () { /* empty */ })(),
       });
 
-      const client: SessionClient = {
+      const provider: Provider = {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: promptMock,
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
         event: {
           subscribe: subscribeMock,
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
 
       // Should throw but still have called subscribe (SSE cleanup via finally)
       await expect(
-        new CrossRefAgent(client, mockTracker).runParallel(params),
+        new CrossRefAgent(provider).runParallel(params),
       ).rejects.toThrow(AuthExpiredError);
 
       // SSE was subscribed to before workers ran
@@ -935,26 +939,28 @@ describe("CrossRefAgent", () => {
 
       const createMock = vi.fn();
       // Arbiter session
-      createMock.mockResolvedValueOnce({ data: { id: "session-arbiter" } });
+      createMock.mockResolvedValueOnce("session-arbiter");
       // Worker sessions
       for (let i = 0; i < numWorkers; i++) {
-        createMock.mockResolvedValueOnce({ data: { id: `session-w${i + 1}` } });
+        createMock.mockResolvedValueOnce(`session-w${i + 1}`);
       }
 
-      const mock = vi.mocked(promptAndWait);
+      const promptMock = vi.fn();
       // Worker responses succeed
       for (let i = 0; i < numWorkers; i++) {
-        mock.mockResolvedValueOnce([]);
+        promptMock.mockResolvedValueOnce(null);
       }
       // Arbiter wrap-up fails
-      mock.mockRejectedValueOnce(new Error("Arbiter timed out"));
+      promptMock.mockRejectedValueOnce(new Error("Arbiter timed out"));
 
-      const client: SessionClient = {
+      const provider: Provider = {
+        name: "test",
+        model: undefined,
+        createSession: createMock,
+        prompt: promptMock,
+        cleanup: vi.fn().mockResolvedValue(undefined),
         session: {
-          create: createMock,
           promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-          status: vi.fn().mockResolvedValue({ data: {} }),
-          messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
           abort: vi.fn().mockResolvedValue({ data: true }),
           delete: vi.fn().mockResolvedValue({ data: true }),
         },
@@ -963,10 +969,14 @@ describe("CrossRefAgent", () => {
             stream: (async function* () { /* empty */ })(),
           }),
         },
-      };
+        config: {
+          model: { providerID: "test", modelID: "default" },
+          destinationPath: "/docs",
+        },
+      } as unknown as Provider;
 
       // Should NOT throw — arbiter failure is non-fatal
-      const result = await new CrossRefAgent(client, mockTracker).runParallel(params);
+      const result = await new CrossRefAgent(provider).runParallel(params);
 
       // Workers completed their work — pipeline discovers files via disk
       expect(result).toBeUndefined();
@@ -976,10 +986,10 @@ describe("CrossRefAgent", () => {
       const files = makeParallelFiles(2);
       const params = makeParams({ allDocFiles: files });
       const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
-      const client = buildParallelClient({ numWorkers });
+      const provider = buildParallelProvider({ numWorkers });
       const verbose = vi.fn();
 
-      await new CrossRefAgent(client, mockTracker).runParallel(params, verbose);
+      await new CrossRefAgent(provider).runParallel(params, verbose);
 
       expect(verbose).toHaveBeenCalled();
       const calls = verbose.mock.calls.map((c) => c[0] as string);

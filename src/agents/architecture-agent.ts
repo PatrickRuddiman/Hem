@@ -14,11 +14,7 @@
  */
 
 import { extractJSON } from "../helpers/parsing.js";
-import {
-  promptAndWait,
-  type SessionClient,
-  type SessionTracker,
-} from "../session.js";
+import type { Provider } from "../providers/types.js";
 import type {
   ExplorationFindings,
 } from "../types.js";
@@ -89,8 +85,8 @@ export interface ArchPromptParams {
  * discovers what was written by scanning disk afterward.
  */
 export class ArchitectureAgent extends BaseAgent {
-  constructor(client: SessionClient, tracker: SessionTracker) {
-    super(client, tracker);
+  constructor(provider: Provider) {
+    super(provider);
   }
 
   /**
@@ -135,12 +131,7 @@ export class ArchitectureAgent extends BaseAgent {
     }
 
     // 4. Send prompt and wait for response — use hem-arch agent
-    await promptAndWait(
-      this.client,
-      sessionId,
-      [{ type: "text" as const, text: prompt }],
-      { verbose, agent: "hem-arch", tracker: this.tracker, label: "architecture" },
-    );
+    await this.provider.prompt(sessionId, prompt, { agent: "hem-arch" });
 
     if (verbose) {
       verbose(`[${tag}] Agent completed`);
@@ -203,24 +194,8 @@ export class ArchitectureAgent extends BaseAgent {
         `Hem: arch ${chunkLabel}`,
       );
 
-      const responseParts = await promptAndWait(
-        this.client,
-        sessionId,
-        [{ type: "text" as const, text: chunkPrompt }],
-        {
-          verbose,
-          agent: "hem-arch",
-          tracker: this.tracker,
-          label: `architecture ${chunkLabel}`,
-        },
-      );
-
       // Extract text from response
-      const textParts = responseParts.filter(
-        (p): p is { type: "text"; text: string } =>
-          p.type === "text" && typeof p.text === "string",
-      );
-      const response = textParts.map((p) => p.text).join("\n");
+      const response = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-arch" }) ?? "";
 
       const summary = ArchitectureAgent.parseChunkSummary(response, i);
       chunkSummaries.push(summary);
@@ -256,12 +231,7 @@ export class ArchitectureAgent extends BaseAgent {
       verbose(`[${tag}] Synthesis session created: ${synthSessionId}`);
     }
 
-    await promptAndWait(
-      this.client,
-      synthSessionId,
-      [{ type: "text" as const, text: synthesisPrompt }],
-      { verbose, agent: "hem-arch", tracker: this.tracker, label: "architecture synthesis" },
-    );
+    await this.provider.prompt(synthSessionId, synthesisPrompt, { agent: "hem-arch" });
 
     if (verbose) {
       verbose(`[${tag}] Chunked architecture generation completed`);
@@ -430,61 +400,9 @@ export class ArchitectureAgent extends BaseAgent {
    * Formats all exploration findings for the architecture prompt.
    */
   static formatAllFindings(allFindings: ExplorationFindings[]): string {
-    const parts: string[] = [];
-
-    for (const findings of allFindings) {
-      parts.push(`### Group: ${findings.groupId}`);
-      parts.push("");
-      parts.push(`**Summary**: ${findings.summary}`);
-      parts.push("");
-
-      if (findings.integrations.length > 0) {
-        parts.push("**Integrations**:");
-        for (const integ of findings.integrations) {
-          parts.push(`- **${integ.name}** (${integ.type})`);
-          parts.push(`  Files: ${integ.sourceLocations.join(", ")}`);
-          if (integ.officialDocsUrl) {
-            parts.push(`  Official docs: ${integ.officialDocsUrl}`);
-          }
-          if (integ.operationalQuestions.length > 0) {
-            for (const oq of integ.operationalQuestions) {
-              parts.push(`  - ${oq}`);
-            }
-          }
-        }
-        parts.push("");
-      }
-
-      if (findings.complexitySignals.length > 0) {
-        parts.push("**Complexity signals**:");
-        for (const sig of findings.complexitySignals) {
-          parts.push(`- [${sig.type}] ${sig.description}`);
-          parts.push(`  Suggested diagram: ${sig.diagramType}`);
-          parts.push(`  Files: ${sig.involvedFiles.join(", ")}`);
-        }
-        parts.push("");
-      }
-
-      if (findings.crossGroupDependencies.length > 0) {
-        parts.push(
-          `**Cross-group dependencies**: ${findings.crossGroupDependencies.join(", ")}`,
-        );
-        parts.push("");
-      }
-
-      if (findings.questions.length > 0) {
-        parts.push("**Architectural questions**:");
-        for (const q of findings.questions.filter(
-          (q) => q.category === "architectural" || q.category === "operational",
-        )) {
-          parts.push(`- ${q.question}`);
-          parts.push(`  Context: ${q.context}`);
-        }
-        parts.push("");
-      }
-    }
-
-    return parts.join("\n");
+    return allFindings
+      .map((f) => `### Group: ${f.groupId}\n\n${f.text}`)
+      .join("\n\n");
   }
 
   /**
@@ -528,14 +446,13 @@ export class ArchitectureAgent extends BaseAgent {
       charSize: number;
     }> = allFindings.map((f) => {
       const group = groupById.get(f.groupId);
-      const findingText = ArchitectureAgent.formatAllFindings([f]);
       const groupText = group
         ? ArchitectureAgent.formatGroupSummaries([group])
         : "";
       return {
         finding: f,
         group,
-        charSize: findingText.length + groupText.length,
+        charSize: f.text.length + groupText.length,
       };
     });
 

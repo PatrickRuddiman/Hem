@@ -53,15 +53,9 @@ import {
   createMockFiles,
 } from "./_helpers.js";
 
-/** Create a mock provider whose initialize() rejects with the given error. */
+/** Create a createProvider factory mock that rejects with the given error. */
 function createFailingProvider(error: Error) {
-  return {
-    initialize: vi.fn().mockRejectedValue(error),
-    getClient: vi.fn(),
-    createTracker: vi.fn(),
-    shutdown: vi.fn().mockResolvedValue(undefined),
-    config: { model: { providerID: "opencode", modelID: "default" }, destinationPath: "/tmp/docs" },
-  };
+  return vi.fn().mockRejectedValue(error);
 }
 
 /*
@@ -382,13 +376,13 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
 
   it("should set exitCode to 2 when OpenCode server fails to start", async () => {
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(createFailingProvider(
+      createProvider: createFailingProvider(
         new Error(
           "Failed to start OpenCode server: EADDRINUSE\n" +
           "  This may be a Node.js version issue (requires 20+) or a network problem.\n" +
           "  Run with DEBUG=1 for detailed logs.",
         ),
-      )),
+      ),
     });
 
     const result = await handleGenerate(
@@ -402,13 +396,13 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
 
   it("should write the error message to stderr including 'Failed to start OpenCode server'", async () => {
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(createFailingProvider(
+      createProvider: createFailingProvider(
         new Error(
           "Failed to start OpenCode server: spawn ENOENT\n" +
           "  This may be a Node.js version issue (requires 20+) or a network problem.\n" +
           "  Run with DEBUG=1 for detailed logs.",
         ),
-      )),
+      ),
     });
 
     await handleGenerate(
@@ -425,9 +419,9 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
 
   it("should not call generateDocumentation when server fails to start", async () => {
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(createFailingProvider(
+      createProvider: createFailingProvider(
         new Error("Failed to start OpenCode server: timeout"),
-      )),
+      ),
     });
 
     await handleGenerate(
@@ -442,9 +436,9 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
     const mockDashboard = createMockDashboard();
     const deps = createMockDeps({
       renderDashboard: vi.fn().mockReturnValue(mockDashboard),
-      createProvider: vi.fn().mockReturnValue(createFailingProvider(
+      createProvider: createFailingProvider(
         new Error("Failed to start OpenCode server: connection refused"),
-      )),
+      ),
     });
 
     await handleGenerate(
@@ -457,9 +451,9 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
 
   it("should still close the auth server when orchestrator fails to start", async () => {
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(createFailingProvider(
+      createProvider: createFailingProvider(
         new Error("Failed to start OpenCode server: ECONNREFUSED"),
-      )),
+      ),
     });
 
     await handleGenerate(
@@ -473,9 +467,9 @@ describe("CLI entry point — OpenCode server startup failure edge case (T044)",
 
   it("should not call indexing when server fails to start", async () => {
     const deps = createMockDeps({
-      createProvider: vi.fn().mockReturnValue(createFailingProvider(
+      createProvider: createFailingProvider(
         new Error("Failed to start OpenCode server: error"),
-      )),
+      ),
     });
 
     await handleGenerate(

@@ -9,6 +9,7 @@ import type {
   AuthState,
   ModelSelection,
   UserPreferences,
+  ProjectConfig,
   FileInfo,
   FileGroup,
   GenerationResult,
@@ -107,19 +108,26 @@ export function createMockResultsWithFailure(): GenerationResult[] {
 
 /** Create a mock Provider for testing. */
 export function createMockProvider() {
-  const mockClient = createMockClient();
   return {
-    initialize: vi.fn().mockResolvedValue(undefined),
-    getClient: vi.fn().mockReturnValue(mockClient),
-    createTracker: vi.fn().mockReturnValue({
-      track: vi.fn().mockResolvedValue("done"),
-      stop: vi.fn(),
-    }),
-    shutdown: vi.fn().mockResolvedValue(undefined),
+    createSession: vi.fn().mockResolvedValue("mock-session-id"),
+    prompt: vi.fn().mockResolvedValue(null),
+    cleanup: vi.fn().mockResolvedValue(undefined),
+    session: {
+      promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
+      abort: vi.fn().mockResolvedValue({ data: true }),
+      delete: vi.fn().mockResolvedValue({ data: true }),
+    },
+    event: {
+      subscribe: vi.fn().mockResolvedValue({
+        stream: (async function* () {})(),
+      }),
+    },
     config: {
       model: { providerID: "opencode", modelID: "gpt-5-nano" },
       destinationPath: "/tmp/docs",
     },
+    name: "opencode",
+    model: "opencode/gpt-5-nano",
   };
 }
 
@@ -169,7 +177,16 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     handleAuthLogin: vi.fn().mockResolvedValue(undefined),
     handleAuthList: vi.fn().mockResolvedValue(undefined),
     handleAuthLogout: vi.fn().mockResolvedValue(undefined),
+    loadProjectConfig: vi.fn().mockResolvedValue({
+      model: { providerID: "opencode", modelID: "default" },
+    }),
+    saveProjectConfig: vi.fn().mockResolvedValue(undefined),
+    renderAndWait: vi.fn().mockResolvedValue({
+      providerID: "opencode",
+      modelID: "default",
+    }),
     validateStoredModel: vi.fn().mockResolvedValue(true),
+    listProviderModels: vi.fn().mockResolvedValue([]),
     resolveActualModel: vi.fn().mockResolvedValue({
       modelLabel: "opencode/default",
       providerLabel: "Opencode",
@@ -178,7 +195,7 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     discoverFiles: vi.fn().mockResolvedValue(createMockFiles()),
     detectProjectName: vi.fn().mockResolvedValue("mock-project"),
     groupFiles: vi.fn().mockReturnValue(createMockGroups()),
-    createProvider: vi.fn().mockReturnValue(createMockProvider()),
+    createProvider: vi.fn().mockResolvedValue(createMockProvider()),
     generateDocumentation: vi.fn().mockResolvedValue({
       results: createMockResults(),
       explorationFindings: [],
@@ -219,6 +236,7 @@ export type {
   AuthState,
   ModelSelection,
   UserPreferences,
+  ProjectConfig,
   FileInfo,
   FileGroup,
   GenerationResult,

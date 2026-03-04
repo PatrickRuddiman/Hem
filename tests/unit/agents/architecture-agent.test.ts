@@ -7,25 +7,10 @@ import {
   type ArchGroupSummary,
   type ArchChunkSummary,
 } from "../../../src/agents/architecture-agent.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import type {
   ExplorationFindings,
 } from "../../../src/types.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: "Architecture documentation complete." },
-    ] as MessagePart[]),
-  };
-});
 
 /*
  * Tests for src/agents/architecture-agent.ts
@@ -39,48 +24,36 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
+const DEFAULT_FINDINGS_TEXT = [
+  "**Summary**: Authentication module with OAuth2 and JWT support.",
+  "",
+  "**Architectural questions**: How are JWT tokens refreshed? (Token refresh logic in auth.ts)",
+  "",
+  "**Integrations**:",
+  "**Auth0** (auth)",
+  "Files: src/auth/provider.ts",
+  "Official docs: https://auth0.com/docs",
+  "How to rotate client secrets?",
+  "",
+  "**Complexity signals**:",
+  "[data-flow] OAuth2 authorization code flow with PKCE",
+  "Suggested diagram: sequence",
+  "Involved files: src/auth/oauth.ts, src/auth/callback.ts",
+  "",
+  "**Cross-group dependencies**: user-group",
+].join("\n");
+
 function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
     groupId: overrides?.groupId ?? "auth-group",
-    summary: overrides?.summary ?? "Authentication module with OAuth2 and JWT support.",
-    questions: overrides?.questions ?? [
-      {
-        question: "How are JWT tokens refreshed?",
-        context: "Token refresh logic in auth.ts",
-        category: "operational",
-      },
-    ],
-    integrations: overrides?.integrations ?? [
-      {
-        name: "Auth0",
-        type: "auth",
-        sourceLocations: ["src/auth/provider.ts"],
-        officialDocsUrl: "https://auth0.com/docs",
-        operationalQuestions: ["How to rotate client secrets?"],
-      },
-    ],
-    complexitySignals: overrides?.complexitySignals ?? [
-      {
-        type: "data-flow",
-        description: "OAuth2 authorization code flow with PKCE",
-        involvedFiles: ["src/auth/oauth.ts", "src/auth/callback.ts"],
-        diagramType: "sequence",
-      },
-    ],
-    crossGroupDependencies: overrides?.crossGroupDependencies ?? ["user-group"],
-    styleGuides: overrides?.styleGuides ?? [],
+    text: overrides?.text ?? DEFAULT_FINDINGS_TEXT,
   };
 }
 
 function makeEmptyFindings(groupId: string): ExplorationFindings {
   return {
     groupId,
-    summary: `Group ${groupId} summary.`,
-    questions: [],
-    integrations: [],
-    complexitySignals: [],
-    crossGroupDependencies: [],
-    styleGuides: [],
+    text: `**Summary**: Group ${groupId} summary.`,
   };
 }
 
@@ -110,54 +83,44 @@ function makeParams(overrides?: Partial<ArchPromptParams>): ArchPromptParams {
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
   promptError?: unknown;
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-123";
-
-  // Configure the promptAndWait mock for this test's response
-  if (overrides?.promptError) {
-    vi.mocked(promptAndWait).mockRejectedValue(
-      overrides.promptError instanceof Error
-        ? overrides.promptError
-        : new Error(String(overrides.promptError)),
-    );
-  } else if (overrides?.responseParts) {
-    vi.mocked(promptAndWait).mockResolvedValue(
-      overrides.responseParts as MessagePart[],
-    );
-  } else {
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Architecture documentation complete." },
-    ] as MessagePart[]);
-  }
-
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-123";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(overrides.createSessionError)
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(
+          overrides?.promptResult !== undefined
+            ? overrides.promptResult
+            : "Architecture documentation complete.",
+        ),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
       abort: vi.fn().mockResolvedValue({ data: true }),
       delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () { /* empty */ })(),
-      }),
+      subscribe: vi.fn().mockResolvedValue({ stream: (async function* () { /* empty */ })() }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── formatAllFindings ───────────────────────────────────────────────────
@@ -208,7 +171,9 @@ describe("ArchitectureAgent.formatAllFindings", () => {
   });
 
   it("should include cross-group dependencies", () => {
-    const findings = [makeFindings({ crossGroupDependencies: ["user-group", "db-group"] })];
+    const findings = [makeFindings({
+      text: "**Summary**: Auth.\n\n**Cross-group dependencies**: user-group, db-group",
+    })];
 
     const result = ArchitectureAgent.formatAllFindings(findings);
 
@@ -227,21 +192,15 @@ describe("ArchitectureAgent.formatAllFindings", () => {
     expect(result).toContain("### Group: user-group");
   });
 
-  it("should include architectural and operational questions", () => {
+  it("should include all text content from findings verbatim", () => {
     const findings = [makeFindings({
-      questions: [
-        { question: "Arch question?", context: "ctx1", category: "architectural" },
-        { question: "Ops question?", context: "ctx2", category: "operational" },
-        { question: "Conceptual q?", context: "ctx3", category: "conceptual" },
-      ],
+      text: "**Summary**: Test.\n\nArch question? (ctx1)\nOps question? (ctx2)",
     })];
 
     const result = ArchitectureAgent.formatAllFindings(findings);
 
     expect(result).toContain("Arch question?");
     expect(result).toContain("Ops question?");
-    // Conceptual questions are filtered out for the architecture view
-    expect(result).not.toContain("Conceptual q?");
   });
 
   it("should skip empty sections for groups with no findings", () => {
@@ -495,92 +454,78 @@ describe("ArchitectureAgent.buildPrompt", () => {
 // ── run() ───────────────────────────────────────────────────────────────
 
 describe("ArchitectureAgent.run", () => {
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-    // Restore default mock implementation
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Architecture documentation complete." },
-    ] as MessagePart[]);
-  });
-
   it("should create a session with the correct title", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new ArchitectureAgent(client, mockTracker).run(params);
+    await new ArchitectureAgent(provider).run(params);
 
-    expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "Hem: architecture overview" },
-    });
+    expect(provider.createSession).toHaveBeenCalled();
   });
 
   it("should send a prompt to the session with agent: hem-arch", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new ArchitectureAgent(client, mockTracker).run(params);
+    await new ArchitectureAgent(provider).run(params);
 
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
+    const [sessionId, text, options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(sessionId).toBe("session-123");
-    expect(parts[0].text).toContain("My Project");
+    expect(text).toContain("My Project");
     expect(options?.agent).toBe("hem-arch");
   });
 
   it("should resolve successfully (void) with a text response", async () => {
     const params = makeParams();
-    const client = makeClient({
-      responseParts: [
-        { type: "text", text: "Architecture documentation complete." },
-      ],
+    const provider = makeProvider({
+      promptResult: "Architecture documentation complete.",
     });
 
-    const result = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(provider).run(params);
 
     expect(result).toBeUndefined();
   });
 
   it("should resolve successfully (void) with a fenced code response", async () => {
     const params = makeParams();
-    const client = makeClient({
-      responseParts: [
-        { type: "text", text: "```\nDone writing architecture.md\n```" },
-      ],
+    const provider = makeProvider({
+      promptResult: "```\nDone writing architecture.md\n```",
     });
 
-    const result = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(provider).run(params);
 
     expect(result).toBeUndefined();
   });
 
   it("should resolve successfully (void) for empty response", async () => {
     const params = makeParams();
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "" }],
+    const provider = makeProvider({
+      promptResult: "",
     });
 
-    const result = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(provider).run(params);
 
     expect(result).toBeUndefined();
   });
 
   it("should throw when prompt fails", async () => {
     const params = makeParams();
-    const client = makeClient({
+    const provider = makeProvider({
       promptError: new Error("Prompt timeout"),
     });
 
     await expect(
-      new ArchitectureAgent(client, mockTracker).run(params),
+      new ArchitectureAgent(provider).run(params),
     ).rejects.toThrow("Prompt timeout");
   });
 
   it("should call verbose callback when provided", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider();
     const verbose = vi.fn();
 
-    await new ArchitectureAgent(client, mockTracker).run(params, verbose);
+    await new ArchitectureAgent(provider).run(params, verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -588,17 +533,13 @@ describe("ArchitectureAgent.run", () => {
     expect(calls.some((c) => c.includes("Session created"))).toBe(true);
   });
 
-  it("should handle response with mixed part types", async () => {
+  it("should resolve successfully regardless of response content", async () => {
     const params = makeParams();
-    const client = makeClient({
-      responseParts: [
-        { type: "image" },
-        { type: "text", text: "Architecture documentation complete." },
-        { type: "tool_use" },
-      ],
+    const provider = makeProvider({
+      promptResult: "Architecture documentation complete.",
     });
 
-    const result = await new ArchitectureAgent(client, mockTracker).run(params);
+    const result = await new ArchitectureAgent(provider).run(params);
 
     expect(result).toBeUndefined();
   });
@@ -607,14 +548,13 @@ describe("ArchitectureAgent.run", () => {
     const params = makeParams({
       allFindings: [makeFindings({ groupId: "test-group" })],
     });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new ArchitectureAgent(client, mockTracker).run(params);
+    await new ArchitectureAgent(provider).run(params);
 
-    const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
-    const promptText = parts[0].text;
-    expect(promptText).toContain("test-group");
-    expect(promptText).toContain("Auth0");
+    const [, text] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(text).toContain("test-group");
+    expect(text).toContain("Auth0");
   });
 
   it("should include group summaries in the prompt sent to the LLM", async () => {
@@ -623,13 +563,12 @@ describe("ArchitectureAgent.run", () => {
         makeGroupSummary({ id: "g1", label: "Controllers" }),
       ],
     });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new ArchitectureAgent(client, mockTracker).run(params);
+    await new ArchitectureAgent(provider).run(params);
 
-    const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
-    const promptText = parts[0].text;
-    expect(promptText).toContain("Controllers");
+    const [, text] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(text).toContain("Controllers");
   });
 });
 
@@ -652,7 +591,7 @@ describe("ArchitectureAgent.chunkFindings", () => {
     const findings = Array.from({ length: 20 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "A".repeat(500), // ~500 chars per finding summary alone
+        text: "A".repeat(500), // ~500 chars per finding text alone
       }),
     );
     const groups = findings.map((f) =>
@@ -705,7 +644,7 @@ describe("ArchitectureAgent.chunkFindings", () => {
     const findings = [
       makeFindings({
         groupId: "huge-group",
-        summary: "X".repeat(10_000),
+        text: "X".repeat(10_000),
       }),
     ];
     const groups = [makeGroupSummary({ id: "huge-group" })];
@@ -1109,27 +1048,16 @@ describe("ArchitectureAgent.buildSynthesisPrompt", () => {
 // ── run() chunked mode ──────────────────────────────────────────────────
 
 describe("ArchitectureAgent.run (chunked mode)", () => {
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-  });
-
   it("should use normal mode when prompt is under the char limit", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider({ promptResult: "Done." });
 
     // Default params produce a small prompt, well under limit
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Done." },
-    ] as MessagePart[]);
+    await new ArchitectureAgent(provider).run(params);
 
-    await new ArchitectureAgent(client, mockTracker).run(params);
-
-    // Normal mode: one session create, one promptAndWait call
-    expect(client.session.create).toHaveBeenCalledTimes(1);
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "Hem: architecture overview" },
-    });
+    // Normal mode: one session create, one prompt call
+    expect(provider.createSession).toHaveBeenCalledTimes(1);
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
   });
 
   it("should switch to chunked mode when prompt exceeds char limit", async () => {
@@ -1137,7 +1065,7 @@ describe("ArchitectureAgent.run (chunked mode)", () => {
     const bigFindings = Array.from({ length: 200 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "Summary ".repeat(500), // ~4000 chars each
+        text: "Summary ".repeat(500), // ~4000 chars each
       }),
     );
     const bigGroups = bigFindings.map((f) =>
@@ -1157,41 +1085,26 @@ describe("ArchitectureAgent.run (chunked mode)", () => {
     const prompt = ArchitectureAgent.buildPrompt(params);
     expect(prompt.length).toBeGreaterThan(ARCH_PROMPT_CHAR_LIMIT);
 
-    const client = makeClient();
+    const chunkResponse =
+      '```json\n{"patterns":["P1"],"crossCuttingConcerns":[],"integrations":[],"components":[],"dataFlows":[],"rawSummary":"Summary"}\n```';
+    const provider = makeProvider({ promptResult: chunkResponse });
 
-    // Mock responses: chunk summary JSON responses + final synthesis
-    vi.mocked(promptAndWait).mockResolvedValue([
-      {
-        type: "text",
-        text: '```json\n{"patterns":["P1"],"crossCuttingConcerns":[],"integrations":[],"components":[],"dataFlows":[],"rawSummary":"Summary"}\n```',
-      },
-    ] as MessagePart[]);
-
-    await new ArchitectureAgent(client, mockTracker).run(params);
+    await new ArchitectureAgent(provider).run(params);
 
     // Chunked mode: multiple sessions (chunks + synthesis)
-    const createCalls = vi.mocked(client.session.create).mock.calls;
+    const createCalls = (provider.createSession as ReturnType<typeof vi.fn>).mock.calls;
     expect(createCalls.length).toBeGreaterThan(1);
 
-    // Last session should be the synthesis session
-    const lastCall = createCalls[createCalls.length - 1];
-    const lastTitle = (lastCall as unknown as [{ body: { title: string } }])[0].body.title;
-    expect(lastTitle).toBe("Hem: architecture synthesis");
-
-    // The chunk sessions should have "arch chunk" titles
-    const chunkTitles = createCalls
-      .slice(0, -1)
-      .map((c) => (c as unknown as [{ body: { title: string } }])[0].body.title);
-    for (const title of chunkTitles) {
-      expect(title).toMatch(/Hem: arch chunk-\d+\/\d+/);
-    }
+    // Multiple prompt calls (one per chunk + one synthesis)
+    const promptCalls = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls;
+    expect(promptCalls.length).toBeGreaterThan(1);
   });
 
   it("should call verbose callback in chunked mode", async () => {
     const bigFindings = Array.from({ length: 100 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "A".repeat(5000),
+        text: "A".repeat(5000),
       }),
     );
     const bigGroups = bigFindings.map((f) =>
@@ -1207,16 +1120,12 @@ describe("ArchitectureAgent.run (chunked mode)", () => {
     const prompt = ArchitectureAgent.buildPrompt(params);
     if (prompt.length <= ARCH_PROMPT_CHAR_LIMIT) return;
 
-    const client = makeClient();
-    vi.mocked(promptAndWait).mockResolvedValue([
-      {
-        type: "text",
-        text: '```json\n{"patterns":[],"crossCuttingConcerns":[],"integrations":[],"components":[],"dataFlows":[],"rawSummary":"ok"}\n```',
-      },
-    ] as MessagePart[]);
+    const chunkResponse =
+      '```json\n{"patterns":[],"crossCuttingConcerns":[],"integrations":[],"components":[],"dataFlows":[],"rawSummary":"ok"}\n```';
+    const provider = makeProvider({ promptResult: chunkResponse });
 
     const verbose = vi.fn();
-    await new ArchitectureAgent(client, mockTracker).run(params, verbose);
+    await new ArchitectureAgent(provider).run(params, verbose);
 
     const calls = verbose.mock.calls.map((c) => c[0] as string);
     expect(calls.some((c) => c.includes("chunked mode"))).toBe(true);

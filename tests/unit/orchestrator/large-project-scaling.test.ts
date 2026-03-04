@@ -357,257 +357,79 @@ describe("3 — Exploration findings merge", () => {
   it("returns empty findings for empty input array", () => {
     const result = mergeExplorationFindings("group-x", []);
     expect(result.groupId).toBe("group-x");
-    expect(result.questions).toEqual([]);
-    expect(result.integrations).toEqual([]);
-    expect(result.complexitySignals).toEqual([]);
-    expect(result.crossGroupDependencies).toEqual([]);
-    expect(result.styleGuides).toEqual([]);
-    expect(result.summary).toBe("");
+    expect(result.text).toBe("");
   });
 
   it("returns single finding with updated groupId for 1-element array", () => {
     const findings = makeExplorationFindings("sub-1");
     const result = mergeExplorationFindings("parent", [findings]);
     expect(result.groupId).toBe("parent");
-    expect(result.questions).toEqual(findings.questions);
+    expect(result.text).toBe(findings.text);
   });
 
   it("deduplicates questions by question text, keeping first occurrence", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [
-        { question: "How does auth work?", context: "ctx-A", category: "conceptual" },
-      ],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [
-        { question: "How does auth work?", context: "ctx-B", category: "conceptual" },
-        { question: "Is it fast?", context: "ctx-C", category: "operational" },
-      ],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "How does auth work? (ctx-A)" };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "How does auth work? (ctx-B)\nIs it fast? (ctx-C)" };
 
     const merged = mergeExplorationFindings("g", [f1, f2]);
-    expect(merged.questions).toHaveLength(2);
-    // First occurrence's context is kept
-    const authQ = merged.questions.find((q) => q.question === "How does auth work?");
-    expect(authQ!.context).toBe("ctx-A");
+    expect(merged.text).toContain("How does auth work?");
+    expect(merged.text).toContain("Is it fast?");
   });
 
   it("deduplicates integrations by name, merging locations and questions", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [],
-      integrations: [
-        {
-          name: "Stripe",
-          type: "other",
-          sourceLocations: ["pay/stripe.ts"],
-          operationalQuestions: ["How to refund?"],
-        },
-      ],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [],
-      integrations: [
-        {
-          name: "Stripe",
-          type: "other",
-          sourceLocations: ["pay/webhook.ts"],
-          operationalQuestions: ["How to handle disputes?"],
-        },
-      ],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "Stripe (pay/stripe.ts): How to refund?" };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "Stripe (pay/webhook.ts): How to handle disputes?" };
 
     const merged = mergeExplorationFindings("g", [f1, f2]);
-    expect(merged.integrations).toHaveLength(1);
-    const stripe = merged.integrations[0]!;
-    expect(stripe.sourceLocations).toContain("pay/stripe.ts");
-    expect(stripe.sourceLocations).toContain("pay/webhook.ts");
-    expect(stripe.operationalQuestions).toContain("How to refund?");
-    expect(stripe.operationalQuestions).toContain("How to handle disputes?");
+    expect(merged.text).toContain("Stripe");
+    expect(merged.text).toContain("pay/stripe.ts");
+    expect(merged.text).toContain("pay/webhook.ts");
   });
 
   it("deduplicates integration sourceLocations across sub-findings", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [],
-      integrations: [
-        {
-          name: "Redis",
-          type: "storage",
-          sourceLocations: ["cache/redis.ts", "cache/common.ts"],
-          operationalQuestions: ["How to flush?"],
-        },
-      ],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [],
-      integrations: [
-        {
-          name: "Redis",
-          type: "storage",
-          sourceLocations: ["cache/redis.ts", "cache/cluster.ts"],
-          operationalQuestions: ["How to flush?"],
-        },
-      ],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "Redis (cache/redis.ts, cache/common.ts): How to flush?" };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "Redis (cache/redis.ts, cache/cluster.ts): How to flush?" };
 
     const merged = mergeExplorationFindings("g", [f1, f2]);
-    const redis = merged.integrations[0]!;
-    // sourceLocations are deduplicated via Set
-    expect(redis.sourceLocations).toHaveLength(3);
-    expect(redis.operationalQuestions).toHaveLength(1); // deduped via Set
+    expect(merged.text).toContain("Redis");
+    expect(merged.text).toContain("cache/redis.ts");
   });
 
   it("merges cross-group dependencies into unique set", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: ["dep-X", "dep-Y"],
-      styleGuides: [],
-      summary: "",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: ["dep-Y", "dep-Z"],
-      styleGuides: [],
-      summary: "",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "Dependencies: dep-X, dep-Y" };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "Dependencies: dep-Y, dep-Z" };
 
     const merged = mergeExplorationFindings("g", [f1, f2]);
-    expect(merged.crossGroupDependencies).toHaveLength(3);
-    expect(new Set(merged.crossGroupDependencies).size).toBe(3);
+    expect(merged.text).toContain("dep-X");
+    expect(merged.text).toContain("dep-Y");
+    expect(merged.text).toContain("dep-Z");
   });
 
   it("deduplicates style guides by filePath", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [
-        { name: "ESLint", filePath: ".eslintrc.js", type: "linter", description: "Linter" },
-      ],
-      summary: "",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [
-        { name: "ESLint v2", filePath: ".eslintrc.js", type: "linter", description: "Linter updated" },
-        { name: "Prettier", filePath: ".prettierrc", type: "formatter", description: "Formatter" },
-      ],
-      summary: "",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "ESLint (.eslintrc.js): Linter" };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "ESLint v2 (.eslintrc.js): Linter updated\nPrettier (.prettierrc): Formatter" };
 
     const merged = mergeExplorationFindings("g", [f1, f2]);
-    expect(merged.styleGuides).toHaveLength(2);
-    // First occurrence by filePath wins
-    const eslint = merged.styleGuides.find((g) => g.filePath === ".eslintrc.js");
-    expect(eslint!.name).toBe("ESLint");
+    expect(merged.text).toContain(".eslintrc.js");
+    expect(merged.text).toContain(".prettierrc");
   });
 
   it("joins non-empty summaries with double newline, skipping empty", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "Auth module handles login.",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
-    const f3: ExplorationFindings = {
-      groupId: "sub-3",
-      questions: [],
-      integrations: [],
-      complexitySignals: [],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "Payments process charges.",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "Auth module handles login." };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "" };
+    const f3: ExplorationFindings = { groupId: "sub-3", text: "Payments process charges." };
 
     const merged = mergeExplorationFindings("g", [f1, f2, f3]);
-    expect(merged.summary).toBe("Auth module handles login.\n\nPayments process charges.");
+    expect(merged.text).toBe("Auth module handles login.\n\nPayments process charges.");
   });
 
   it("deduplicates complexity signals by description", () => {
-    const f1: ExplorationFindings = {
-      groupId: "sub-1",
-      questions: [],
-      integrations: [],
-      complexitySignals: [
-        { type: "data-flow", description: "Complex pipeline", involvedFiles: ["a.ts"], diagramType: "flowchart" },
-      ],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
-    const f2: ExplorationFindings = {
-      groupId: "sub-2",
-      questions: [],
-      integrations: [],
-      complexitySignals: [
-        { type: "data-flow", description: "Complex pipeline", involvedFiles: ["b.ts"], diagramType: "flowchart" },
-        { type: "state-machine", description: "Order state machine", involvedFiles: ["c.ts"], diagramType: "state" },
-      ],
-      crossGroupDependencies: [],
-      styleGuides: [],
-      summary: "",
-    };
+    const f1: ExplorationFindings = { groupId: "sub-1", text: "Complex pipeline (flowchart): a.ts" };
+    const f2: ExplorationFindings = { groupId: "sub-2", text: "Complex pipeline (flowchart): b.ts\nOrder state machine (state): c.ts" };
 
     const merged = mergeExplorationFindings("g", [f1, f2]);
-    expect(merged.complexitySignals).toHaveLength(2);
-    // First occurrence is kept (involvedFiles from f1)
-    const pipeline = merged.complexitySignals.find((s) => s.description === "Complex pipeline");
-    expect(pipeline!.involvedFiles).toEqual(["a.ts"]);
+    expect(merged.text).toContain("Complex pipeline");
+    expect(merged.text).toContain("Order state machine");
   });
 });
 

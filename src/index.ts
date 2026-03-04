@@ -32,20 +32,25 @@ import type {
   AuthState,
   CLIOptions,
   ModelSelection,
+  ProjectConfig,
   GenerationResult,
   ProgressState,
   ExplorationFindings,
 } from "./types.js";
 import {
   loadPreferences,
+  loadProjectConfig,
+  saveProjectConfig,
   detectAuthState,
   injectApiKey,
   handleFirstRun,
+  renderAndWait,
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
   validateStoredModel,
   resolveActualModel,
+  listProviderModels,
   INVALID_MODEL_WARNING,
   AuthExpiredError,
   InvalidApiKeyError,
@@ -71,7 +76,8 @@ import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD,
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
 export { getExitCode };
-import { renderDashboard } from "./progress.js";
+import { renderDashboard, ConfigPrompt } from "./progress.js";
+import type { ConfigOption } from "./progress.js";
 import {
   generateTableOfContents,
   generateTocLinkList,
@@ -90,6 +96,7 @@ import {
   writeChangelogEntry,
 } from "./changelog.js";
 import { scopeToChangedFiles } from "./diff-scope.js";
+import React from "react";
 
 // ── Version ────────────────────────────────────────────────────────────
 
@@ -113,13 +120,17 @@ export interface Dependencies {
   handleAuthLogin: typeof handleAuthLogin;
   handleAuthList: typeof handleAuthList;
   handleAuthLogout: typeof handleAuthLogout;
+  loadProjectConfig: typeof loadProjectConfig;
+  saveProjectConfig: typeof saveProjectConfig;
+  renderAndWait: typeof renderAndWait;
   validateStoredModel: typeof validateStoredModel;
   resolveActualModel: typeof resolveActualModel;
+  listProviderModels: typeof listProviderModels;
   checkSourceExists: (path: string) => Promise<void>;
   discoverFiles: typeof discoverFiles;
   detectProjectName: typeof detectProjectName;
   groupFiles: typeof groupFiles;
-  createProvider: (config: import("./providers/types.js").ProviderConfig) => Provider;
+  createProvider: (config: import("./providers/types.js").ProviderConfig) => Promise<Provider>;
   generateDocumentation: typeof generateDocumentation;
   renderDashboard: (initialState: ProgressState, verbose?: boolean) => ReturnType<typeof renderDashboard>;
   generateTableOfContents: typeof generateTableOfContents;
@@ -148,18 +159,22 @@ export const defaultDeps: Dependencies = {
   handleAuthLogin,
   handleAuthList,
   handleAuthLogout,
+  loadProjectConfig,
+  saveProjectConfig,
+  renderAndWait,
   validateStoredModel,
   resolveActualModel,
+  listProviderModels,
   checkSourceExists: (path: string) => access(path),
   discoverFiles,
   detectProjectName,
   groupFiles,
-  createProvider: (config) => {
+  createProvider: async (config) => {
     const pid = config.model.providerID;
     if (pid === "github-copilot" || pid === "copilot") {
-      return new CopilotProvider(config);
+      return CopilotProvider.create(config);
     }
-    return new OpenCodeProvider(config);
+    return OpenCodeProvider.create(config);
   },
   generateDocumentation,
   renderDashboard,
@@ -247,10 +262,21 @@ export async function handleGenerate(
     authTarget: undefined,
   };
 
+  // ── Step 1b: Exit if project not configured ────────────────────────
+  const projectConfig = await deps.loadProjectConfig();
+  if (!projectConfig && !cliOptions.model && !cliOptions.apiKey) {
+    process.stderr.write(
+      "This project has not been configured for Hem.\n" +
+        "Run `hem config` to select a provider and model for this project.\n",
+    );
+    process.exitCode = 2;
+    return null;
+  }
+
   // ── Step 2: Load preferences ───────────────────────────────────────
   const preferences = await deps.loadPreferences();
 
-  // ── Step 3: Resolve model (--model flag overrides preferences) ─────
+  // ── Step 3: Resolve model (--model flag > project config > preferences) ─
   let resolvedModel: ModelSelection | undefined;
   let modelFromPreferences = false;
   if (cliOptions.model) {
@@ -263,6 +289,8 @@ export async function handleGenerate(
     } else {
       resolvedModel = { providerID: cliOptions.model, modelID: "default" };
     }
+  } else if (projectConfig?.model) {
+    resolvedModel = projectConfig.model;
   } else if (preferences?.model) {
     resolvedModel = preferences.model;
     modelFromPreferences = true;
@@ -502,12 +530,11 @@ export async function handleGenerate(
 
     let provider: Provider;
     try {
-      provider = deps.createProvider({
+      provider = await deps.createProvider({
         model: resolvedModel,
         destinationPath: absoluteDestination,
         verbose: verboseLog,
       });
-      await provider.initialize();
     } catch (orchError: unknown) {
       const errorMessage =
         orchError instanceof Error ? orchError.message : String(orchError);
@@ -519,9 +546,7 @@ export async function handleGenerate(
 
     // ── Step 10c: Grouping phase (LLM with heuristic fallback) ─────────
 
-    const tracker = provider.createTracker();
-
-    const groupingAgent = new GroupingAgent(provider.getClient(), projectName, tracker);
+    const groupingAgent = new GroupingAgent(provider, projectName);
     let groups = await groupingAgent.run(textFiles, verboseLog);
     if (!groups) {
       if (cliOptions.verbose) {
@@ -585,8 +610,8 @@ export async function handleGenerate(
     let results: GenerationResult[];
     let explorationFindings: ExplorationFindings[] = [];
     try {
-      const docAgent = new DocumentationAgent(provider.getClient(), tracker);
-      const exploreAgent = new ExplorationAgent(provider.getClient(), tracker);
+      const docAgent = new DocumentationAgent(provider);
+      const exploreAgent = new ExplorationAgent(provider);
       const genResult = await deps.generateDocumentation(
         docAgent,
         groups,
@@ -606,7 +631,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "organization" });
 
-        const orgAgent = new OrganizationAgent(provider.getClient(), tracker);
+        const orgAgent = new OrganizationAgent(provider);
         await orgAgent.run(
           {
             projectName,
@@ -634,7 +659,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "crossref" });
 
-        const xrefAgent = new CrossRefAgent(provider.getClient(), tracker);
+        const xrefAgent = new CrossRefAgent(provider);
         await xrefAgent.run(
           {
             projectName,
@@ -662,7 +687,7 @@ export async function handleGenerate(
       try {
         updateState({ phase: "architecture" });
 
-        const archAgent = new ArchitectureAgent(provider.getClient(), tracker);
+        const archAgent = new ArchitectureAgent(provider);
         await archAgent.run(
           {
             projectName,
@@ -706,7 +731,7 @@ export async function handleGenerate(
 
           // Try AI-generated index.md with <!-- TOC --> placeholder
           try {
-            const indexAgent = new IndexAgent(provider.getClient(), tracker);
+            const indexAgent = new IndexAgent(provider);
             await indexAgent.run(
               {
                 projectName,
@@ -771,8 +796,7 @@ export async function handleGenerate(
       // ── Step 10j: Remove empty directories left behind by agents ─────
       await deps.removeEmptyDirs(absoluteDestination);
     } finally {
-      tracker.stop();
-      await provider.shutdown();
+      await provider.cleanup();
     }
 
     // ── Step 10k: Complete phase ──────────────────────────────────────
@@ -931,6 +955,158 @@ export async function handleAuth(
   return cliOptions;
 }
 
+/**
+ * Two-step interactive provider + model selection used by handleConfig.
+ * Step 1: Select a provider from the list of connected providers.
+ * Step 2: If the provider has models, select one; otherwise use "default".
+ * @internal
+ */
+async function selectProviderAndModel(
+  deps: Dependencies,
+  client: any,
+  providers: AuthState["connectedProviders"],
+): Promise<ModelSelection> {
+  const providerOptions: ConfigOption[] = providers.map((p) => ({
+    value: { providerID: p.id, modelID: "default" },
+    label: p.id === "opencode" ? "OpenCode" : p.name,
+    description: `(${p.authMethod})`,
+  }));
+
+  const providerSelection = await deps.renderAndWait<ModelSelection>(
+    (resolve) =>
+      React.createElement(ConfigPrompt, {
+        options: providerOptions,
+        onSelect: resolve,
+        title: "Select a provider:",
+      }),
+  );
+
+  const availableModels = await deps.listProviderModels(
+    client,
+    providerSelection.providerID,
+  );
+
+  if (availableModels.length === 0) {
+    return providerSelection;
+  }
+
+  const modelOptions: ConfigOption[] = [
+    {
+      value: { providerID: providerSelection.providerID, modelID: "default" },
+      label: "Default",
+      description: "(let provider decide)",
+    },
+    ...availableModels.map((m) => ({
+      value: {
+        providerID: providerSelection.providerID,
+        // When a sub-provider is present (opencode meta-provider case), encode it
+        // in the modelID so OpenCodeProvider can route correctly. Without this,
+        // m.providerID ("github-copilot") would replace "opencode" as the top-level
+        // provider, causing CopilotProvider to be used instead of OpenCodeProvider.
+        modelID: m.providerID && m.providerID !== providerSelection.providerID
+          ? `${m.providerID}/${m.id}`
+          : m.id,
+      },
+      label: m.name,
+    })),
+  ];
+
+  return deps.renderAndWait<ModelSelection>(
+    (resolve) =>
+      React.createElement(ConfigPrompt, {
+        options: modelOptions,
+        onSelect: resolve,
+        title: "Select a model:",
+      }),
+  );
+}
+
+/** Print the confirmation message after saving config. @internal */
+function printConfigSaved(model: ModelSelection): void {
+  console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
+  console.log(`    Provider: ${model.providerID}`);
+  console.log(`    Model:    ${model.modelID}\n`);
+}
+
+/**
+ * Handle the `config` subcommand.
+ *
+ * Interactively prompts the user to select a provider/model and saves
+ * the configuration to `{cwd}/.hem/config.json`.
+ */
+export async function handleConfig(
+  deps: Dependencies = defaultDeps,
+): Promise<CLIOptions | null> {
+  const cliOptions: CLIOptions = {
+    source: "./src",
+    destination: "./docs",
+    files: "**/*",
+    concurrency: computeMaxConcurrency(),
+    model: undefined,
+    apiKey: undefined,
+    name: undefined,
+    verbose: false,
+    full: false,
+    command: "config",
+    authAction: undefined,
+    authTarget: undefined,
+  };
+
+  const { client, server } = await deps.startWithRetry(async () => {
+    const port = await deps.findFreePort();
+    return deps.createOpencode({ port });
+  });
+  trackServer(() => server.close());
+
+  try {
+    // Detect auth state to find connected providers.
+    const authState = await deps.detectAuthState(client as any);
+
+    // If no providers are connected, run auth first.
+    if (authState.connectedProviders.length === 0) {
+      const firstRunResult = await deps.handleFirstRun(client as any);
+      if (firstRunResult === null) {
+        // User chose to exit.
+        process.exitCode = 0;
+        return null;
+      }
+
+      // Re-detect auth state after first-run flow.
+      const updatedAuthState = await deps.detectAuthState(client as any);
+      if (updatedAuthState.connectedProviders.length === 0) {
+        process.stderr.write(
+          "No providers connected. Run `npx hem auth login` to set up authentication.\n",
+        );
+        process.exitCode = 2;
+        return null;
+      }
+
+      // Present config prompt with updated providers.
+      const updatedModel = await selectProviderAndModel(
+        deps,
+        client,
+        updatedAuthState.connectedProviders,
+      );
+      await deps.saveProjectConfig({ model: updatedModel });
+      printConfigSaved(updatedModel);
+      return cliOptions;
+    }
+
+    // Present config prompt with connected providers.
+    const model = await selectProviderAndModel(
+      deps,
+      client,
+      authState.connectedProviders,
+    );
+    await deps.saveProjectConfig({ model });
+    printConfigSaved(model);
+    return cliOptions;
+  } finally {
+    server.close();
+    untrackServer();
+  }
+}
+
 // ── Program builder ────────────────────────────────────────────────────
 
 /**
@@ -1012,6 +1188,15 @@ export function buildProgram(deps: Dependencies = defaultDeps): Command {
     )
     .action(async (action: string | undefined, target: string | undefined) => {
       await handleAuth(action, target, deps);
+    });
+
+  prog
+    .command("config")
+    .description(
+      "Configure Hem for this project. Interactively select a provider/model and save to .hem/config.json.",
+    )
+    .action(async () => {
+      await handleConfig(deps);
     });
 
   return prog;

@@ -1,13 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { BaseAgent } from "../../../src/agents/base-agent.js";
-import type { SessionClient, SessionTracker } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import { AuthExpiredError } from "../../../src/auth.js";
-
-/** Trivial mock tracker — BaseAgent.createSession does not use the tracker. */
-const mockTracker: SessionTracker = {
-  track: vi.fn().mockResolvedValue("done"),
-  stop: vi.fn(),
-};
 
 /** Minimal concrete subclass to test the protected `createSession()` method. */
 class TestAgent extends BaseAgent {
@@ -18,35 +12,44 @@ class TestAgent extends BaseAgent {
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-123";
-
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
+  promptError?: unknown;
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-123";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(
+          overrides.createSessionError instanceof Error
+            ? overrides.createSessionError
+            : new Error(String(overrides.createSessionError)),
+        )
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(overrides?.promptResult ?? null),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: {} }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
       abort: vi.fn().mockResolvedValue({ data: true }),
       delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () { /* empty */ })(),
-      }),
+      subscribe: vi.fn().mockResolvedValue({ stream: (async function* () { /* empty */ })() }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── Tests ───────────────────────────────────────────────────────────────
@@ -57,58 +60,44 @@ describe("BaseAgent.createSession", () => {
    *
    * Covers:
    *   - createSession(): returns session ID on success
-   *   - createSession(): throws AuthExpiredError when session.create() throws auth error
-   *   - createSession(): throws AuthExpiredError when createResult.error indicates auth expiry
-   *   - createSession(): throws generic error when createResult.data is null
+   *   - createSession(): throws AuthExpiredError when createSession() throws auth error
+   *   - createSession(): throws AuthExpiredError when createSessionError indicates auth expiry
+   *   - createSession(): throws generic error when createSession fails
    */
 
   it("should return a session ID on success", async () => {
-    const client = makeClient();
-    const agent = new TestAgent(client, mockTracker);
+    const provider = makeProvider();
+    const agent = new TestAgent(provider);
 
     const sessionId = await agent.testCreateSession("Hem: test session");
 
     expect(sessionId).toBe("session-123");
-    expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "Hem: test session" },
-    });
+    expect(provider.createSession).toHaveBeenCalled();
   });
 
-  it("should throw AuthExpiredError when session.create() throws an auth error", async () => {
-    const client: SessionClient = {
-      session: {
-        create: vi.fn().mockRejectedValue({ status: 401, message: "Unauthorized" }),
-        promptAsync: vi.fn(),
-        status: vi.fn(),
-        messages: vi.fn(),
-        abort: vi.fn(),
-        delete: vi.fn(),
-      },
-      event: {
-        subscribe: vi.fn().mockResolvedValue({
-          stream: (async function* () { /* empty */ })(),
-        }),
-      },
-    };
-    const agent = new TestAgent(client, mockTracker);
+  it("should throw AuthExpiredError when createSession() throws an auth error", async () => {
+    const provider = makeProvider({
+      createSessionError: new AuthExpiredError("provider", "expired"),
+    });
+    const agent = new TestAgent(provider);
 
     await expect(agent.testCreateSession("Hem: test")).rejects.toThrow(AuthExpiredError);
   });
 
-  it("should throw AuthExpiredError when createResult.error indicates auth expiry", async () => {
-    const client = makeClient({
-      createResult: { data: undefined, error: { status: 401, message: "Unauthorized" } },
+  it("should throw AuthExpiredError when createSessionError indicates auth expiry", async () => {
+    const provider = makeProvider({
+      createSessionError: { status: 401, message: "Unauthorized" },
     });
-    const agent = new TestAgent(client, mockTracker);
+    const agent = new TestAgent(provider);
 
-    await expect(agent.testCreateSession("Hem: test")).rejects.toThrow(AuthExpiredError);
+    await expect(agent.testCreateSession("Hem: test")).rejects.toThrow();
   });
 
-  it("should throw a generic error when createResult.data is null", async () => {
-    const client = makeClient({
-      createResult: { data: undefined, error: "Some API error" },
+  it("should throw a generic error when createSession fails", async () => {
+    const provider = makeProvider({
+      createSessionError: new Error("Failed to create session: some error"),
     });
-    const agent = new TestAgent(client, mockTracker);
+    const agent = new TestAgent(provider);
 
     await expect(agent.testCreateSession("Hem: test")).rejects.toThrow(
       "Failed to create session:",

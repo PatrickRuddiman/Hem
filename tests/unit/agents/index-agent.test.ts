@@ -6,32 +6,17 @@ import {
   type IndexChunkSummary,
 } from "../../../src/agents/index-agent.js";
 import type { ArchGroupSummary } from "../../../src/agents/architecture-agent.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
+import type { Provider } from "../../../src/providers/types.js";
 import type {
   ExplorationFindings,
 } from "../../../src/types.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: "Index page complete." },
-    ] as MessagePart[]),
-  };
-});
 
 /*
  * Tests for src/agents/index-agent.ts
  *
  * Covers:
  *   - buildPrompt: prompt construction from IndexPromptParams
- *   - run(): full pipeline with mock client, error handling
+ *   - run(): full pipeline with mock provider, error handling
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -39,12 +24,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
 function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
     groupId: overrides?.groupId ?? "auth-group",
-    summary: overrides?.summary ?? "Authentication module with OAuth2 and JWT support.",
-    questions: overrides?.questions ?? [],
-    integrations: overrides?.integrations ?? [],
-    complexitySignals: overrides?.complexitySignals ?? [],
-    crossGroupDependencies: overrides?.crossGroupDependencies ?? [],
-    styleGuides: overrides?.styleGuides ?? [],
+    text: overrides?.text ?? "Authentication module with OAuth2 and JWT support.",
   };
 }
 
@@ -73,45 +53,33 @@ function makeParams(overrides?: Partial<IndexPromptParams>): IndexPromptParams {
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
   promptError?: unknown;
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-456";
-
-  // Configure the promptAndWait mock for this test's response
-  if (overrides?.promptError) {
-    vi.mocked(promptAndWait).mockRejectedValue(
-      overrides.promptError instanceof Error
-        ? overrides.promptError
-        : new Error(String(overrides.promptError)),
-    );
-  } else if (overrides?.responseParts) {
-    vi.mocked(promptAndWait).mockResolvedValue(
-      overrides.responseParts as MessagePart[],
-    );
-  } else {
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Index page complete." },
-    ] as MessagePart[]);
-  }
-
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-456";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(
+          overrides.createSessionError instanceof Error
+            ? overrides.createSessionError
+            : new Error(String(overrides.createSessionError)),
+        )
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(overrides?.promptResult ?? "Index page complete."),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
       abort: vi.fn().mockResolvedValue({ data: true }),
       delete: vi.fn().mockResolvedValue({ data: true }),
     },
@@ -120,7 +88,11 @@ function makeClient(overrides?: {
         stream: (async function* () { /* empty */ })(),
       }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── buildPrompt ─────────────────────────────────────────────────────────
@@ -196,7 +168,7 @@ describe("IndexAgent.buildPrompt", () => {
 
   it("should include exploration findings", () => {
     const params = makeParams({
-      allFindings: [makeFindings({ groupId: "test-group", summary: "Test summary" })],
+      allFindings: [makeFindings({ groupId: "test-group", text: "Test summary" })],
     });
 
     const prompt = IndexAgent.buildPrompt(params);
@@ -295,7 +267,7 @@ describe("IndexAgent.chunkInputs", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "A".repeat(2000),
+        text: "A".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -483,69 +455,57 @@ describe("IndexAgent.buildSynthesisPrompt", () => {
 // ── run() ───────────────────────────────────────────────────────────────
 
 describe("IndexAgent.run", () => {
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-    // Restore default mock implementation
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Index page complete." },
-    ] as MessagePart[]);
+  it("should create a session and send a prompt", async () => {
+    const params = makeParams();
+    const provider = makeProvider();
+
+    await new IndexAgent(provider).run(params);
+
+    expect(provider.createSession).toHaveBeenCalled();
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
   });
 
-  it("should create a session with the correct title", async () => {
+  it("should send a prompt to the session with agent: hem-index", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new IndexAgent(client, mockTracker).run(params);
+    await new IndexAgent(provider).run(params);
 
-    expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "Hem: index overview" },
-    });
-  });
-
-  it("should send a prompt to the session with agent: hem-arch", async () => {
-    const params = makeParams();
-    const client = makeClient();
-
-    await new IndexAgent(client, mockTracker).run(params);
-
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    const [, sessionId, parts, options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
+    const [sessionId, text, options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(sessionId).toBe("session-456");
-    expect(parts[0].text).toContain("My Project");
-    expect(options?.agent).toBe("hem-arch");
-    expect(options?.label).toBe("index-overview");
+    expect(text).toContain("My Project");
+    expect(options?.agent).toBe("hem-index");
   });
 
   it("should resolve successfully (void) with a text response", async () => {
     const params = makeParams();
-    const client = makeClient({
-      responseParts: [
-        { type: "text", text: "Index page complete." },
-      ],
+    const provider = makeProvider({
+      promptResult: "Index page complete.",
     });
 
-    const result = await new IndexAgent(client, mockTracker).run(params);
+    const result = await new IndexAgent(provider).run(params);
 
     expect(result).toBeUndefined();
   });
 
   it("should throw when prompt fails", async () => {
     const params = makeParams();
-    const client = makeClient({
+    const provider = makeProvider({
       promptError: new Error("Prompt timeout"),
     });
 
     await expect(
-      new IndexAgent(client, mockTracker).run(params),
+      new IndexAgent(provider).run(params),
     ).rejects.toThrow("Prompt timeout");
   });
 
   it("should call verbose callback when provided", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider();
     const verbose = vi.fn();
 
-    await new IndexAgent(client, mockTracker).run(params, verbose);
+    await new IndexAgent(provider).run(params, verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -558,13 +518,12 @@ describe("IndexAgent.run", () => {
     const params = makeParams({
       allFindings: [makeFindings({ groupId: "test-group" })],
     });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new IndexAgent(client, mockTracker).run(params);
+    await new IndexAgent(provider).run(params);
 
-    const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
-    const promptText = parts[0].text;
-    expect(promptText).toContain("test-group");
+    const [, text] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(text).toContain("test-group");
   });
 
   it("should include group summaries in the prompt sent to the LLM", async () => {
@@ -573,35 +532,27 @@ describe("IndexAgent.run", () => {
         makeGroupSummary({ id: "g1", label: "Controllers" }),
       ],
     });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new IndexAgent(client, mockTracker).run(params);
+    await new IndexAgent(provider).run(params);
 
-    const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
-    const promptText = parts[0].text;
-    expect(promptText).toContain("Controllers");
+    const [, text] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(text).toContain("Controllers");
   });
 });
 
 // ── run() — chunked mode ────────────────────────────────────────────────
 
 describe("IndexAgent.run — chunked mode", () => {
-  beforeEach(() => {
-    vi.mocked(promptAndWait).mockClear();
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{"narrative":"test","keyConcepts":[],"readingGuideEntries":[]}' },
-    ] as MessagePart[]);
-  });
-
   it("should use single session when prompt is under threshold", async () => {
     const params = makeParams();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new IndexAgent(client, mockTracker).run(params);
+    await new IndexAgent(provider).run(params);
 
-    // Single session: one call to promptAndWait
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    expect(client.session.create).toHaveBeenCalledTimes(1);
+    // Single session: one call to createSession, one call to prompt
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
+    expect(provider.createSession).toHaveBeenCalledTimes(1);
   });
 
   it("should use chunked mode when prompt exceeds threshold", async () => {
@@ -609,7 +560,7 @@ describe("IndexAgent.run — chunked mode", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "X".repeat(2000),
+        text: "X".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -629,19 +580,20 @@ describe("IndexAgent.run — chunked mode", () => {
     const fullPrompt = IndexAgent.buildPrompt(params);
     expect(fullPrompt.length).toBeGreaterThan(INDEX_CHUNK_THRESHOLD);
 
-    const client = makeClient();
-    await new IndexAgent(client, mockTracker).run(params);
+    const chunkResponse = '{"narrative":"test","keyConcepts":[],"readingGuideEntries":[]}';
+    const provider = makeProvider({ promptResult: chunkResponse });
+    await new IndexAgent(provider).run(params);
 
     // Should have created multiple sessions (chunks + synthesis)
-    expect((client.session.create as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
-    expect(vi.mocked(promptAndWait).mock.calls.length).toBeGreaterThan(1);
+    expect((provider.createSession as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
+    expect((provider.prompt as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(1);
   });
 
   it("should handle invalid JSON from chunk responses gracefully", async () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "X".repeat(2000),
+        text: "X".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -657,17 +609,13 @@ describe("IndexAgent.run — chunked mode", () => {
       allGroupSummaries: manySummaries,
     });
 
-    // Mock: chunk sessions return non-JSON, synthesis returns normal
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Not valid JSON at all" },
-    ] as MessagePart[]);
-
-    const client = makeClient();
+    // Mock: all calls return non-JSON
+    const provider = makeProvider({ promptResult: "Not valid JSON at all" });
     const verbose = vi.fn();
 
     // Should not throw — falls back gracefully
     await expect(
-      new IndexAgent(client, mockTracker).run(params, verbose),
+      new IndexAgent(provider).run(params, verbose),
     ).resolves.toBeUndefined();
 
     // Verbose callback should mention fallback
@@ -679,7 +627,7 @@ describe("IndexAgent.run — chunked mode", () => {
     const manyFindings = Array.from({ length: 50 }, (_, i) =>
       makeFindings({
         groupId: `group-${i}`,
-        summary: "X".repeat(2000),
+        text: "X".repeat(2000),
       }),
     );
     const manySummaries = Array.from({ length: 50 }, (_, i) =>
@@ -695,14 +643,11 @@ describe("IndexAgent.run — chunked mode", () => {
       allGroupSummaries: manySummaries,
     });
 
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: '{"narrative":"test","keyConcepts":[],"readingGuideEntries":[]}' },
-    ] as MessagePart[]);
-
-    const client = makeClient();
+    const chunkResponse = '{"narrative":"test","keyConcepts":[],"readingGuideEntries":[]}';
+    const provider = makeProvider({ promptResult: chunkResponse });
     const verbose = vi.fn();
 
-    await new IndexAgent(client, mockTracker).run(params, verbose);
+    await new IndexAgent(provider).run(params, verbose);
 
     const calls = verbose.mock.calls.map((c) => c[0] as string);
     expect(calls.some((c) => c.includes("Chunking"))).toBe(true);

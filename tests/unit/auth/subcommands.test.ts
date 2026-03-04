@@ -465,7 +465,7 @@ describe("auth — handleAuthList", () => {
           providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-1" },
-              { id: "opencode", name: "OpenCode Zen", source: "api", key: "sk-2" },
+              { id: "opencode", name: "Opencode", source: "api", key: "sk-2" },
             ],
           } }),
         },
@@ -484,7 +484,7 @@ describe("auth — handleAuthList", () => {
 
       // 'anthropic' is longer than 'opencode', so opencode should have more padding.
       expect(anthropicLine).toContain("Anthropic");
-      expect(opencodeLine).toContain("OpenCode Zen");
+      expect(opencodeLine).toContain("Opencode");
     });
   });
 
@@ -531,7 +531,7 @@ describe("auth — handleAuthList", () => {
           providers: async () => ({ data: {
             providers: [
               { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
-              { id: "opencode", name: "OpenCode Zen", source: "api", key: "zen-key" },
+              { id: "opencode", name: "Opencode", source: "api", key: "zen-key" },
             ],
           } }),
         },

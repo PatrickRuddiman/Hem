@@ -71,7 +71,7 @@ describe("progress — Header", () => {
 
   it("renders the separator dot", () => {
     const { lastFrame } = render(
-      <Header modelLabel="opencode/gpt-5-nano" providerLabel="OpenCode Zen" />,
+      <Header modelLabel="opencode/gpt-5-nano" providerLabel="Opencode" />,
     );
     const frame = lastFrame()!;
 
@@ -80,7 +80,7 @@ describe("progress — Header", () => {
 
   it("renders different model labels correctly", () => {
     const { lastFrame } = render(
-      <Header modelLabel="opencode/gpt-5-nano" providerLabel="OpenCode Zen" />,
+      <Header modelLabel="opencode/gpt-5-nano" providerLabel="Opencode" />,
     );
     const frame = lastFrame()!;
 
@@ -114,11 +114,11 @@ describe("progress — Header", () => {
 
   it("renders the provider label", () => {
     const { lastFrame } = render(
-      <Header modelLabel="opencode/gpt-5-nano" providerLabel="OpenCode Zen" />,
+      <Header modelLabel="opencode/gpt-5-nano" providerLabel="Opencode" />,
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("OpenCode Zen");
+    expect(frame).toContain("Opencode");
   });
 });
 
@@ -461,7 +461,7 @@ describe("progress — App", () => {
   it("passes providerLabel from state to Header", () => {
     const state = createProgressState({
       modelLabel: "opencode/gpt-5-nano",
-      providerLabel: "OpenCode Zen",
+      providerLabel: "Opencode",
     });
     const onStateRef = vi.fn();
     const { lastFrame } = render(
@@ -469,7 +469,7 @@ describe("progress — App", () => {
     );
     const frame = lastFrame()!;
 
-    expect(frame).toContain("OpenCode Zen");
+    expect(frame).toContain("Opencode");
     expect(frame).toContain("opencode/gpt-5-nano");
   });
 

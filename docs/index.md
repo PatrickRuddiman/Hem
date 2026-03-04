@@ -16,7 +16,7 @@ someone remembered to write down months ago.
 Hem is designed for software engineers and teams who want accurate, up-to-date
 project documentation without the maintenance burden. It supports any codebase
 and works with multiple LLM providers through OAuth, API keys, or free models
-via the OpenCode Zen catalog.
+via the OpenCode catalog.
 
 ## Key concepts
 

@@ -11,6 +11,22 @@ function makeConfig(overrides?: Partial<ProviderConfig>): ProviderConfig {
   };
 }
 
+function makeMockCopilotClientForUnit() {
+  const mockSession = {
+    sessionId: "unit-session-1",
+    send: vi.fn().mockResolvedValue(""),
+    abort: vi.fn().mockResolvedValue(undefined),
+    destroy: vi.fn().mockResolvedValue(undefined),
+    getMessages: vi.fn().mockResolvedValue([]),
+    on: vi.fn().mockReturnValue(() => {}),
+  };
+  return {
+    createSession: vi.fn().mockResolvedValue(mockSession),
+    deleteSession: vi.fn().mockResolvedValue(undefined),
+    on: vi.fn().mockReturnValue(() => {}),
+  };
+}
+
 function makeMockFactory(overrides?: {
   client?: unknown;
   stop?: ReturnType<typeof vi.fn>;
@@ -20,23 +36,7 @@ function makeMockFactory(overrides?: {
     return vi.fn().mockRejectedValue(overrides.shouldThrow) as unknown as CreateCopilotClientFn;
   }
 
-  const mockClient = overrides?.client ?? {
-    session: {
-      create: vi.fn(),
-      promptAsync: vi.fn(),
-      status: vi.fn().mockResolvedValue({ data: {} }),
-      messages: vi.fn(),
-      abort: vi.fn(),
-      delete: vi.fn(),
-    },
-    event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () {
-          /* empty */
-        })(),
-      }),
-    },
-  };
+  const mockClient = overrides?.client ?? makeMockCopilotClientForUnit();
 
   const stopFn = overrides?.stop ?? vi.fn().mockResolvedValue(undefined);
 
@@ -105,13 +105,14 @@ describe("CopilotProvider", () => {
       expect(factory).toHaveBeenCalledWith("copilot_token");
     });
 
-    it("throws when no GitHub token is available", async () => {
+    it("calls factory with undefined when no GitHub token env var is set", async () => {
       delete process.env.COPILOT_GITHUB_TOKEN;
       delete process.env.GH_TOKEN;
       delete process.env.GITHUB_TOKEN;
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
-      await expect(provider.initialize()).rejects.toThrow("No GitHub token found");
+      await provider.initialize();
+      expect(factory).toHaveBeenCalledWith(undefined);
     });
 
     it("throws descriptive error when client fails to start", async () => {
@@ -125,7 +126,7 @@ describe("CopilotProvider", () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory({ shouldThrow: new Error("spawn copilot ENOENT") });
       const provider = new CopilotProvider(makeConfig(), factory);
-      await expect(provider.initialize()).rejects.toThrow("copilot CLI is installed");
+      await expect(provider.initialize()).rejects.toThrow("Copilot CLI is installed");
     });
 
     it("is a no-op when called a second time (idempotent)", async () => {
@@ -138,57 +139,105 @@ describe("CopilotProvider", () => {
     });
   });
 
-  describe("getClient", () => {
-    it("throws if called before initialize", () => {
+  describe("session and event properties", () => {
+    it("session.promptAsync does not throw before initialize (returns error)", async () => {
       const provider = new CopilotProvider(makeConfig(), makeMockFactory());
-      expect(() => provider.getClient()).toThrow("CopilotProvider has not been initialized");
+      const result = await provider.session.promptAsync({
+        path: { id: "no-session" },
+        body: { parts: [{ type: "text", text: "hi" }] },
+      });
+      expect(result).toHaveProperty("error");
     });
 
-    it("returns the SessionClient after initialization", async () => {
+    it("session property is accessible after initialization", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
-      const client = provider.getClient();
-      expect(client).toHaveProperty("session");
-      expect(client).toHaveProperty("event");
-    });
-
-    it("returns the same client on repeated calls", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
-      const factory = makeMockFactory();
-      const provider = new CopilotProvider(makeConfig(), factory);
-      await provider.initialize();
-      const a = provider.getClient();
-      const b = provider.getClient();
-      expect(a).toBe(b);
+      expect(provider.session).toHaveProperty("promptAsync");
+      expect(provider.event).toHaveProperty("subscribe");
     });
   });
 
-  describe("createTracker", () => {
-    it("throws if called before initialize", () => {
+  describe("createSession", () => {
+    it("throws if called before initialize", async () => {
       const provider = new CopilotProvider(makeConfig(), makeMockFactory());
-      expect(() => provider.createTracker()).toThrow("CopilotProvider has not been initialized");
+      await expect(provider.createSession()).rejects.toThrow("CopilotProvider not initialized");
     });
 
-    it("returns a SessionTracker with track and stop methods", async () => {
+    it("returns a session ID after initialization", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const mockSession = {
+        sessionId: "copilot-session-1",
+        send: vi.fn().mockResolvedValue(""),
+        abort: vi.fn().mockResolvedValue(undefined),
+        destroy: vi.fn().mockResolvedValue(undefined),
+        getMessages: vi.fn().mockResolvedValue([]),
+        on: vi.fn().mockReturnValue(() => {}),
+      };
+      const mockCopilotClient = {
+        createSession: vi.fn().mockResolvedValue(mockSession),
+        deleteSession: vi.fn().mockResolvedValue(undefined),
+        on: vi.fn().mockReturnValue(() => {}),
+      };
+      const factory = vi.fn().mockResolvedValue({
+        client: mockCopilotClient,
+        stop: vi.fn().mockResolvedValue(undefined),
+      });
+      const provider = new CopilotProvider(makeConfig(), factory as unknown as CreateCopilotClientFn);
+      await provider.initialize();
+      const sessionId = await provider.createSession();
+      expect(sessionId).toBe("copilot-session-1");
+    });
+  });
+
+  describe("verbose logging", () => {
+    it("calls verbose with client start message during initialize", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const verboseFn = vi.fn();
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig({ verbose: verboseFn }), factory);
+      await provider.initialize();
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Starting client"));
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Client started"));
+    });
+
+    it("calls verbose with session created message during createSession", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const verboseFn = vi.fn();
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig({ verbose: verboseFn }), factory);
+      await provider.initialize();
+      await provider.createSession();
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Session created"));
+    });
+
+    it("calls verbose with client stopped message during cleanup", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const verboseFn = vi.fn();
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig({ verbose: verboseFn }), factory);
+      await provider.initialize();
+      await provider.cleanup();
+      expect(verboseFn).toHaveBeenCalledWith(expect.stringContaining("[copilot] Client stopped"));
+    });
+
+    it("does not call verbose when no verbose function is provided", async () => {
+      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
+      const factory = makeMockFactory();
+      const provider = new CopilotProvider(makeConfig(), factory);
+      // Should not throw even without verbose configured
+      await expect(provider.initialize()).resolves.toBeUndefined();
+    });
+  });
+
+  describe("model format", () => {
+    it("returns undefined for model before any session is created", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
-      const tracker = provider.createTracker();
-      expect(typeof tracker.track).toBe("function");
-      expect(typeof tracker.stop).toBe("function");
-    });
-
-    it("returns a new tracker on each call", async () => {
-      process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
-      const factory = makeMockFactory();
-      const provider = new CopilotProvider(makeConfig(), factory);
-      await provider.initialize();
-      const a = provider.createTracker();
-      const b = provider.createTracker();
-      expect(a).not.toBe(b);
+      expect(provider.model).toBeUndefined();
     });
   });
 
@@ -208,13 +257,13 @@ describe("CopilotProvider", () => {
       await expect(provider.shutdown()).resolves.toBeUndefined();
     });
 
-    it("nulls the client after shutdown", async () => {
+    it("prevents createSession after shutdown", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
       await provider.shutdown();
-      expect(() => provider.getClient()).toThrow("CopilotProvider has not been initialized");
+      await expect(provider.createSession()).rejects.toThrow("CopilotProvider not initialized");
     });
   });
 });

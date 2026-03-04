@@ -4,6 +4,7 @@ import { render, cleanup } from "ink-testing-library";
 import {
   AuthPrompt,
   ApiKeyInput,
+  ConfigPrompt,
   FreeModelPicker,
   OAuthProviderSelect,
   OAuthWaiting,
@@ -12,6 +13,8 @@ import type {
   AuthChoice,
   AuthPromptProps,
   ApiKeyInputProps,
+  ConfigOption,
+  ConfigPromptProps,
   FreeModelPickerProps,
   OAuthProviderOption,
   OAuthProviderSelectProps,
@@ -22,6 +25,7 @@ import {
   ARROW_DOWN,
   ENTER,
   BACKSPACE,
+  sampleConfigOptions,
   sampleModels,
   sampleProviders,
   sampleOAuthProviders,
@@ -76,7 +80,7 @@ describe("progress — AuthPrompt", () => {
       "Manually paste an API key for any supported provider.",
     );
     expect(frame).toContain(
-      "Try free models from OpenCode Zen. No account required to start.",
+      "Try free models from Opencode. No account required to start.",
     );
     expect(frame).toContain("Set up later and come back.");
   });
@@ -906,6 +910,194 @@ describe("progress — OAuthWaiting", () => {
   });
 });
 
+// ── ConfigPrompt ──────────────────────────────────────────────────────
+
+describe("progress — ConfigPrompt", () => {
+  it("renders the header text", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain(
+      "Select a provider and model for this project:",
+    );
+  });
+
+  it("renders all option labels", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Anthropic — claude-sonnet-4");
+    expect(frame).toContain("OpenAI — gpt-5");
+    expect(frame).toContain("Google — gemini-3-pro");
+  });
+
+  it("renders descriptions when present", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Fast and capable model from Anthropic.");
+    expect(frame).toContain("Latest model from OpenAI.");
+  });
+
+  it("renders the help footer", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("Use arrow keys to navigate, Enter to confirm.");
+  });
+
+  it("shows pointer on the first option by default", () => {
+    const onSelect = vi.fn();
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+    const frame = lastFrame()!;
+
+    expect(frame).toContain("\u276F Anthropic — claude-sonnet-4");
+  });
+
+  it("calls onSelect with the first option's ModelSelection on Enter", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      providerID: "anthropic",
+      modelID: "claude-sonnet-4",
+    });
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("navigates down and selects the second option", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      providerID: "openai",
+      modelID: "gpt-5",
+    });
+  });
+
+  it("navigates to the third option and selects it", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      providerID: "google",
+      modelID: "gemini-3-pro",
+    });
+  });
+
+  it("does not go above the first option on up-arrow at top", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_UP);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      providerID: "anthropic",
+      modelID: "claude-sonnet-4",
+    });
+  });
+
+  it("does not go below the last option on down-arrow at bottom", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    // Try to go past the last option
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      providerID: "google",
+      modelID: "gemini-3-pro",
+    });
+  });
+
+  it("navigates down then up correctly", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={onSelect} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    stdin.write(ARROW_UP);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith({
+      providerID: "openai",
+      modelID: "gpt-5",
+    });
+  });
+
+  it("does not call onSelect when options list is empty", async () => {
+    const onSelect = vi.fn();
+    const { stdin } = render(
+      <ConfigPrompt options={[]} onSelect={onSelect} />,
+    );
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+});
+
 // ── Type exports ───────────────────────────────────────────────────────
 
 describe("progress — type exports", () => {
@@ -965,5 +1157,23 @@ describe("progress — type exports", () => {
     };
     expect(props.providerName).toBe("Test");
     expect(props.url).toBe("https://example.com");
+  });
+
+  it("exports ConfigOption interface", () => {
+    const option: ConfigOption = {
+      value: { providerID: "test", modelID: "test-model" },
+      label: "Test — test-model",
+    };
+    expect(option.value.providerID).toBe("test");
+    expect(option.label).toBe("Test — test-model");
+  });
+
+  it("exports ConfigPromptProps interface", () => {
+    const props: ConfigPromptProps = {
+      options: [],
+      onSelect: vi.fn(),
+    };
+    expect(props.options).toEqual([]);
+    expect(props.onSelect).toBeDefined();
   });
 });

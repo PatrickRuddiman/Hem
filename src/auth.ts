@@ -13,6 +13,7 @@ import type {
   ConnectedProvider,
   FreeModelInfo,
   ModelSelection,
+  ProjectConfig,
   UserPreferences,
 } from "./types.js";
 import type { AuthChoice, OAuthProviderOption } from "./progress.js";
@@ -98,19 +99,87 @@ export async function savePreferences(
   await writeFile(filePath, JSON.stringify(prefs, null, 2) + "\n", "utf-8");
 }
 
+// ── Project Config I/O ─────────────────────────────────────────────────
+
+/** Default directory for project-local Hem configuration. */
+export const PROJECT_CONFIG_DIR = join(process.cwd(), ".hem");
+
+/** Full path to the project config file. */
+export const PROJECT_CONFIG_PATH = join(PROJECT_CONFIG_DIR, "config.json");
+
+/**
+ * Resolve the project config file path.
+ * Uses the provided `configDir` override (for testing) or the default `PROJECT_CONFIG_DIR`.
+ */
+function resolveProjectConfigPath(configDir?: string): {
+  dir: string;
+  filePath: string;
+} {
+  const dir = configDir ?? PROJECT_CONFIG_DIR;
+  return { dir, filePath: join(dir, "config.json") };
+}
+
+/**
+ * Load project-local configuration from `{cwd}/.hem/config.json`.
+ *
+ * - Returns `null` if the file does not exist.
+ * - Auto-creates the `.hem/` directory if missing.
+ * - Handles JSON parse errors gracefully by returning `null`.
+ *
+ * @param configDir — Override for the config directory (used in tests).
+ */
+export async function loadProjectConfig(
+  configDir?: string,
+): Promise<ProjectConfig | null> {
+  const { dir, filePath } = resolveProjectConfigPath(configDir);
+
+  // Ensure the config directory exists (idempotent).
+  await mkdir(dir, { recursive: true });
+
+  try {
+    const raw = await readFile(filePath, "utf-8");
+    const parsed: ProjectConfig = JSON.parse(raw);
+    return parsed;
+  } catch {
+    // File doesn't exist or JSON is malformed — both are non-fatal.
+    return null;
+  }
+}
+
+/**
+ * Save project-local configuration to `{cwd}/.hem/config.json`.
+ *
+ * Writes formatted JSON (2-space indent) for human readability.
+ * Auto-creates the `.hem/` directory if missing.
+ *
+ * @param config — The project config object to persist.
+ * @param configDir — Override for the config directory (used in tests).
+ */
+export async function saveProjectConfig(
+  config: ProjectConfig,
+  configDir?: string,
+): Promise<void> {
+  const { dir, filePath } = resolveProjectConfigPath(configDir);
+
+  // Ensure the config directory exists (idempotent).
+  await mkdir(dir, { recursive: true });
+
+  await writeFile(filePath, JSON.stringify(config, null, 2) + "\n", "utf-8");
+}
+
 // ── Free Model Fetching ────────────────────────────────────────────────
 
-/** URL for the OpenCode Zen model catalog. */
+/** URL for the Opencode model catalog. */
 export const ZEN_CATALOG_URL = "https://opencode.ai/zen/v1/models";
 
 /** Error message when the Zen catalog is unreachable. */
 export const ZEN_FETCH_ERROR =
-  "Could not reach OpenCode Zen model catalog.\n" +
+  "Could not reach Opencode model catalog.\n" +
   "  Check your internet connection, or log in with an existing provider:\n" +
   "  npx hem auth login\n";
 
 /**
- * Custom error class thrown when the OpenCode Zen model catalog cannot be
+ * Custom error class thrown when the Opencode model catalog cannot be
  * reached (network error, timeout, non-200 status, invalid JSON).
  *
  * Used to distinguish catalog connectivity failures from other errors so
@@ -179,7 +248,7 @@ export function classifyRetention(
 }
 
 /**
- * Fetch free models from the OpenCode Zen model catalog.
+ * Fetch free models from the Opencode model catalog.
  *
  * 1. Fetches from `https://opencode.ai/zen/v1/models` using the global `fetch` API.
  * 2. Filters models where `pricing.input === 0 && pricing.output === 0`.
@@ -297,6 +366,27 @@ export async function validateStoredModel(
   const result = await client.config.providers();
   const sdkProviders: any[] = result.data?.providers ?? [];
 
+  // Handle the opencode meta-provider with an encoded sub-provider in modelID.
+  // When the user selects "opencode" provider + a sub-provider model via `hem config`,
+  // the modelID is stored as "subProvider/modelID" (e.g. "github-copilot/opus-4.6").
+  // "opencode" is not a real entry in the SDK provider list, so we validate by
+  // splitting the modelID and checking the sub-provider instead.
+  if (providerID === "opencode" && modelID !== "default" && modelID.includes("/")) {
+    const slash = modelID.indexOf("/");
+    const subProviderID = modelID.slice(0, slash);
+    const subModelID = modelID.slice(slash + 1);
+    const subProvider = sdkProviders.find((p: any) => p.id === subProviderID);
+    if (!subProvider) return false;
+    if (
+      subProvider.models &&
+      typeof subProvider.models === "object" &&
+      Object.keys(subProvider.models).length > 0
+    ) {
+      return subModelID in subProvider.models;
+    }
+    return true;
+  }
+
   // Check if the provider exists.
   const provider = sdkProviders.find((p: any) => p.id === providerID);
   if (!provider) {
@@ -321,6 +411,48 @@ export async function validateStoredModel(
 
   // No models map → assume valid (can't verify further).
   return true;
+}
+
+// ── Provider Model Listing ─────────────────────────────────────────────
+
+/**
+ * List available models for a provider by querying the OpenCode provider metadata.
+ * Returns [] if the provider has no models map or the API call fails.
+ */
+export async function listProviderModels(
+  client: any,
+  providerID: string,
+): Promise<{ id: string; name: string; providerID?: string }[]> {
+  try {
+    const result = await client.config.providers();
+    const data = result.data ?? result;
+    const allProviders: any[] = data.providers ?? [];
+
+    // For the "opencode" meta-provider, flatten models from all sub-providers
+    // (e.g. anthropic, openai) so the user can pick any available model.
+    if (providerID === "opencode") {
+      return allProviders
+        .flatMap((p: any) => {
+          if (!p.models || typeof p.models !== "object") return [];
+          return Object.entries(
+            p.models as Record<string, { name?: string }>,
+          ).map(([modelId, meta]) => ({
+            id: modelId,
+            name: `${p.name ?? p.id} \u2014 ${(meta as any)?.name ?? modelId}`,
+            providerID: p.id as string,
+          }));
+        })
+        .sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    const provider = allProviders.find((p: any) => p.id === providerID);
+    if (!provider?.models || typeof provider.models !== "object") return [];
+    return Object.entries(provider.models as Record<string, { name?: string }>)
+      .map(([id, meta]) => ({ id, name: meta?.name ?? id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return [];
+  }
 }
 
 // ── Auth Expiry Detection ──────────────────────────────────────────────
@@ -866,7 +998,7 @@ export async function handleOAuthFlow(
 /**
  * Handle the "free models" sub-flow of the first-run prompt.
  *
- * Fetches free models from the OpenCode Zen catalog via `fetchFreeModels()`,
+ * Fetches free models from the Opencode catalog via `fetchFreeModels()`,
  * renders the `FreeModelPicker` with the results, and returns the user's
  * selection as a `ModelSelection`.
  *

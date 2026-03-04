@@ -555,19 +555,19 @@ describe("CLI entry point — handleGenerate", () => {
       expect(initialState.modelLabel).toBe("opencode/default");
     });
 
-    it("should use 'OpenCode Zen' for opencode provider when matched", async () => {
+    it("should use 'Opencode' for opencode provider when matched", async () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: true,
           connectedProviders: [
-            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+            { id: "opencode", name: "Opencode", authMethod: "oauth" as const },
           ],
           activeModel: undefined,
           isFirstRun: false,
         } satisfies AuthState),
         resolveActualModel: vi.fn().mockResolvedValue({
           modelLabel: "opencode/gpt-5-nano",
-          providerLabel: "OpenCode Zen",
+          providerLabel: "Opencode",
         }),
       });
 
@@ -583,7 +583,7 @@ describe("CLI entry point — handleGenerate", () => {
       );
 
       const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
-      expect(initialState.providerLabel).toBe("OpenCode Zen");
+      expect(initialState.providerLabel).toBe("Opencode");
     });
 
     it("should set providerLabel correctly when model comes from preferences", async () => {
@@ -627,7 +627,7 @@ describe("CLI entry point — handleGenerate", () => {
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: false,
           connectedProviders: [
-            { id: "opencode", name: "OpenCode Zen", authMethod: "oauth" as const },
+            { id: "opencode", name: "Opencode", authMethod: "oauth" as const },
           ],
           activeModel: undefined,
           isFirstRun: true,
@@ -638,7 +638,7 @@ describe("CLI entry point — handleGenerate", () => {
         } satisfies ModelSelection),
         resolveActualModel: vi.fn().mockResolvedValue({
           modelLabel: "opencode/gpt-5-nano",
-          providerLabel: "OpenCode Zen",
+          providerLabel: "Opencode",
         }),
       });
 
@@ -653,7 +653,7 @@ describe("CLI entry point — handleGenerate", () => {
       );
 
       const initialState = (deps.renderDashboard as ReturnType<typeof vi.fn>).mock.calls[0][0] as ProgressState;
-      expect(initialState.providerLabel).toBe("OpenCode Zen");
+      expect(initialState.providerLabel).toBe("Opencode");
       expect(initialState.modelLabel).toBe("opencode/gpt-5-nano");
     });
   });
@@ -663,6 +663,7 @@ describe("CLI entry point — handleGenerate", () => {
   describe("first-run flow", () => {
     it("should call handleFirstRun when no credentials and no model override", async () => {
       const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({}),
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: false,
           connectedProviders: [],
@@ -735,6 +736,7 @@ describe("CLI entry point — handleGenerate", () => {
 
     it("should return null and set exitCode 0 when handleFirstRun returns null (user exits)", async () => {
       const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({}),
         detectAuthState: vi.fn().mockResolvedValue({
           hasCredentials: false,
           connectedProviders: [],
@@ -875,6 +877,7 @@ describe("CLI entry point — handleGenerate", () => {
     it("should call detectAuthState before handleFirstRun", async () => {
       const callOrder: string[] = [];
       const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({}),
         detectAuthState: vi.fn().mockImplementation(async () => {
           callOrder.push("detectAuthState");
           return {
@@ -897,6 +900,226 @@ describe("CLI entry point — handleGenerate", () => {
 
       expect(callOrder.indexOf("detectAuthState")).toBeLessThan(
         callOrder.indexOf("handleFirstRun"),
+      );
+    });
+  });
+
+  // ── Exit-if-unconfigured guard ─────────────────────────────────────
+
+  describe("exit-if-unconfigured guard", () => {
+    it("should exit with code 2 when no project config and no --model/--api-key", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue(null),
+      });
+
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(2);
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+    });
+
+    it("should write error message directing user to run hem config", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue(null),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(stderrSpy).toHaveBeenCalledTimes(1);
+      const msg = stderrSpy.mock.calls[0]![0] as string;
+      expect(msg).toContain("hem config");
+    });
+
+    it("should NOT exit when project config exists", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        }),
+      });
+
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      expect(result).not.toBeNull();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should NOT exit when --model flag is provided even without project config", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue(null),
+      });
+
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
+
+      expect(result).not.toBeNull();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should NOT exit when --api-key flag is provided even without project config", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue(null),
+      });
+
+      const result = await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "anthropic/claude-sonnet-4",
+          apiKey: "sk-ant-xxx",
+        },
+        deps,
+      );
+
+      expect(result).not.toBeNull();
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("should use project config model when no --model flag", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        }),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "anthropic/claude-sonnet-4",
+          providerLabel: "Anthropic",
+        }),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      // Should NOT trigger first-run because project config provides a model
+      expect(deps.handleFirstRun).not.toHaveBeenCalled();
+      // Should use the project config model for label resolution
+      expect(deps.resolveActualModel).toHaveBeenCalledTimes(1);
+    });
+
+    it("should prefer --model flag over project config model", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        }),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "opencode/gpt-5-nano",
+          providerLabel: "Opencode",
+        }),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+          model: "opencode/gpt-5-nano",
+        },
+        deps,
+      );
+
+      // resolveActualModel should have been called with the --model flag value
+      const callArgs = (deps.resolveActualModel as ReturnType<typeof vi.fn>).mock.calls[0];
+      expect(callArgs![1]).toEqual({
+        providerID: "opencode",
+        modelID: "gpt-5-nano",
+      });
+    });
+
+    it("should prefer project config model over global preferences", async () => {
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        }),
+        loadPreferences: vi.fn().mockResolvedValue({
+          model: { providerID: "opencode", modelID: "gpt-5-nano" },
+          agreedToFreeModelTerms: false,
+          lastUsedAt: undefined,
+        }),
+        resolveActualModel: vi.fn().mockResolvedValue({
+          modelLabel: "anthropic/claude-sonnet-4",
+          providerLabel: "Anthropic",
+        }),
+      });
+
+      await handleGenerate(
+        {
+          source: "./src",
+          destination: "./docs",
+          files: "**/*",
+          concurrency: 5,
+        },
+        deps,
+      );
+
+      // resolveActualModel should receive the project config model, not preferences
+      const callArgs = (deps.resolveActualModel as ReturnType<typeof vi.fn>).mock.calls[0];
+      expect(callArgs![1]).toEqual({
+        providerID: "anthropic",
+        modelID: "claude-sonnet-4",
+      });
+    });
+
+    it("should call loadProjectConfig before createOpencode", async () => {
+      const callOrder: string[] = [];
+      const deps = createMockDeps({
+        loadProjectConfig: vi.fn().mockImplementation(async () => {
+          callOrder.push("loadProjectConfig");
+          return { model: { providerID: "opencode", modelID: "default" } };
+        }),
+        createOpencode: vi.fn().mockImplementation(async () => {
+          callOrder.push("createOpencode");
+          return { client: createMockClient(), server: createMockServer() };
+        }),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(callOrder.indexOf("loadProjectConfig")).toBeLessThan(
+        callOrder.indexOf("createOpencode"),
       );
     });
   });

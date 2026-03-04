@@ -1,31 +1,12 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
-import type { SessionClient, MessagePart, SessionTracker } from "../../../src/session.js";
-import { promptAndWait } from "../../../src/session.js";
-
-/** Trivial mock tracker — promptAndWait is mocked at module level so this is never called. */
-const mockTracker: SessionTracker = { track: vi.fn().mockResolvedValue("done"), stop: vi.fn() };
+import type { Provider } from "../../../src/providers/types.js";
 import type {
   GenerationContext,
   FileGroup,
   FileInfo,
   ExplorationFindings,
-  CodeQuestion,
-  IntegrationDiscovery,
-  ComplexitySignal,
-  StyleGuideReference,
 } from "../../../src/types.js";
-
-// Mock promptAndWait so agent tests don't go through real polling
-vi.mock("../../../src/session.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../../src/session.js")>();
-  return {
-    ...actual,
-    promptAndWait: vi.fn().mockResolvedValue([
-      { type: "text", text: "Documentation complete." },
-    ] as MessagePart[]),
-  };
-});
 
 /*
  * Tests for src/agents/documentation-agent.ts
@@ -34,7 +15,7 @@ vi.mock("../../../src/session.js", async (importOriginal) => {
  *   - buildPrompt: prompt construction from FileGroup and GenerationContext
  *   - formatFindings: exploration findings formatting
  *   - summarizeCrossGroupFindings: cross-group context summarization
- *   - run(): full pipeline with mock client (returns void)
+ *   - run(): full pipeline with mock provider (returns void)
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -63,12 +44,7 @@ function makeGroup(overrides?: Partial<FileGroup>): FileGroup {
 function makeFindings(overrides?: Partial<ExplorationFindings>): ExplorationFindings {
   return {
     groupId: overrides?.groupId ?? "test-group",
-    questions: overrides?.questions ?? [],
-    integrations: overrides?.integrations ?? [],
-    complexitySignals: overrides?.complexitySignals ?? [],
-    crossGroupDependencies: overrides?.crossGroupDependencies ?? [],
-    styleGuides: overrides?.styleGuides ?? [],
-    summary: overrides?.summary ?? "Test group handles authentication and user management.",
+    text: overrides?.text ?? "Test group handles authentication and user management.",
   };
 }
 
@@ -87,185 +63,68 @@ function makeContext(overrides?: Partial<GenerationContext>): GenerationContext 
   };
 }
 
-function makeClient(overrides?: {
-  createResult?: { data?: { id: string }; error?: unknown };
-  responseParts?: Array<{ type: string; text?: string }>;
+function makeProvider(overrides?: {
+  sessionId?: string;
+  promptResult?: string | null;
   promptError?: unknown;
-  createError?: unknown;
-}): SessionClient {
-  const sessionId = overrides?.createResult?.data?.id ?? "session-123";
-
-  // Configure the promptAndWait mock for this test's response
-  if (overrides?.promptError) {
-    vi.mocked(promptAndWait).mockRejectedValue(
-      overrides.promptError instanceof Error
-        ? overrides.promptError
-        : new Error(String(overrides.promptError)),
-    );
-  } else if (overrides?.responseParts) {
-    vi.mocked(promptAndWait).mockResolvedValue(
-      overrides.responseParts as MessagePart[],
-    );
-  } else {
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Documentation complete." },
-    ] as MessagePart[]);
-  }
-
+  createSessionError?: unknown;
+}): Provider {
+  const sessionId = overrides?.sessionId ?? "session-123";
   return {
+    name: "test",
+    model: undefined,
+    createSession: overrides?.createSessionError
+      ? vi.fn().mockRejectedValue(overrides.createSessionError)
+      : vi.fn().mockResolvedValue(sessionId),
+    prompt: overrides?.promptError
+      ? vi.fn().mockRejectedValue(
+          overrides.promptError instanceof Error
+            ? overrides.promptError
+            : new Error(String(overrides.promptError)),
+        )
+      : vi.fn().mockResolvedValue(overrides?.promptResult ?? null),
+    cleanup: vi.fn().mockResolvedValue(undefined),
     session: {
-      create: overrides?.createError
-        ? vi.fn().mockRejectedValue(
-            overrides.createError instanceof Error
-              ? overrides.createError
-              : new Error(String(overrides.createError)),
-          )
-        : vi.fn().mockResolvedValue(
-            overrides?.createResult ?? { data: { id: sessionId } },
-          ),
       promptAsync: vi.fn().mockResolvedValue({ data: undefined }),
-      status: vi.fn().mockResolvedValue({ data: { [sessionId]: { type: "idle" } } }),
-      messages: vi.fn().mockResolvedValue({ data: [], error: undefined }),
       abort: vi.fn().mockResolvedValue({ data: true }),
       delete: vi.fn().mockResolvedValue({ data: true }),
     },
     event: {
-      subscribe: vi.fn().mockResolvedValue({
-        stream: (async function* () { /* empty */ })(),
-      }),
+      subscribe: vi.fn().mockResolvedValue({ stream: (async function* () { /* empty */ })() }),
     },
-  };
+    config: {
+      model: { providerID: "test", modelID: "default" },
+      destinationPath: "/docs",
+    },
+  } as unknown as Provider;
 }
 
 // ── formatFindings ──────────────────────────────────────────────────────
 
 describe("DocumentationAgent.formatFindings", () => {
-  it("should include the summary", () => {
-    const findings = makeFindings({ summary: "Manages user authentication flows." });
+  it("should return the findings text verbatim", () => {
+    const findings = makeFindings({ text: "Manages user authentication flows." });
 
     const result = DocumentationAgent.formatFindings(findings);
 
-    expect(result).toContain("**Summary**: Manages user authentication flows.");
+    expect(result).toBe("Manages user authentication flows.");
   });
 
-  it("should format questions with category and context", () => {
-    const question: CodeQuestion = {
-      question: "How does the JWT token refresh work?",
-      context: "Token refresh logic in auth.ts:42",
-      category: "operational",
-      suggestedSource: "RFC 7519",
-    };
-    const findings = makeFindings({ questions: [question] });
+  it("should return the full exploration report text unchanged", () => {
+    const text = "### Summary\nHandles JWT auth.\n\n### Integrations Discovered\nRedis for sessions.";
+    const findings = makeFindings({ text });
 
     const result = DocumentationAgent.formatFindings(findings);
 
-    expect(result).toContain("**Questions to answer**:");
-    expect(result).toContain("[operational] How does the JWT token refresh work?");
-    expect(result).toContain("Context: Token refresh logic in auth.ts:42");
-    expect(result).toContain("Suggested source: RFC 7519");
+    expect(result).toBe(text);
   });
 
-  it("should format integrations with type and operational questions", () => {
-    const integration: IntegrationDiscovery = {
-      name: "PostgreSQL",
-      type: "database",
-      sourceLocations: ["db/connection.ts", "db/migrations.ts"],
-      officialDocsUrl: "https://www.postgresql.org/docs/",
-      operationalQuestions: ["How to monitor connection pool?"],
-    };
-    const findings = makeFindings({ integrations: [integration] });
+  it("should return empty string when text is empty", () => {
+    const findings = makeFindings({ text: "" });
 
     const result = DocumentationAgent.formatFindings(findings);
 
-    expect(result).toContain("**Integrations discovered**:");
-    expect(result).toContain("**PostgreSQL** (database)");
-    expect(result).toContain("Files: db/connection.ts, db/migrations.ts");
-    expect(result).toContain("Official docs: https://www.postgresql.org/docs/");
-    expect(result).toContain("How to monitor connection pool?");
-  });
-
-  it("should format complexity signals with diagram type", () => {
-    const signal: ComplexitySignal = {
-      type: "multi-service",
-      description: "Auth flow involves 3 microservices",
-      involvedFiles: ["auth.ts", "gateway.ts", "token-service.ts"],
-      diagramType: "sequence",
-    };
-    const findings = makeFindings({ complexitySignals: [signal] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Complexity signals** (diagrams needed):");
-    expect(result).toContain("[multi-service] Auth flow involves 3 microservices");
-    expect(result).toContain("Suggested diagram: sequence");
-    expect(result).toContain("Files: auth.ts, gateway.ts, token-service.ts");
-  });
-
-  it("should format style guides", () => {
-    const guide: StyleGuideReference = {
-      name: "ESLint config",
-      filePath: ".eslintrc.json",
-      type: "linter",
-      description: "Enforces strict TypeScript rules",
-    };
-    const findings = makeFindings({ styleGuides: [guide] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Style guides found**:");
-    expect(result).toContain("**ESLint config** (linter) — .eslintrc.json");
-    expect(result).toContain("Enforces strict TypeScript rules");
-  });
-
-  it("should format cross-group dependencies", () => {
-    const findings = makeFindings({
-      crossGroupDependencies: ["user-group", "order-group"],
-    });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Cross-group dependencies**: user-group, order-group");
-  });
-
-  it("should omit empty sections", () => {
-    const findings = makeFindings();
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).not.toContain("Questions to answer");
-    expect(result).not.toContain("Integrations discovered");
-    expect(result).not.toContain("Complexity signals");
-    expect(result).not.toContain("Style guides found");
-    expect(result).not.toContain("Cross-group dependencies");
-  });
-
-  it("should handle integration without official docs URL", () => {
-    const integration: IntegrationDiscovery = {
-      name: "Redis",
-      type: "database",
-      sourceLocations: ["cache.ts"],
-      operationalQuestions: [],
-    };
-    const findings = makeFindings({ integrations: [integration] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("**Redis** (database)");
-    expect(result).not.toContain("Official docs:");
-  });
-
-  it("should handle question without suggested source", () => {
-    const question: CodeQuestion = {
-      question: "Why is retry logic needed?",
-      context: "Retry wrapper in client.ts",
-      category: "conceptual",
-    };
-    const findings = makeFindings({ questions: [question] });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toContain("[conceptual] Why is retry logic needed?");
-    expect(result).not.toContain("Suggested source:");
+    expect(result).toBe("");
   });
 });
 
@@ -280,76 +139,46 @@ describe("DocumentationAgent.summarizeCrossGroupFindings", () => {
 
   it("should exclude the current group from the summary", () => {
     const findings = [
-      makeFindings({ groupId: "test-group", summary: "Current group" }),
-      makeFindings({ groupId: "other-group", summary: "Other group summary" }),
+      makeFindings({ groupId: "test-group", text: "Current group text" }),
+      makeFindings({ groupId: "other-group", text: "Other group report" }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
 
-    expect(result).not.toContain("Current group");
+    expect(result).not.toContain("Current group text");
     expect(result).toContain("other-group");
-    expect(result).toContain("Other group summary");
+    expect(result).toContain("Other group report");
   });
 
-  it("should include integration names from other groups", () => {
+  it("should format each other group as a heading + text", () => {
     const findings = [
-      makeFindings({
-        groupId: "db-group",
-        summary: "Database layer",
-        integrations: [
-          {
-            name: "PostgreSQL",
-            type: "database",
-            sourceLocations: ["db.ts"],
-            operationalQuestions: [],
-          },
-          {
-            name: "Redis",
-            type: "database",
-            sourceLocations: ["cache.ts"],
-            operationalQuestions: [],
-          },
-        ],
-      }),
+      makeFindings({ groupId: "db-group", text: "Database layer report." }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
 
-    expect(result).toContain("Integrations: PostgreSQL, Redis");
-  });
-
-  it("should include cross-group dependencies from other groups", () => {
-    const findings = [
-      makeFindings({
-        groupId: "api-group",
-        summary: "API layer",
-        crossGroupDependencies: ["auth-group", "db-group"],
-      }),
-    ];
-
-    const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
-
-    expect(result).toContain("Dependencies: auth-group, db-group");
+    expect(result).toContain("### db-group");
+    expect(result).toContain("Database layer report.");
   });
 
   it("should handle multiple other groups", () => {
     const findings = [
-      makeFindings({ groupId: "test-group", summary: "Skip me" }),
-      makeFindings({ groupId: "group-a", summary: "Group A does X" }),
-      makeFindings({ groupId: "group-b", summary: "Group B does Y" }),
+      makeFindings({ groupId: "test-group", text: "Skip me" }),
+      makeFindings({ groupId: "group-a", text: "Group A does X" }),
+      makeFindings({ groupId: "group-b", text: "Group B does Y" }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
 
-    expect(result).toContain("group-a");
+    expect(result).toContain("### group-a");
     expect(result).toContain("Group A does X");
-    expect(result).toContain("group-b");
+    expect(result).toContain("### group-b");
     expect(result).toContain("Group B does Y");
   });
 
   it("should return no-groups message when only the current group exists", () => {
     const findings = [
-      makeFindings({ groupId: "test-group", summary: "Only me" }),
+      makeFindings({ groupId: "test-group", text: "Only me" }),
     ];
 
     const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
@@ -452,14 +281,7 @@ describe("DocumentationAgent.buildPrompt", () => {
   it("should include exploration findings when present", () => {
     const group = makeGroup();
     const findings = makeFindings({
-      summary: "Auth module uses JWT tokens.",
-      questions: [
-        {
-          question: "How does token refresh work?",
-          context: "auth.ts:42",
-          category: "operational",
-        },
-      ],
+      text: "Auth module uses JWT tokens.\n\nHow does token refresh work? (auth.ts:42)",
     });
     const context = makeContext({ groupFindings: findings });
 
@@ -484,18 +306,10 @@ describe("DocumentationAgent.buildPrompt", () => {
     const group = makeGroup();
     const context = makeContext({
       explorationFindings: [
-        makeFindings({ groupId: "test-group", summary: "Current group" }),
+        makeFindings({ groupId: "test-group", text: "Current group findings" }),
         makeFindings({
           groupId: "db-group",
-          summary: "Database operations",
-          integrations: [
-            {
-              name: "PostgreSQL",
-              type: "database",
-              sourceLocations: ["db.ts"],
-              operationalQuestions: [],
-            },
-          ],
+          text: "Database operations\n\nPostgreSQL integration via db.ts",
         }),
       ],
     });
@@ -833,49 +647,42 @@ describe("DocumentationAgent.buildPrompt", () => {
 describe("DocumentationAgent.run", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
-    vi.mocked(promptAndWait).mockClear();
-    // Restore default mock implementation after restoreAllMocks
-    vi.mocked(promptAndWait).mockResolvedValue([
-      { type: "text", text: "Documentation complete." },
-    ] as MessagePart[]);
   });
 
   it("should create a session with the group label", async () => {
     const group = makeGroup({ label: "Authentication" });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    await new DocumentationAgent(provider).run(group, makeContext());
 
-    expect(client.session.create).toHaveBeenCalledWith({
-      body: { title: "Hem: doc — Authentication" },
-    });
+    expect(provider.createSession).toHaveBeenCalled();
   });
 
   it("should send a prompt to the session", async () => {
     const group = makeGroup({ label: "Authentication" });
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    await new DocumentationAgent(provider).run(group, makeContext());
 
-    expect(promptAndWait).toHaveBeenCalledTimes(1);
-    const [, sessionId, parts] = vi.mocked(promptAndWait).mock.calls[0]!;
+    expect(provider.prompt).toHaveBeenCalledTimes(1);
+    const [sessionId, text] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(sessionId).toBe("session-123");
-    expect(parts[0].text).toContain("Authentication");
+    expect(text).toContain("Authentication");
   });
 
-  it("should pass agent: 'hem-doc' to promptAndWait", async () => {
+  it("should pass agent: 'hem-doc' to prompt", async () => {
     const group = makeGroup();
-    const client = makeClient();
+    const provider = makeProvider();
 
-    await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    await new DocumentationAgent(provider).run(group, makeContext());
 
-    const [, , , options] = vi.mocked(promptAndWait).mock.calls[0]!;
+    const [, , options] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
     expect(options?.agent).toBe("hem-doc");
   });
 
   it("should NOT embed file contents in the prompt", async () => {
     const group = makeGroup();
-    const client = makeClient();
+    const provider = makeProvider();
 
     // The prompt should NOT contain file content — only paths
     const prompt = DocumentationAgent.buildPrompt(group, makeContext());
@@ -883,54 +690,49 @@ describe("DocumentationAgent.run", () => {
     expect(prompt).not.toContain("```\nexport ");
 
     // run() should succeed without needing real files on disk
-    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(provider).run(group, makeContext());
     expect(result).toBeUndefined();
   });
 
   it("should resolve successfully with void return", async () => {
     const group = makeGroup();
-    const client = makeClient({
-      responseParts: [
-        {
-          type: "text",
-          text: "All documentation files have been written.",
-        },
-      ],
+    const provider = makeProvider({
+      promptResult: "All documentation files have been written.",
     });
 
-    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(provider).run(group, makeContext());
 
     expect(result).toBeUndefined();
   });
 
-  it("should resolve successfully even with empty response", async () => {
+  it("should resolve successfully even with null response", async () => {
     const group = makeGroup();
-    const client = makeClient({
-      responseParts: [{ type: "text", text: "" }],
+    const provider = makeProvider({
+      promptResult: null,
     });
 
-    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(provider).run(group, makeContext());
 
     expect(result).toBeUndefined();
   });
 
   it("should throw when prompt fails", async () => {
     const group = makeGroup();
-    const client = makeClient({
+    const provider = makeProvider({
       promptError: new Error("Prompt timeout"),
     });
 
     await expect(
-      new DocumentationAgent(client, mockTracker).run(group, makeContext()),
+      new DocumentationAgent(provider).run(group, makeContext()),
     ).rejects.toThrow("Prompt timeout");
   });
 
   it("should call verbose callback when provided", async () => {
     const group = makeGroup();
-    const client = makeClient();
+    const provider = makeProvider();
     const verbose = vi.fn();
 
-    await new DocumentationAgent(client, mockTracker).run(group, makeContext(), verbose);
+    await new DocumentationAgent(provider).run(group, makeContext(), verbose);
 
     expect(verbose).toHaveBeenCalled();
     const calls = verbose.mock.calls.map((c) => c[0] as string);
@@ -938,56 +740,29 @@ describe("DocumentationAgent.run", () => {
     expect(calls.some((c) => c.includes("Session created"))).toBe(true);
   });
 
-  it("should handle response with non-text parts gracefully", async () => {
+  it("should resolve successfully regardless of response content", async () => {
     const group = makeGroup();
-    const client = makeClient({
-      responseParts: [
-        { type: "image", text: undefined },
-        { type: "text", text: "Done writing documentation." },
-      ],
+    const provider = makeProvider({
+      promptResult: "Here are the files I wrote:\n- infra/services.md\n\nAll done.",
     });
 
-    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
+    const result = await new DocumentationAgent(provider).run(group, makeContext());
 
     expect(result).toBeUndefined();
   });
 
   it("should include exploration findings in the prompt when present in context", async () => {
     const group = makeGroup();
-    const client = makeClient();
+    const provider = makeProvider();
     const findings = makeFindings({
-      summary: "Handles JWT-based auth.",
-      questions: [
-        {
-          question: "How are tokens refreshed?",
-          context: "auth.ts:42",
-          category: "operational",
-        },
-      ],
+      text: "Handles JWT-based auth.\n\nHow are tokens refreshed? (auth.ts:42)",
     });
     const context = makeContext({ groupFindings: findings });
 
-    await new DocumentationAgent(client, mockTracker).run(group, context);
+    await new DocumentationAgent(provider).run(group, context);
 
-    const [, , parts] = vi.mocked(promptAndWait).mock.calls[0]!;
-    const promptText = parts[0].text;
-    expect(promptText).toContain("Handles JWT-based auth.");
-    expect(promptText).toContain("How are tokens refreshed?");
-  });
-
-  it("should resolve successfully regardless of response content", async () => {
-    const group = makeGroup();
-    const client = makeClient({
-      responseParts: [
-        {
-          type: "text",
-          text: "Here are the files I wrote:\n- infra/services.md\n\nAll done.",
-        },
-      ],
-    });
-
-    const result = await new DocumentationAgent(client, mockTracker).run(group, makeContext());
-
-    expect(result).toBeUndefined();
+    const [, text] = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls[0]!;
+    expect(text).toContain("Handles JWT-based auth.");
+    expect(text).toContain("How are tokens refreshed?");
   });
 });

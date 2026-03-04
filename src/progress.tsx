@@ -5,6 +5,7 @@
  *   - AuthPrompt           — First-run 4-option select menu
  *   - ApiKeyInput          — Provider select + API key text entry
  *   - FreeModelPicker      — Free model list with data security annotations
+ *   - ConfigPrompt         — Project config provider/model selection
  *   - App                  — Root dashboard component holding ProgressState
  *   - Header               — Version + model display
  *   - PhaseRow             — Single pipeline phase with status indicator
@@ -17,9 +18,9 @@
  */
 
 import React, { useState, useCallback } from "react";
-import { render as inkRender, Box, Text, useInput } from "ink";
+import { render as inkRender, Box, Text, useInput, useStdout } from "ink";
 import Spinner from "ink-spinner";
-import type { FreeModelInfo, ProgressState, GroupStatus } from "./types.js";
+import type { FreeModelInfo, ModelSelection, ProgressState, GroupStatus } from "./types.js";
 import { formatElapsed } from "./helpers/format.js";
 
 // ── AuthPrompt ─────────────────────────────────────────────────────────
@@ -63,7 +64,7 @@ const AUTH_OPTIONS: AuthOption[] = [
     value: "free",
     label: "Use free models",
     description:
-      "Try free models from OpenCode Zen. No account required to start.",
+      "Try free models from Opencode. No account required to start.",
   },
   {
     value: "exit",
@@ -350,7 +351,7 @@ export function OAuthWaiting({
 
 /** Props for the FreeModelPicker component. */
 export interface FreeModelPickerProps {
-  /** Available free models from the OpenCode Zen catalog. */
+  /** Available free models from the Opencode catalog. */
   models: FreeModelInfo[];
   /** Callback invoked when the user selects a model. */
   onSelect: (model: FreeModelInfo) => void;
@@ -450,6 +451,129 @@ export function FreeModelPicker({
       <Box marginTop={1} marginLeft={2}>
         <Text dimColor>
           {"  "}Note: Free model availability is fetched live and may change.
+        </Text>
+      </Box>
+    </Box>
+  );
+}
+
+// ── ConfigPrompt ──────────────────────────────────────────────────────
+
+/** A single option shown in the config prompt. */
+export interface ConfigOption {
+  /** The model selection this option represents. */
+  value: ModelSelection;
+  /** Display label (e.g., "Anthropic — claude-sonnet-4"). */
+  label: string;
+  /** Optional description shown below the label. */
+  description?: string;
+}
+
+/** Props for the ConfigPrompt component. */
+export interface ConfigPromptProps {
+  /** Available provider/model options to choose from. */
+  options: ConfigOption[];
+  /** Callback invoked when the user selects an option. */
+  onSelect: (selection: ModelSelection) => void;
+  /** Heading text shown above the option list. Defaults to "Select a provider and model for this project:". */
+  title?: string;
+  /** @internal Override auto-detected max visible items (for testing). */
+  maxVisible?: number;
+}
+
+/**
+ * Interactive provider/model selection prompt for project configuration.
+ *
+ * Renders a list of provider/model options using arrow keys + Enter,
+ * following the same navigation pattern as AuthPrompt.
+ */
+export function ConfigPrompt({
+  options,
+  onSelect,
+  title,
+  maxVisible,
+}: ConfigPromptProps): React.ReactElement {
+  const [navState, setNavState] = useState({ selectedIndex: 0, viewportStart: 0 });
+  const { selectedIndex, viewportStart } = navState;
+  const { stdout } = useStdout();
+
+  // Fixed overhead: header(2) + footer(2) + up-indicator(1) + down-indicator(1) = 6
+  const terminalRows = stdout?.rows ?? 24;
+  const maxVis = maxVisible ?? Math.max(3, Math.floor((terminalRows - 6) / 2));
+
+  // Use functional updater form so rapid key presses don't read stale state.
+  useInput((input, key) => {
+    if (key.upArrow) {
+      setNavState((prev) => {
+        if (prev.selectedIndex <= 0) return prev;
+        const next = prev.selectedIndex - 1;
+        const newViewport = next < prev.viewportStart ? next : prev.viewportStart;
+        return { selectedIndex: next, viewportStart: newViewport };
+      });
+    } else if (key.downArrow) {
+      setNavState((prev) => {
+        if (prev.selectedIndex >= options.length - 1) return prev;
+        const next = prev.selectedIndex + 1;
+        const newViewport = next >= prev.viewportStart + maxVis ? next - maxVis + 1 : prev.viewportStart;
+        return { selectedIndex: next, viewportStart: newViewport };
+      });
+    } else if (key.return && options.length > 0) {
+      onSelect(options[selectedIndex]!.value);
+    }
+  });
+
+  const visibleOptions = options.slice(viewportStart, viewportStart + maxVis);
+  const hasAbove = viewportStart > 0;
+  const hasBelow = viewportStart + maxVis < options.length;
+
+  return (
+    <Box flexDirection="column">
+      <Box marginBottom={1}>
+        <Text>
+          {"  "}{title ?? "Select a provider and model for this project:"}
+        </Text>
+      </Box>
+
+      {hasAbove && (
+        <Box marginLeft={2}>
+          <Text dimColor>{"  "}↑ {viewportStart} more above</Text>
+        </Box>
+      )}
+
+      {visibleOptions.map((option, i) => {
+        const index = viewportStart + i;
+        const isSelected = index === selectedIndex;
+        const pointer = isSelected ? "\u276F" : " ";
+
+        return (
+          <Box key={`${option.value.providerID}/${option.value.modelID}`} flexDirection="column" marginLeft={2}>
+            <Text>
+              <Text color={isSelected ? "cyan" : undefined} bold={isSelected}>
+                {pointer} {option.label}
+              </Text>
+            </Text>
+            {option.description && (
+              <Text>
+                <Text dimColor>
+                  {"      "}
+                  {option.description}
+                </Text>
+              </Text>
+            )}
+            {i < visibleOptions.length - 1 && <Text>{""}</Text>}
+          </Box>
+        );
+      })}
+
+      {hasBelow && (
+        <Box marginLeft={2}>
+          <Text dimColor>{"  "}↓ {options.length - viewportStart - maxVis} more below</Text>
+        </Box>
+      )}
+
+      <Box marginTop={1} marginLeft={2}>
+        <Text dimColor>
+          {"  "}Use arrow keys to navigate, Enter to confirm.
         </Text>
       </Box>
     </Box>
@@ -586,7 +710,7 @@ function phaseIndex(phase: ProgressState["phase"]): number {
 export interface HeaderProps {
   /** Display label for the active model. */
   modelLabel: string;
-  /** Human-readable provider display name (e.g., "Anthropic", "OpenCode Zen"). */
+  /** Human-readable provider display name (e.g., "Anthropic", "Opencode"). */
   providerLabel: string;
 }
 
