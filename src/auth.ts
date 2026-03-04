@@ -366,6 +366,27 @@ export async function validateStoredModel(
   const result = await client.config.providers();
   const sdkProviders: any[] = result.data?.providers ?? [];
 
+  // Handle the opencode meta-provider with an encoded sub-provider in modelID.
+  // When the user selects "opencode" provider + a sub-provider model via `hem config`,
+  // the modelID is stored as "subProvider/modelID" (e.g. "github-copilot/opus-4.6").
+  // "opencode" is not a real entry in the SDK provider list, so we validate by
+  // splitting the modelID and checking the sub-provider instead.
+  if (providerID === "opencode" && modelID !== "default" && modelID.includes("/")) {
+    const slash = modelID.indexOf("/");
+    const subProviderID = modelID.slice(0, slash);
+    const subModelID = modelID.slice(slash + 1);
+    const subProvider = sdkProviders.find((p: any) => p.id === subProviderID);
+    if (!subProvider) return false;
+    if (
+      subProvider.models &&
+      typeof subProvider.models === "object" &&
+      Object.keys(subProvider.models).length > 0
+    ) {
+      return subModelID in subProvider.models;
+    }
+    return true;
+  }
+
   // Check if the provider exists.
   const provider = sdkProviders.find((p: any) => p.id === providerID);
   if (!provider) {

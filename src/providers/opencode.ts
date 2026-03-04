@@ -146,12 +146,21 @@ export class OpenCodeProvider implements Provider {
     this._factory = factory;
     this._findPort = findPort;
 
-    // Parse model override from config for use in prompt() calls
+    // Parse model override from config for use in prompt() calls.
+    // The SDK concatenates providerID + "/" + modelID, so for encoded modelIDs like
+    // "github-copilot/claude-opus-4.6" (opencode sub-provider), split them so the
+    // SDK receives { providerID: "github-copilot", modelID: "claude-opus-4.6" }.
     if (config.model.modelID !== "default") {
-      this._modelOverride = {
-        providerID: config.model.providerID,
-        modelID: config.model.modelID,
-      };
+      const { providerID, modelID } = config.model;
+      if (modelID.includes("/")) {
+        const slashIdx = modelID.indexOf("/");
+        this._modelOverride = {
+          providerID: modelID.slice(0, slashIdx),
+          modelID: modelID.slice(slashIdx + 1),
+        };
+      } else {
+        this._modelOverride = { providerID, modelID };
+      }
     }
 
     // Low-level session ops — delegate to underlying client
@@ -188,7 +197,10 @@ export class OpenCodeProvider implements Provider {
 
   get model(): string | undefined {
     if (this._config.model.modelID === "default") return undefined;
-    return `${this._config.model.providerID}/${this._config.model.modelID}`;
+    const { providerID, modelID } = this._config.model;
+    // modelID may already include a sub-provider prefix (e.g. "github-copilot/opus-4.6")
+    // when the user picked an opencode sub-provider model via `hem config`. Use it as-is.
+    return modelID.includes("/") ? modelID : `${providerID}/${modelID}`;
   }
 
   get config(): ProviderConfig { return this._config; }
@@ -233,10 +245,13 @@ export class OpenCodeProvider implements Provider {
       );
     }
 
+    const { providerID, modelID } = this._config.model;
     const modelString =
-      this._config.model.modelID === "default"
+      modelID === "default"
         ? undefined
-        : `${this._config.model.providerID}/${this._config.model.modelID}`;
+        // modelID may already include a sub-provider prefix (e.g. "github-copilot/opus-4.6")
+        // when the user picked an opencode sub-provider model via `hem config`. Use it as-is.
+        : modelID.includes("/") ? modelID : `${providerID}/${modelID}`;
 
     // Writing agents get scoped access to the destination directory.
     const writingAgentPermission = {

@@ -18,7 +18,7 @@
  */
 
 import React, { useState, useCallback } from "react";
-import { render as inkRender, Box, Text, useInput } from "ink";
+import { render as inkRender, Box, Text, useInput, useStdout } from "ink";
 import Spinner from "ink-spinner";
 import type { FreeModelInfo, ModelSelection, ProgressState, GroupStatus } from "./types.js";
 import { formatElapsed } from "./helpers/format.js";
@@ -477,6 +477,8 @@ export interface ConfigPromptProps {
   onSelect: (selection: ModelSelection) => void;
   /** Heading text shown above the option list. Defaults to "Select a provider and model for this project:". */
   title?: string;
+  /** @internal Override auto-detected max visible items (for testing). */
+  maxVisible?: number;
 }
 
 /**
@@ -489,20 +491,40 @@ export function ConfigPrompt({
   options,
   onSelect,
   title,
+  maxVisible,
 }: ConfigPromptProps): React.ReactElement {
-  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [navState, setNavState] = useState({ selectedIndex: 0, viewportStart: 0 });
+  const { selectedIndex, viewportStart } = navState;
+  const { stdout } = useStdout();
 
+  // Fixed overhead: header(2) + footer(2) + up-indicator(1) + down-indicator(1) = 6
+  const terminalRows = stdout?.rows ?? 24;
+  const maxVis = maxVisible ?? Math.max(3, Math.floor((terminalRows - 6) / 2));
+
+  // Use functional updater form so rapid key presses don't read stale state.
   useInput((input, key) => {
     if (key.upArrow) {
-      setSelectedIndex((prev) => (prev > 0 ? prev - 1 : prev));
+      setNavState((prev) => {
+        if (prev.selectedIndex <= 0) return prev;
+        const next = prev.selectedIndex - 1;
+        const newViewport = next < prev.viewportStart ? next : prev.viewportStart;
+        return { selectedIndex: next, viewportStart: newViewport };
+      });
     } else if (key.downArrow) {
-      setSelectedIndex((prev) =>
-        prev < options.length - 1 ? prev + 1 : prev,
-      );
+      setNavState((prev) => {
+        if (prev.selectedIndex >= options.length - 1) return prev;
+        const next = prev.selectedIndex + 1;
+        const newViewport = next >= prev.viewportStart + maxVis ? next - maxVis + 1 : prev.viewportStart;
+        return { selectedIndex: next, viewportStart: newViewport };
+      });
     } else if (key.return && options.length > 0) {
       onSelect(options[selectedIndex]!.value);
     }
   });
+
+  const visibleOptions = options.slice(viewportStart, viewportStart + maxVis);
+  const hasAbove = viewportStart > 0;
+  const hasBelow = viewportStart + maxVis < options.length;
 
   return (
     <Box flexDirection="column">
@@ -512,7 +534,14 @@ export function ConfigPrompt({
         </Text>
       </Box>
 
-      {options.map((option, index) => {
+      {hasAbove && (
+        <Box marginLeft={2}>
+          <Text dimColor>{"  "}↑ {viewportStart} more above</Text>
+        </Box>
+      )}
+
+      {visibleOptions.map((option, i) => {
+        const index = viewportStart + i;
         const isSelected = index === selectedIndex;
         const pointer = isSelected ? "\u276F" : " ";
 
@@ -531,10 +560,16 @@ export function ConfigPrompt({
                 </Text>
               </Text>
             )}
-            {index < options.length - 1 && <Text>{""}</Text>}
+            {i < visibleOptions.length - 1 && <Text>{""}</Text>}
           </Box>
         );
       })}
+
+      {hasBelow && (
+        <Box marginLeft={2}>
+          <Text dimColor>{"  "}↓ {options.length - viewportStart - maxVis} more below</Text>
+        </Box>
+      )}
 
       <Box marginTop={1} marginLeft={2}>
         <Text dimColor>

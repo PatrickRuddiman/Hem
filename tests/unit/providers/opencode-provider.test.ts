@@ -72,6 +72,98 @@ describe("OpenCodeProvider", () => {
       const provider = new OpenCodeProvider(cfg, makeMockFactory(), mockFindPort);
       expect(provider.config).toEqual(cfg);
     });
+
+    it("model getter returns pre-prefixed modelID as-is", () => {
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" } }),
+        makeMockFactory(),
+        mockFindPort,
+      );
+      // Should be "github-copilot/opus-4.6", NOT "opencode/github-copilot/opus-4.6"
+      expect(provider.model).toBe("github-copilot/opus-4.6");
+    });
+
+    it("model getter prefixes providerID/modelID for non-prefixed models", () => {
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "anthropic", modelID: "claude-sonnet-4" } }),
+        makeMockFactory(),
+        mockFindPort,
+      );
+      expect(provider.model).toBe("anthropic/claude-sonnet-4");
+    });
+
+    it("model getter returns undefined when modelID is 'default'", () => {
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "opencode", modelID: "default" } }),
+        makeMockFactory(),
+        mockFindPort,
+      );
+      expect(provider.model).toBeUndefined();
+    });
+
+    it("prompt() sends decoded providerID and modelID for pre-encoded model", async () => {
+      const promptAsyncFn = vi.fn().mockResolvedValue({ data: undefined });
+      const mockClient = {
+        session: {
+          create: vi.fn().mockResolvedValue({ data: { id: "session-1" } }),
+          promptAsync: promptAsyncFn,
+          messages: vi.fn().mockResolvedValue({ data: [] }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
+        },
+        event: {
+          subscribe: vi.fn().mockResolvedValue({ stream: (async function* () {})() }),
+        },
+      };
+      const factory = makeMockFactory({ client: mockClient });
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "opencode", modelID: "github-copilot/claude-opus-4.6" } }),
+        factory,
+        mockFindPort,
+      );
+      await provider.initialize();
+      await provider.prompt("session-1", "hello");
+
+      expect(promptAsyncFn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            model: { providerID: "github-copilot", modelID: "claude-opus-4.6" },
+          }),
+        }),
+      );
+    });
+
+    it("prompt() sends providerID and modelID as-is for regular model", async () => {
+      const promptAsyncFn = vi.fn().mockResolvedValue({ data: undefined });
+      const mockClient = {
+        session: {
+          create: vi.fn().mockResolvedValue({ data: { id: "session-1" } }),
+          promptAsync: promptAsyncFn,
+          messages: vi.fn().mockResolvedValue({ data: [] }),
+          abort: vi.fn().mockResolvedValue({ data: true }),
+          delete: vi.fn().mockResolvedValue({ data: true }),
+        },
+        event: {
+          subscribe: vi.fn().mockResolvedValue({ stream: (async function* () {})() }),
+        },
+      };
+      const factory = makeMockFactory({ client: mockClient });
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "anthropic", modelID: "claude-sonnet-4" } }),
+        factory,
+        mockFindPort,
+      );
+      await provider.initialize();
+      await provider.prompt("session-1", "hello");
+
+      expect(promptAsyncFn).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+          }),
+        }),
+      );
+    });
   });
 
   describe("initialize", () => {
@@ -100,6 +192,19 @@ describe("OpenCodeProvider", () => {
       await provider.initialize();
       const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
       expect((callArgs.config as Record<string, unknown>).model).toBe("anthropic/claude-sonnet-4");
+    });
+
+    it("passes pre-prefixed modelID as-is (does not double-prefix)", async () => {
+      const factory = makeMockFactory();
+      const provider = new OpenCodeProvider(
+        makeConfig({ model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" } }),
+        factory,
+        mockFindPort,
+      );
+      await provider.initialize();
+      const callArgs = (factory as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      // Should be "github-copilot/opus-4.6", NOT "opencode/github-copilot/opus-4.6"
+      expect((callArgs.config as Record<string, unknown>).model).toBe("github-copilot/opus-4.6");
     });
 
     it("omits config.model when modelID is 'default'", async () => {

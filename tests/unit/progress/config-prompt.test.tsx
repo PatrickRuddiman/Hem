@@ -258,6 +258,73 @@ describe("progress — ConfigPrompt", () => {
   });
 });
 
+// ── Viewport scrolling ────────────────────────────────────────────────
+
+describe("progress — ConfigPrompt viewport scrolling", () => {
+  it("shows down-scroll indicator when options exceed viewport", () => {
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={vi.fn()} maxVisible={2} />,
+    );
+    const frame = lastFrame()!;
+    expect(frame).toContain("↓ 1 more below");
+    expect(frame).not.toContain("↑");
+  });
+
+  it("does not show scroll indicators when all options fit", () => {
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={vi.fn()} maxVisible={5} />,
+    );
+    const frame = lastFrame()!;
+    expect(frame).not.toContain("↑");
+    expect(frame).not.toContain("↓");
+  });
+
+  it("shows only maxVisible options at a time", () => {
+    const { lastFrame } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={vi.fn()} maxVisible={2} />,
+    );
+    const frame = lastFrame()!;
+    expect(frame).toContain("Anthropic — claude-sonnet-4");
+    expect(frame).toContain("OpenAI — gpt-5");
+    expect(frame).not.toContain("Google — gemini-3-pro");
+  });
+
+  it("scrolls viewport down when navigating past last visible option", async () => {
+    const { lastFrame, stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={vi.fn()} maxVisible={2} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const frame = lastFrame()!;
+    expect(frame).toContain("OpenAI — gpt-5");
+    expect(frame).toContain("Google — gemini-3-pro");
+    expect(frame).toContain("↑ 1 more above");
+    expect(frame).not.toContain("↓");
+  });
+
+  it("scrolls viewport back up when selection goes above the viewport start", async () => {
+    // down, down → viewport=1 (showing OpenAI, Google); up, up → viewport=0 (Anthropic, OpenAI)
+    const { lastFrame, stdin } = render(
+      <ConfigPrompt options={sampleConfigOptions} onSelect={vi.fn()} maxVisible={2} />,
+    );
+
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_DOWN);
+    stdin.write(ARROW_UP);
+    stdin.write(ARROW_UP);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const frame = lastFrame()!;
+    expect(frame).toContain("Anthropic — claude-sonnet-4");
+    expect(frame).toContain("OpenAI — gpt-5");
+    expect(frame).not.toContain("↑");
+    expect(frame).toContain("↓ 1 more below");
+  });
+});
+
 // ── Type exports ───────────────────────────────────────────────────────
 
 describe("progress — ConfigPrompt type exports", () => {

@@ -997,7 +997,16 @@ async function selectProviderAndModel(
       description: "(let provider decide)",
     },
     ...availableModels.map((m) => ({
-      value: { providerID: m.providerID ?? providerSelection.providerID, modelID: m.id },
+      value: {
+        providerID: providerSelection.providerID,
+        // When a sub-provider is present (opencode meta-provider case), encode it
+        // in the modelID so OpenCodeProvider can route correctly. Without this,
+        // m.providerID ("github-copilot") would replace "opencode" as the top-level
+        // provider, causing CopilotProvider to be used instead of OpenCodeProvider.
+        modelID: m.providerID && m.providerID !== providerSelection.providerID
+          ? `${m.providerID}/${m.id}`
+          : m.id,
+      },
       label: m.name,
     })),
   ];

@@ -276,6 +276,93 @@ describe("auth — validateStoredModel", () => {
     });
   });
 
+  // ── OpenCode meta-provider with encoded sub-provider modelID ──────
+
+  describe("opencode meta-provider with encoded modelID", () => {
+    it("returns true when sub-provider and model are both available", async () => {
+      const client = createMockClient([
+        {
+          id: "github-copilot",
+          name: "GitHub Copilot",
+          models: { "opus-4.6": { name: "opus-4.6" } },
+        },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs);
+      expect(result).toBe(true);
+    });
+
+    it("returns false when sub-provider is not found", async () => {
+      const client = createMockClient([
+        { id: "anthropic", name: "Anthropic", models: { "claude-sonnet-4": {} } },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs);
+      expect(result).toBe(false);
+    });
+
+    it("returns false when model is not in sub-provider models map", async () => {
+      const client = createMockClient([
+        {
+          id: "github-copilot",
+          name: "GitHub Copilot",
+          models: { "gpt-4o": {} },
+        },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs);
+      expect(result).toBe(false);
+    });
+
+    it("returns true when sub-provider has no models map", async () => {
+      const client = createMockClient([
+        { id: "github-copilot", name: "GitHub Copilot" },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs);
+      expect(result).toBe(true);
+    });
+
+    it("returns true when sub-provider has an empty models map", async () => {
+      const client = createMockClient([
+        { id: "github-copilot", name: "GitHub Copilot", models: {} },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs);
+      expect(result).toBe(true);
+    });
+  });
+
   // ── Edge cases ─────────────────────────────────────────────────────
 
   describe("edge cases", () => {

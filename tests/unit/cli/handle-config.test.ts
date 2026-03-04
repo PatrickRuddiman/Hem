@@ -274,6 +274,43 @@ describe("CLI entry point — handleConfig", () => {
       });
     });
 
+    it("encodes sub-provider into modelID for opencode models with providerID", async () => {
+      const opencodeState: AuthState = {
+        hasCredentials: true,
+        connectedProviders: [
+          { id: "opencode", name: "OpenCode", authMethod: "oauth" as const },
+        ],
+        activeModel: undefined,
+        isFirstRun: false,
+      };
+
+      const deps = createMockDeps({
+        detectAuthState: vi.fn().mockResolvedValue(opencodeState),
+        listProviderModels: vi.fn().mockResolvedValue([
+          { id: "opus-4.6", name: "GitHub Copilot \u2014 opus-4.6", providerID: "github-copilot" },
+        ]),
+        // First call: provider selection → opencode
+        // Second call: model selection → call the factory to extract the generated option values
+        renderAndWait: vi.fn()
+          .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" } satisfies ModelSelection)
+          .mockImplementationOnce(async (factory: (resolve: (v: ModelSelection) => void) => any) => {
+            // Call the factory to inspect the option values it generates
+            const element = factory(() => {});
+            const options: Array<{ value: ModelSelection; label: string }> = element.props.options;
+            // Find the GitHub Copilot model option (not "Default")
+            const copilotOption = options.find((o) => o.label === "GitHub Copilot \u2014 opus-4.6");
+            return copilotOption?.value;
+          }),
+      });
+
+      await handleConfig(deps);
+
+      // The fix: providerID must stay "opencode", sub-provider encoded into modelID
+      expect(deps.saveProjectConfig).toHaveBeenCalledWith({
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+      });
+    });
+
     it("saves provider default when no models are available", async () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue(connectedState),
