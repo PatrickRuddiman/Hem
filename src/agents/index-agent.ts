@@ -16,11 +16,14 @@
  *   - Falls back to procedural TOC if the agent fails.
  */
 
+import pLimit from "p-limit";
 import { extractJSON } from "../helpers/parsing.js";
 import type { Provider } from "../providers/types.js";
 import type { ExplorationFindings } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
 import type { ArchGroupSummary } from "./architecture-agent.js";
+import { computeMaxConcurrency } from "../resources.js";
+import { AuthExpiredError } from "../auth.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -100,46 +103,70 @@ export class IndexAgent extends BaseAgent {
       verbose(`[${tag}] Chunking: ${chunks.length} chunks for ${params.allFindings.length} findings + ${params.allGroupSummaries.length} groups`);
     }
 
+    // Run chunk sessions in parallel (bounded by resource concurrency)
+    const concurrency = computeMaxConcurrency();
+    const limit = pLimit(concurrency);
+
+    const settled = await Promise.allSettled(
+      chunks.map((chunk, i) =>
+        limit(async (): Promise<IndexChunkSummary> => {
+          const chunkPrompt = IndexAgent.buildChunkPrompt(
+            params,
+            chunk.findings,
+            chunk.summaries,
+            i + 1,
+            chunks.length,
+          );
+          if (verbose) {
+            verbose(`[${tag}] Chunk ${i + 1}/${chunks.length}: ${chunkPrompt.length.toLocaleString()} chars`);
+          }
+
+          const sessionId = await this.createSession(`Hem: index chunk ${i + 1}/${chunks.length}`);
+          if (verbose) {
+            verbose(`[${tag}] Chunk session created: ${sessionId}`);
+          }
+
+          const responseText = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-index" }) ?? "";
+
+          try {
+            const jsonStr = extractJSON(responseText);
+            const parsed = JSON.parse(jsonStr) as IndexChunkSummary;
+            return {
+              narrative: parsed.narrative ?? "",
+              keyConcepts: Array.isArray(parsed.keyConcepts) ? parsed.keyConcepts : [],
+              readingGuideEntries: Array.isArray(parsed.readingGuideEntries) ? parsed.readingGuideEntries : [],
+            };
+          } catch {
+            if (verbose) {
+              verbose(`[${tag}] Chunk ${i + 1} response was not valid JSON, using fallback`);
+            }
+            return {
+              narrative: responseText.slice(0, 500),
+              keyConcepts: [],
+              readingGuideEntries: [],
+            };
+          }
+        }),
+      ),
+    );
+
+    // Collect results; use empty fallback for failed chunks so synthesis still runs.
+    // Re-throw AuthExpiredError immediately.
     const chunkSummaries: IndexChunkSummary[] = [];
-
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i]!;
-      const chunkPrompt = IndexAgent.buildChunkPrompt(
-        params,
-        chunk.findings,
-        chunk.summaries,
-        i + 1,
-        chunks.length,
-      );
-      if (verbose) {
-        verbose(`[${tag}] Chunk ${i + 1}/${chunks.length}: ${chunkPrompt.length.toLocaleString()} chars`);
-      }
-
-      const sessionId = await this.createSession(`Hem: index chunk ${i + 1}/${chunks.length}`);
-      if (verbose) {
-        verbose(`[${tag}] Chunk session created: ${sessionId}`);
-      }
-
-      // Extract JSON summary from the chunk response
-      const responseText = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-index" }) ?? "";
-
-      try {
-        const jsonStr = extractJSON(responseText);
-        const parsed = JSON.parse(jsonStr) as IndexChunkSummary;
-        chunkSummaries.push({
-          narrative: parsed.narrative ?? "",
-          keyConcepts: Array.isArray(parsed.keyConcepts) ? parsed.keyConcepts : [],
-          readingGuideEntries: Array.isArray(parsed.readingGuideEntries) ? parsed.readingGuideEntries : [],
-        });
-      } catch {
-        if (verbose) {
-          verbose(`[${tag}] Chunk ${i + 1} response was not valid JSON, using fallback`);
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i]!;
+      if (result.status === "fulfilled") {
+        chunkSummaries.push(result.value);
+      } else {
+        if (result.reason instanceof AuthExpiredError) {
+          throw result.reason;
         }
-        chunkSummaries.push({
-          narrative: responseText.slice(0, 500),
-          keyConcepts: [],
-          readingGuideEntries: [],
-        });
+        if (verbose) {
+          const msg =
+            result.reason instanceof Error ? result.reason.message : String(result.reason);
+          verbose(`[${tag}] chunk ${i + 1}/${chunks.length} failed: ${msg}`);
+        }
+        chunkSummaries.push({ narrative: "", keyConcepts: [], readingGuideEntries: [] });
       }
     }
 

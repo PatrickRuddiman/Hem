@@ -211,8 +211,7 @@ describe("CLI entry point — pipeline wiring (T025)", () => {
         "crossRefAgent.run",
         "scanDocFiles",            // re-scan after cross-ref phase
         "architectureAgent.run",
-        "scanDocFiles",            // re-scan after architecture phase
-        "scanDocFiles",            // TOC scan
+        "scanDocFiles",            // TOC scan (after arch+index complete in parallel)
         "generateTableOfContents",
         "writeTableOfContents",
         "removeEmptyDirs",

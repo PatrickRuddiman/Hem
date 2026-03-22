@@ -167,10 +167,10 @@ describe("CLI entry point — indexing pipeline wiring (T041)", () => {
         deps,
       );
 
-      // scanDocFiles is called 6 times: once after generation, once after org,
-      // once after crossref, once after architecture, once for the TOC, and
-      // once for the final page count (totalPages fix).
-      expect(deps.scanDocFiles).toHaveBeenCalledTimes(6);
+      // scanDocFiles is called 5 times: once after generation, once after org,
+      // once after crossref, once for the TOC (after arch+index complete), and
+      // once for the final page count.
+      expect(deps.scanDocFiles).toHaveBeenCalledTimes(5);
       expect(deps.generateTableOfContents).toHaveBeenCalledTimes(1);
       const tocArgs = (deps.generateTableOfContents as ReturnType<typeof vi.fn>).mock.calls[0]!;
       // First arg should be the project name (basename of source)

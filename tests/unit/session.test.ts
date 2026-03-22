@@ -89,8 +89,8 @@ function makeTracker(overrides?: {
 // ── Constants ────────────────────────────────────────────────────────────
 
 describe("session constants", () => {
-  it("should export POLL_INTERVAL_MS as 1 second", () => {
-    expect(POLL_INTERVAL_MS).toBe(1_000);
+  it("should export POLL_INTERVAL_MS as 250ms", () => {
+    expect(POLL_INTERVAL_MS).toBe(250);
   });
 
   it("should export MAX_PROMPT_TIMEOUT_MS as 30 minutes", () => {

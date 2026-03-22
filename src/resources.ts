@@ -9,7 +9,13 @@
  * Rules:
  *   - Memory: 1 session per 500 MB of **free** system memory.
  *   - CPU:    1 session per CPU core.
- *   - Effective limit: `min(cpuCount, floor(freeMem_MB / 500))`, at least 1.
+ *   - Floor:  at least {@link CONCURRENCY_FLOOR} regardless of resources.
+ *   - Effective limit: `max(floor, min(cpuCount, floor(freeMem_MB / 500)))`.
+ *
+ * The floor exists because when using cloud-hosted LLMs the local memory and
+ * CPU are not the bottleneck; overly conservative limits would serialize work
+ * that can safely run in parallel. Use `--concurrency 1` to restrict when
+ * running a local model on a constrained machine.
  *
  * The user's `--concurrency` flag (if provided) is clamped to this ceiling.
  */
@@ -21,6 +27,13 @@ const BYTES_PER_SESSION = 500 * 1024 * 1024; // 500 MB
 
 /** CPU cores required per concurrent session. */
 const CORES_PER_SESSION = 1;
+
+/**
+ * Minimum concurrency regardless of available system resources.
+ * Prevents over-serialization when using cloud-hosted LLMs where local
+ * memory and CPU are not the throughput bottleneck.
+ */
+const CONCURRENCY_FLOOR = 4;
 
 // ── Large-project scaling ───────────────────────────────────────────────
 
@@ -50,7 +63,7 @@ const MAX_AGENTS_PER_GROUP = 8;
 export function computeMaxConcurrency(userRequested?: number): number {
   const maxByMemory = Math.max(1, Math.floor(freemem() / BYTES_PER_SESSION));
   const maxByCpu = Math.max(1, Math.floor(cpus().length / CORES_PER_SESSION));
-  const resourceLimit = Math.min(maxByMemory, maxByCpu);
+  const resourceLimit = Math.max(CONCURRENCY_FLOOR, Math.min(maxByMemory, maxByCpu));
 
   if (userRequested != null && userRequested > 0) {
     return Math.min(userRequested, resourceLimit);
@@ -69,10 +82,13 @@ export function describeResourceLimits(userRequested?: number): string {
   const maxByCpu = Math.max(1, Math.floor(cpuCount / CORES_PER_SESSION));
   const effective = computeMaxConcurrency(userRequested);
 
+  const resourceFloor = effective === CONCURRENCY_FLOOR && Math.min(maxByMemory, maxByCpu) < CONCURRENCY_FLOOR
+    ? ` (floor=${CONCURRENCY_FLOOR})`
+    : "";
   const parts = [
     `free_mem=${freeGiB}GB (limit ${maxByMemory})`,
     `cpus=${cpuCount} (limit ${maxByCpu})`,
-    `effective=${effective}`,
+    `effective=${effective}${resourceFloor}`,
   ];
 
   if (userRequested != null && userRequested > effective) {

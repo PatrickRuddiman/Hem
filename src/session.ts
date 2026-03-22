@@ -21,7 +21,7 @@ import { isAuthExpired, AuthExpiredError } from "./auth.js";
 // ── Constants ───────────────────────────────────────────────────────────
 
 /** How often the tracker polls session status (ms). */
-export const POLL_INTERVAL_MS = 1_000;
+export const POLL_INTERVAL_MS = 250;
 
 /** Hard ceiling timeout — if a session hasn't completed after this long,
  *  give up and recover from tool history (ms). */

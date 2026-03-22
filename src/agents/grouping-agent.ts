@@ -13,7 +13,9 @@
  *   5. Maps results to `FileGroup[]` with hallucination guards.
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { extractJSON } from "../helpers/parsing.js";
 import type { Provider } from "../providers/types.js";
 import type { FileInfo, FileGroup } from "../types.js";
@@ -33,6 +35,16 @@ export interface GroupingResult {
   type: "vertical" | "horizontal";
   files: string[];
   rationale: string;
+}
+
+/** File name for the on-disk grouping result cache. */
+export const GROUPING_CACHE_FILE = "grouping-cache.json";
+
+/** Cache schema written to {@link GROUPING_CACHE_FILE}. */
+interface GroupingCache {
+  version: 1;
+  filesHash: string;
+  results: GroupingResult[];
 }
 
 /**
@@ -66,15 +78,38 @@ export class GroupingAgent extends BaseAgent {
   /**
    * Run the full grouping pipeline: read → analyze → prompt → parse → map.
    *
-   * @param files   - Discovered source files to group.
-   * @param verbose - Optional logging callback (writes to stderr).
+   * @param files    - Discovered source files to group.
+   * @param verbose  - Optional logging callback (writes to stderr).
+   * @param cacheDir - Optional directory for the grouping result cache
+   *                   (typically the `.hem` directory in the project root).
+   *                   When provided, a cache hit skips the LLM call entirely.
    * @returns `FileGroup[]` on success, `null` on any failure.
    */
   async run(
     files: FileInfo[],
     verbose?: (msg: string) => void,
+    cacheDir?: string,
   ): Promise<FileGroup[] | null> {
     try {
+      // ── Cache check (fast path) ────────────────────────────────────
+      const filesHash = GroupingAgent.computeFilesHash(files);
+      if (cacheDir) {
+        const cached = await GroupingAgent.loadGroupingCache(cacheDir, filesHash);
+        if (cached) {
+          if (verbose) {
+            verbose(
+              `[grouping-agent] Cache hit (${filesHash.slice(0, 8)}…): skipping LLM call`,
+            );
+          }
+          const filesByPath = new Map(files.map((f) => [f.path, f]));
+          const groups = GroupingAgent.mapToFileGroups(cached, filesByPath);
+          if (groups.length > 0) return groups;
+          if (verbose) {
+            verbose(`[grouping-agent] Cached results produced no valid groups; re-running LLM`);
+          }
+        }
+      }
+
       // 1. Read file contents
       const fileContents = await GroupingAgent.readFiles(files);
       if (verbose) {
@@ -99,64 +134,66 @@ export class GroupingAgent extends BaseAgent {
         );
       }
 
-      // 2b. Check if we need chunked grouping for large file sets
+      // 3. Run LLM — chunked path for large projects, single-prompt otherwise
+      let rawResults: GroupingResult[];
+
       if (fileContents.length > GROUPING_CHUNK_THRESHOLD) {
         if (verbose) {
           verbose(
             `[grouping-agent] File count (${fileContents.length}) exceeds threshold (${GROUPING_CHUNK_THRESHOLD}), using chunked grouping`,
           );
         }
-        return this.runChunked(files, fileContents, imports, verbose);
-      }
-
-      // 3. Build prompt (single-prompt path for small file sets)
-      const prompt = GroupingAgent.buildPrompt(
-        this.projectName,
-        fileContents,
-        imports,
-      );
-      if (verbose) {
-        verbose(
-          `[grouping-agent] Prompt: ${prompt.length.toLocaleString()} chars`,
+        const chunkedResults = await this.runChunkedRaw(fileContents, imports, verbose);
+        if (!chunkedResults) return null;
+        rawResults = chunkedResults;
+      } else {
+        // Single-prompt path
+        const prompt = GroupingAgent.buildPrompt(
+          this.projectName,
+          fileContents,
+          imports,
         );
-      }
-
-      // 4. Create session
-      const sessionId = await this.createSession(`Hem: grouping — ${this.projectName}`);
-      if (verbose) {
-        verbose(`[grouping-agent] Session created: ${sessionId}`);
-      }
-
-      // 5. Send prompt and wait for response
-      // 6. Extract text from response
-      const response = await this.provider.prompt(sessionId, prompt, { agent: "hem-group" }) ?? "";
-
-      if (verbose) {
-        verbose(
-          `[grouping-agent] Response: ${response.length.toLocaleString()} chars`,
-        );
-      }
-
-      // 7. Parse JSON
-      const results = GroupingAgent.parseResponse(response);
-      if (!results) {
         if (verbose) {
           verbose(
-            `[grouping-agent] Failed to parse JSON from response`,
+            `[grouping-agent] Prompt: ${prompt.length.toLocaleString()} chars`,
           );
         }
-        return null;
+
+        const sessionId = await this.createSession(`Hem: grouping — ${this.projectName}`);
+        if (verbose) {
+          verbose(`[grouping-agent] Session created: ${sessionId}`);
+        }
+
+        const response = await this.provider.prompt(sessionId, prompt, { agent: "hem-group" }) ?? "";
+
+        if (verbose) {
+          verbose(
+            `[grouping-agent] Response: ${response.length.toLocaleString()} chars`,
+          );
+        }
+
+        const parsed = GroupingAgent.parseResponse(response);
+        if (!parsed) {
+          if (verbose) {
+            verbose(`[grouping-agent] Failed to parse JSON from response`);
+          }
+          return null;
+        }
+
+        if (verbose) {
+          verbose(`[grouping-agent] Parsed ${parsed.length} groups from LLM`);
+        }
+        rawResults = parsed;
       }
 
-      if (verbose) {
-        verbose(
-          `[grouping-agent] Parsed ${results.length} groups from LLM`,
-        );
+      // 4. Save to cache (best-effort — never fail the pipeline on write errors)
+      if (cacheDir) {
+        GroupingAgent.saveGroupingCache(cacheDir, filesHash, rawResults).catch(() => {});
       }
 
-      // 8. Map to FileGroup[]
+      // 5. Map to FileGroup[]
       const filesByPath = new Map(files.map((f) => [f.path, f]));
-      const groups = GroupingAgent.mapToFileGroups(results, filesByPath);
+      const groups = GroupingAgent.mapToFileGroups(rawResults, filesByPath);
 
       if (groups.length === 0) {
         if (verbose) {
@@ -182,8 +219,7 @@ export class GroupingAgent extends BaseAgent {
         throw err;
       }
       if (verbose) {
-        const msg =
-          err instanceof Error ? err.message : String(err);
+        const msg = err instanceof Error ? err.message : String(err);
         verbose(`[grouping-agent] Error: ${msg}`);
       }
       return null;
@@ -195,13 +231,13 @@ export class GroupingAgent extends BaseAgent {
    *
    * Splits files into batches that fit within context limits, runs
    * multiple grouping sessions in parallel, and merges the results.
+   * Returns raw {@link GroupingResult}[] (before `mapToFileGroups`).
    */
-  private async runChunked(
-    files: FileInfo[],
+  private async runChunkedRaw(
     fileContents: Array<{ path: string; content: string; size: number }>,
     imports: Map<string, string[]>,
     verbose?: (msg: string) => void,
-  ): Promise<FileGroup[] | null> {
+  ): Promise<GroupingResult[] | null> {
     // 1. Split files into chunks
     const chunks = GroupingAgent.splitIntoChunks(fileContents, FILES_PER_CHUNK);
     if (verbose) {
@@ -315,28 +351,7 @@ export class GroupingAgent extends BaseAgent {
       );
     }
 
-    // 5. Map to FileGroup[]
-    const filesByPath = new Map(files.map((f) => [f.path, f]));
-    const groups = GroupingAgent.mapToFileGroups(merged, filesByPath);
-
-    if (groups.length === 0) {
-      if (verbose) {
-        verbose(
-          `[grouping-agent] No valid groups after merging and mapping`,
-        );
-      }
-      return null;
-    }
-
-    if (verbose) {
-      for (const g of groups) {
-        verbose(
-          `[grouping-agent] Group "${g.label}" (${g.type}): ${g.files.map((f) => f.path).join(", ")}`,
-        );
-      }
-    }
-
-    return groups;
+    return merged;
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
@@ -658,6 +673,64 @@ export class GroupingAgent extends BaseAgent {
     }
 
     return [...merged.values()];
+  }
+
+  // ── Grouping cache helpers ────────────────────────────────────────────
+
+  /**
+   * Compute a stable hash of the file list for cache invalidation.
+   * Uses path + size so renames and size changes invalidate the cache.
+   */
+  static computeFilesHash(files: FileInfo[]): string {
+    const key = files
+      .map((f) => `${f.path}:${f.size}`)
+      .sort()
+      .join("\n");
+    return createHash("sha256").update(key).digest("hex");
+  }
+
+  /**
+   * Attempt to load a valid cache entry from `cacheDir`.
+   * Returns `null` on miss, parse error, or hash mismatch.
+   */
+  static async loadGroupingCache(
+    cacheDir: string,
+    filesHash: string,
+  ): Promise<GroupingResult[] | null> {
+    try {
+      const cacheFile = join(cacheDir, GROUPING_CACHE_FILE);
+      const raw = await readFile(cacheFile, "utf-8");
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed !== "object" ||
+        parsed === null ||
+        (parsed as GroupingCache).version !== 1 ||
+        (parsed as GroupingCache).filesHash !== filesHash ||
+        !Array.isArray((parsed as GroupingCache).results)
+      ) {
+        return null;
+      }
+      return (parsed as GroupingCache).results;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Write grouping results to the cache file (best-effort, never throws).
+   */
+  static async saveGroupingCache(
+    cacheDir: string,
+    filesHash: string,
+    results: GroupingResult[],
+  ): Promise<void> {
+    const cache: GroupingCache = { version: 1, filesHash, results };
+    await mkdir(cacheDir, { recursive: true });
+    await writeFile(
+      join(cacheDir, GROUPING_CACHE_FILE),
+      JSON.stringify(cache, null, 2),
+      "utf-8",
+    );
   }
 }
 

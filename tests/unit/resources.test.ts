@@ -62,12 +62,12 @@ describe("resources", () => {
       expect(computeMaxConcurrency(3)).toBe(3);
     });
 
-    it("returns at least 1 even with minimal resources", () => {
+    it("returns at least CONCURRENCY_FLOOR (4) even with minimal resources", () => {
       mockedFreemem.mockReturnValue(100 * 1024 * 1024); // 100 MB
       mockedCpus.mockReturnValue(
         [{ model: "mock", speed: 2400, times: {} }] as ReturnType<typeof cpus>,
       );
-      expect(computeMaxConcurrency()).toBe(1);
+      expect(computeMaxConcurrency()).toBe(4);
     });
   });
 

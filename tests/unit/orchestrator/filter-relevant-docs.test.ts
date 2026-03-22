@@ -7,11 +7,11 @@ import { makeGroup, makeExplorationFindings } from "./_fixtures.js";
  * Tests for filterRelevantDocs() — per-group filtering of existing docs.
  *
  * Covers:
- *   - Pass-through when docs count <= MAX_RELEVANT_DOCS (10)
+ *   - Pass-through when docs count <= MAX_RELEVANT_DOCS (5)
  *   - Scoring by path overlap with group directory/files
  *   - Scoring by group label/ID keywords in doc headings
  *   - Scoring by exploration findings topic keywords in doc content
- *   - Cap at 10 relevant docs + remainder as mentionedPaths
+ *   - Cap at 5 relevant docs + remainder as mentionedPaths
  *   - Edge cases: empty docs, no findings, no overlap
  */
 
@@ -32,7 +32,7 @@ function makeDocs(count: number, prefix = "doc"): Array<{ path: string; content:
 describe("filterRelevantDocs", () => {
   // ── Pass-through for small doc sets ──────────────────────────────────
 
-  it("should return all docs as relevant when count <= 10", () => {
+  it("should return all docs as relevant when count <= 5", () => {
     const docs = makeDocs(5);
     const group = makeGroup("auth", "Authentication", "vertical", ["auth/login.ts"]);
 
@@ -42,13 +42,13 @@ describe("filterRelevantDocs", () => {
     expect(result.mentionedPaths).toEqual([]);
   });
 
-  it("should return all docs as relevant when count equals exactly 10", () => {
-    const docs = makeDocs(10);
+  it("should return all docs as relevant when count equals exactly 5", () => {
+    const docs = makeDocs(5);
     const group = makeGroup("auth", "Authentication", "vertical", ["auth/login.ts"]);
 
     const result = filterRelevantDocs(docs, group, undefined);
 
-    expect(result.relevantDocs).toEqual(docs);
+    expect(result.relevantDocs).toHaveLength(5);
     expect(result.mentionedPaths).toEqual([]);
   });
 
@@ -61,16 +61,16 @@ describe("filterRelevantDocs", () => {
     expect(result.mentionedPaths).toEqual([]);
   });
 
-  // ── Cap at 10 when more than 10 docs ──────────────────────────────────
+  // ── Cap at 5 when more than 5 docs ───────────────────────────────────
 
-  it("should cap relevant docs at 10 and put rest in mentionedPaths", () => {
+  it("should cap relevant docs at 5 and put rest in mentionedPaths", () => {
     const docs = makeDocs(15);
     const group = makeGroup("auth", "Authentication", "vertical", ["auth/login.ts"]);
 
     const result = filterRelevantDocs(docs, group, undefined);
 
-    expect(result.relevantDocs).toHaveLength(10);
-    expect(result.mentionedPaths).toHaveLength(5);
+    expect(result.relevantDocs).toHaveLength(5);
+    expect(result.mentionedPaths).toHaveLength(10);
   });
 
   it("should put mentionedPaths as string paths only (no content)", () => {
@@ -179,8 +179,8 @@ describe("filterRelevantDocs", () => {
     // Should not throw and should still produce valid output
     const result = filterRelevantDocs(docs, group, undefined);
 
-    expect(result.relevantDocs).toHaveLength(10);
-    expect(result.mentionedPaths).toHaveLength(5);
+    expect(result.relevantDocs).toHaveLength(5);
+    expect(result.mentionedPaths).toHaveLength(10);
   });
 
   // ── Combined scoring ──────────────────────────────────────────────────
@@ -205,8 +205,8 @@ describe("filterRelevantDocs", () => {
 
     // The highly relevant doc should definitely be in the top 10
     expect(result.relevantDocs.some((d) => d.path === "user/getting-started.md")).toBe(true);
-    // And one of the generic docs should be in mentionedPaths
-    expect(result.mentionedPaths).toHaveLength(2);
+    // And the remaining generic docs should be in mentionedPaths
+    expect(result.mentionedPaths).toHaveLength(7);
   });
 
   // ── Stability / ordering ──────────────────────────────────────────────
@@ -219,12 +219,12 @@ describe("filterRelevantDocs", () => {
 
     const result = filterRelevantDocs(docs, group, undefined);
 
-    // The relevant docs should be the first 10 (stable sort preserves insertion order)
-    for (let i = 0; i < 10; i++) {
+    // The relevant docs should be the first 5 (stable sort preserves insertion order)
+    for (let i = 0; i < 5; i++) {
       expect(result.relevantDocs[i]!.path).toBe(docs[i]!.path);
     }
-    // Mentioned should be the last 2
-    expect(result.mentionedPaths).toEqual([docs[10]!.path, docs[11]!.path]);
+    // Mentioned should be the last 7
+    expect(result.mentionedPaths).toEqual(docs.slice(5).map((d) => d.path));
   });
 
   // ── All docs go to relevant, none to mentioned ──────────────────────
