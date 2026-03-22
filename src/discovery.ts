@@ -18,6 +18,20 @@ import type { FileInfo } from "./types.js";
 import { isPathWithin } from "./helpers/paths.js";
 
 /**
+ * Directories that are almost always irrelevant to documentation and
+ * should be excluded from file discovery regardless of .gitignore.
+ */
+const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
+  "**/node_modules/**",
+  "**/.git/**",
+  "**/dist/**",
+  "**/build/**",
+  "**/coverage/**",
+  "**/.cache/**",
+  "**/.tmp/**",
+];
+
+/**
  * Known binary file extensions.
  *
  * Files with any of these extensions are classified as binary without
@@ -140,12 +154,20 @@ export async function discoverFiles(
   // skips those files entirely (better performance than post-hoc
   // filtering for large trees). We also keep a post-hoc safety check
   // below as a defence-in-depth measure.
-  const ignorePatterns: string[] = [];
+  const destIgnorePatterns: string[] = [];
   if (isPathWithin(absoluteDestination, absoluteSource)) {
     const relDest = relative(absoluteSource, absoluteDestination);
     // fast-glob ignore patterns are relative to cwd.
-    ignorePatterns.push(relDest === "" ? "**/*" : `${relDest}/**`);
+    destIgnorePatterns.push(relDest === "" ? "**/*" : `${relDest}/**`);
   }
+
+  const gitignorePatterns = await loadGitignorePatterns(absoluteSource);
+
+  const allIgnorePatterns = [
+    ...DEFAULT_IGNORE_PATTERNS,
+    ...destIgnorePatterns,
+    ...gitignorePatterns,
+  ];
 
   // Use fast-glob to discover files. The `cwd` option makes the
   // pattern relative to the source directory. `dot: true` includes
@@ -155,7 +177,7 @@ export async function discoverFiles(
     onlyFiles: true,
     dot: true,
     absolute: true,
-    ignore: ignorePatterns,
+    ignore: allIgnorePatterns,
   });
 
   const results: FileInfo[] = [];
@@ -223,6 +245,35 @@ const GENERIC_DIR_NAMES: ReadonlySet<string> = new Set([
   "cmd",
   "pkg",
 ]);
+
+/**
+ * Reads .gitignore at `dir` and converts its patterns to fast-glob
+ * ignore patterns. Returns an empty array if the file is absent.
+ * @internal
+ */
+async function loadGitignorePatterns(dir: string): Promise<string[]> {
+  const content = await tryReadFile(join(dir, ".gitignore"));
+  if (!content) return [];
+
+  return content
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 && !line.startsWith("#") && !line.startsWith("!"),
+    )
+    .flatMap((pattern) => {
+      // Strip leading slash — gitignore root-anchors with /, fast-glob uses cwd
+      const p = pattern.startsWith("/") ? pattern.slice(1) : pattern;
+      const bare = p.replace(/\/$/, "");
+      // Patterns with no interior slash match anywhere in the tree
+      const hasInteriorSlash = bare.includes("/");
+      if (!hasInteriorSlash) {
+        return [`**/${bare}`, `**/${bare}/**`];
+      }
+      return [bare, `${bare}/**`];
+    });
+}
 
 /**
  * Try to read a file at `filePath` and return its text content,
