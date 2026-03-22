@@ -269,6 +269,12 @@ export interface CLIOptions {
    * Behavior may be unpredictable when docs already exist.
    */
   full: boolean;
+  /**
+   * Run the pipeline in an isolated git worktree on a new branch, then commit
+   * and push the branch for review. The worktree is created at `.hem/worktree/`
+   * and removed after the run.
+   */
+  worktree: boolean;
 }
 
 // ── Exploration ────────────────────────────────────────────────────────

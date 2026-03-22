@@ -8,3 +8,4 @@ opencode.json
 coverage/*
 .dispatch/*
 .dispatch/worktrees/
+.hem/worktree/
