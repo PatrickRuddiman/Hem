@@ -115,7 +115,7 @@ an LLM. See [LLM Grouping Agent](./llm-grouping-agent.md) for the full pipeline 
 2. **Prompt delivery**: `promptAndWait()` from `src/session.ts` (see [Session Management](../exploration-and-documentation/session-management.md#promptandwait)) -- sends the
    prompt as a text message and waits for the complete response.
 3. **Response extraction**: Text parts are extracted from the response and
-   parsed as JSON.
+   parsed as JSON. The JSON extraction uses [`extractJSON()`](../helpers/llm-response-parsing.md) from the parsing helpers module.
 
 ### Monitoring Session Lifecycle
 
@@ -222,13 +222,117 @@ encoding). Practical limits:
   generated files (>50 MB), consider using a more restrictive glob pattern to
   exclude them (e.g., `**/*.ts` instead of `**/*`).
 
+## p-limit
+
+**Used in**: `src/agents/grouping-agent.ts:26`, `src/agents/grouping-agent.ts:251`
+**Official docs**: [github.com/sindresorhus/p-limit](https://github.com/sindresorhus/p-limit)
+**Version**: See `package.json` for the pinned version.
+
+### How Hem Uses p-limit
+
+The `GroupingAgent` uses p-limit to control the number of concurrent LLM
+sessions during [chunked grouping](./llm-grouping-agent.md#chunked-grouping-pipeline).
+When a project has more than 200 files, the agent splits the file list into
+chunks of ~100 files each and runs parallel grouping sessions. Without
+concurrency control, this could spawn dozens of simultaneous LLM sessions,
+overwhelming both local resources and remote rate limits.
+
+The concurrency value comes from [`computeMaxConcurrency()`](../cli-and-pipeline/resource-management.md#computemaxconcurrency) in `src/resources.ts`,
+which inspects free system memory and CPU core count at runtime:
+
+    effective = max(floor=4, min(freeMem / 500MB, cpuCores))
+
+The p-limit instance is created once per `runChunkedRaw()` call
+(`src/agents/grouping-agent.ts:251`) and wraps each chunk's async function.
+
+### Key p-limit properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `activeCount` | `number` | Number of promises currently executing |
+| `pendingCount` | `number` | Number of promises waiting in the queue |
+| `clearQueue()` | `() => void` | Discard all pending promises (not currently used by Hem) |
+
+### Troubleshooting: Slow chunked grouping
+
+If chunked grouping appears to stall or run slower than expected:
+
+1. **Check effective concurrency**: Run with `--verbose` to see the log line
+   `[grouping-agent] Running N chunk sessions (concurrency: M)`. If `M` is
+   low (e.g., 1-2), the system may have limited free memory or few CPU cores.
+
+2. **Increase available memory**: Each session slot requires ~500 MB of free
+   memory. Close other applications or increase system RAM.
+
+3. **Override with `--concurrency`**: The user can pass `--concurrency N` to
+   request a specific limit. This value is still clamped to the resource
+   ceiling computed by `computeMaxConcurrency()`.
+
+4. **Cloud LLM bottleneck**: If using a cloud-hosted LLM, the bottleneck may
+   be API rate limits rather than local resources. The concurrency floor of 4
+   exists for this reason -- it prevents over-serialization. If you hit rate
+   limits, consider reducing concurrency manually.
+
+### Why p-limit instead of other approaches
+
+Hem uses p-limit rather than alternatives like `Promise.all` with manual
+batching or `async-pool` because:
+
+- **Simple API**: `const limit = pLimit(n); limit(() => work())` is minimal
+  boilerplate.
+- **Queue semantics**: Excess work is queued rather than dropped. When a slot
+  opens, the next queued function starts immediately.
+- **Already a project dependency**: p-limit is used in other parts of the
+  pipeline (orchestrator, exploration), so it adds no extra dependency weight.
+
+## Node.js crypto
+
+**Used in**: `src/agents/grouping-agent.ts:18`, `src/agents/grouping-agent.ts:689`
+**Official docs**: [nodejs.org/api/crypto.html](https://nodejs.org/api/crypto.html)
+**Module**: `node:crypto` (built-in, no external dependency)
+
+### How Hem Uses Node.js crypto
+
+The `GroupingAgent` uses `createHash()` from `node:crypto` to compute a SHA-256
+hash for the [grouping result cache](./llm-grouping-agent.md#grouping-result-cache).
+The hash key is derived from sorted `path:size` pairs of all input files:
+
+    key = files.map(f => `${f.path}:${f.size}`).sort().join("\n")
+    hash = createHash("sha256").update(key).digest("hex")
+
+This produces a stable 64-character hex string that changes when files are
+added, removed, renamed, or change in size.
+
+### Why SHA-256
+
+SHA-256 was chosen over simpler alternatives for these reasons:
+
+- **Collision resistance**: With potentially thousands of files per project,
+  a weaker hash (e.g., CRC32) could produce false cache hits. SHA-256's
+  256-bit output space makes accidental collisions effectively impossible.
+- **Performance**: SHA-256 is hardware-accelerated on modern CPUs via AES-NI
+  instructions. Hashing a sorted file list of 1,000 entries takes under 1 ms.
+- **No external dependency**: `node:crypto` is a built-in Node.js module.
+- **Deterministic**: Same input always produces the same output, regardless
+  of platform or Node.js version.
+
+### Cache invalidation edge cases
+
+The size-based hash has one known limitation: if file content changes but the
+byte count stays exactly the same (e.g., renaming a variable to one of equal
+length), the cache will not invalidate. This is an intentional trade-off --
+reading every file to compute a content hash would negate the performance
+benefit of the cache fast path. In practice, most meaningful code changes
+alter the file size.
+
 ## Related documentation
 
 - [Pipeline overview](./overview.md) -- How discovery and grouping fit into Hem's pipeline
 - [File discovery](./file-discovery.md) -- How fast-glob and fs/promises are used in discovery
-- [LLM grouping agent](./llm-grouping-agent.md) -- How the OpenCode SDK is used for grouping
+- [LLM grouping agent](./llm-grouping-agent.md) -- How the OpenCode SDK, p-limit, and Node.js crypto are used for grouping
 - [Heuristic grouping](./heuristic-grouping.md) -- Fallback grouping when LLM is unavailable
 - [Shared Types (Discovery)](./shared-types.md) -- `FileInfo` and `FileGroup` interfaces produced by this pipeline
+- [Resource Management](../cli-and-pipeline/resource-management.md) -- `computeMaxConcurrency()` details and platform considerations for `os.freemem()`
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()` and session lifecycle used by the grouping agent
 - [Terminal UI Integration Reference](../terminal-ui-and-progress/integration-reference.md) -- fast-glob usage in output scanning
 - [Incremental Generation Integration Reference](../incremental-generation/integration-reference.md) -- Git CLI and Node.js fs operational guidance for the changelog system

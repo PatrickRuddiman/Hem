@@ -246,5 +246,9 @@ See: `src/agents/organization-agent.ts:465-471` (error handling) and
 - [Organization Agent](organization-agent.md) -- the orchestrator containing the relay loop
 - [Troubleshooting](troubleshooting.md#sse-relay-issues) -- debugging delivery problems
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAsync`, SSE subscription, and the `SseEvent` interface shared with the `SessionTracker`
+- [SSE Events and Broadcast Relay](../providers/sse-events.md) -- provider-level
+  SSE event types that the relay loop consumes
+- [Cross-Reference Overview](../cross-references/overview.md) -- analogous
+  parallel worker coordination pattern used for cross-reference linking
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI that displays the `organization` phase status during relay activity
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- destination directory where agents write files referenced in MERGE/DELETE decisions

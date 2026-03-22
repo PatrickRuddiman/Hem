@@ -1,4 +1,4 @@
-# Terminal UI & progress reporting
+# Terminal UI & Progress Reporting
 
 The terminal UI and progress reporting layer provides two capabilities that every
 Hem run depends on: real-time visual feedback during pipeline execution, and safe
@@ -92,7 +92,7 @@ The pipeline executes these phases in order:
 | 5 | `organization` | `[organization]` | Deduplication and restructuring ([Organization Agent](../inter-agent-communication/organization-agent.md)) |
 | 6 | `crossref` | `[cross-references]` | Inter-document link injection |
 | 7 | `architecture` | `[architecture]` | Architecture overview generation |
-| 8 | `indexing` | `[indexing]` | Landing page and TOC generation ([Index Agent](../inter-agent-communication/index-agent.md)) |
+| 8 | `indexing` | `[indexing]` | Landing page and TOC generation ([Index Agent](../post-processing/index-agent.md)) |
 
 Two terminal states also exist: `complete` and `error`.
 
@@ -116,3 +116,10 @@ field drives conditional rendering.
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- the `organization` phase that the dashboard renders
 - [Incremental Generation](../incremental-generation/overview.md) -- how the pipeline decides which files to process, affecting what the dashboard displays
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging the parallel organization pass visible in the dashboard
+- [Authentication Overview](../authentication/overview.md) -- auth flow that includes the FreeModelPicker UI component rendered by `progress.tsx`
+- [Free Model Catalog](../authentication/free-model-catalog.md) -- FreeModelPicker data retention annotations displayed in the terminal UI
+- [CLI Entry Point](../cli-and-pipeline/overview.md) -- CLI flags (`--verbose`) that control dashboard mode selection (Ink vs. log)
+- [CLI Pipeline Troubleshooting](../cli-and-pipeline/troubleshooting.md) -- error handling and exit codes reflected in the dashboard's error state
+- [Path Validation](../helpers/path-validation.md) -- `resolveOutputPath()` used by the output management module
+- [Index Agent](../post-processing/index-agent.md) -- the `indexing` phase rendered in the dashboard
+- [Provider Troubleshooting](../providers/troubleshooting.md) -- debugging SSE and session issues that affect dashboard updates

@@ -1,4 +1,4 @@
-# Arbiter agent
+# Arbiter Agent
 
 The arbiter is a lightweight coordinator agent that runs alongside parallel
 organization workers. It receives all worker broadcasts, evaluates cross-subset
@@ -226,3 +226,8 @@ See: `src/agents/arbiter-agent.ts:82-86` and `src/agents/arbiter-agent.ts:171-17
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAsync`, `promptAndWait`, and `AuthExpiredError` propagation used by the arbiter
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- upstream agent whose output the arbiter helps organize
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- destination directory operations affected by MERGE/DELETE decisions
+- [Cross-Reference Message Protocol](../cross-references/message-protocol.md) -- the cross-ref phase that adapts this same broadcast/routing pattern
+- [Authentication Overview](../authentication/overview.md) -- auth flow and `AuthExpiredError` that may halt the arbiter
+- [OpenCode Provider](../providers/opencode-provider.md) -- SSE event streaming and session API used by the arbiter
+- [CLI Entry Point](../cli-and-pipeline/overview.md) -- pipeline phase that invokes the organization pass containing the arbiter
+- [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- renders the `organization` phase in the terminal UI

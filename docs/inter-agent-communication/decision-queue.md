@@ -3,7 +3,7 @@
 The `DecisionQueue` prevents race conditions when the arbiter issues a MERGE
 and a DELETE for the same source file. It ensures the MERGE completes (the worker
 reads the source and writes the merged target) before the DELETE removes the
-source.
+source. This pattern is analogous to the [session state tracking](../cross-references/parallel-orchestration.md#session-state-machine) in the cross-reference phase, where session completion gates subsequent operations.
 
 ## What problem it solves
 
@@ -126,7 +126,7 @@ When a worker's `promptAndWait` resolves (see [session management](../exploratio
 `decisionQueue.releaseForWorker(label)`. This releases any queued DELETEs whose
 `target.label` matches the completed worker. The rationale: if the worker
 finished, its MERGE must have completed (or failed), so holding the DELETE
-further serves no purpose.
+further serves no purpose. This is similar to the [worker completion and session teardown](../cross-references/parallel-orchestration.md#step-6-worker-completion-and-session-teardown) pattern in the cross-reference phase.
 
 See: `src/decision-queue.ts:264-274` and `src/agents/organization-agent.ts:563`
 
@@ -199,3 +199,6 @@ timeout callbacks. However, the design is careful about:
 - [Troubleshooting](troubleshooting.md#filesystem-watcher-issues) -- fs.watch debugging
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait` whose completion triggers `releaseForWorker()`
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- destination directory management and `removeEmptyDirs()` post-cleanup
+- [Parallel Worker Orchestration](../cross-references/parallel-orchestration.md) -- similar parallel coordination pattern in the cross-reference phase
+- [Per-Agent Permission Matrix](../providers/permission-matrix.md) -- org agent's extended `rm` permission that enables DELETE execution
+- [Cross-Reference Message Protocol](../cross-references/message-protocol.md) -- explains why the cross-reference system uses its own broadcast protocol instead of DecisionQueue

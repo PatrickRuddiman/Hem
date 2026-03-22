@@ -337,3 +337,10 @@ pages remain. Use `--full` or manually delete them.
   Post-processing agent that may restructure documentation files before the changelog entry is written
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) --
   Debugging post-processing issues that may affect changelog accuracy
+- [CLI Entry Point](../cli-and-pipeline/overview.md) -- The `--full` flag that
+  forces full re-generation, and the pipeline step at `src/index.ts:785` that
+  writes the changelog entry
+- [CLI Pipeline Troubleshooting](../cli-and-pipeline/troubleshooting.md) --
+  Exit codes and error handling for interrupted runs
+- [Authentication Troubleshooting](../authentication/troubleshooting.md) --
+  `AuthExpiredError` that may interrupt the pipeline before changelog is written

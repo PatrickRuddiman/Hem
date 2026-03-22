@@ -12,7 +12,7 @@ troubleshooting and monitoring.
 
 ### Git commands used by Hem
 
-Hem invokes four git commands via `execSync`:
+Hem invokes four git commands via `execSync`. See [CLI Integration Reference](../cli-and-pipeline/integration-reference.md#git-cli) for Git usage in the CLI layer (search index fast path and worktree operations):
 
 | Command | Location | Purpose | Timeout |
 |---|---|---|---|
@@ -350,5 +350,9 @@ Hem.
   files
 - [Discovery Integration Reference](../discovery-and-grouping/integration-reference.md) --
   Integration reference for the file discovery layer
+- [CLI Integration Reference](../cli-and-pipeline/integration-reference.md) --
+  Git CLI, better-sqlite3, and other external dependency details for the CLI layer
 - [Terminal UI Integration Reference](../terminal-ui-and-progress/integration-reference.md) --
   Integration reference for the terminal UI layer
+- [Search Index Overview](../search-index/overview.md) -- SHA-256 hash
+  comparison used for incremental index updates (similar pattern to changelog)

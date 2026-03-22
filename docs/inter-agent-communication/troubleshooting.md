@@ -2,7 +2,7 @@
 
 Operational guidance for diagnosing issues in Hem's inter-agent communication
 layer. All issues in this guide relate to the parallel organization pass
-(file count > 8).
+(file count > 8). For cross-reference phase troubleshooting, see [Cross-Reference Parallel Orchestration](../cross-references/parallel-orchestration.md) which follows a similar parallel pattern.
 
 ## Broadcast tool call failures
 
@@ -228,9 +228,11 @@ these key log lines:
 - [Organization Agent](organization-agent.md) -- orchestrator details
 - [Message Routing](message-routing.md) -- routing rules
 - [Session Management](../exploration-and-documentation/session-management.md) -- `SessionTracker`, `promptAndWait`, SSE subscription, and `AuthExpiredError` propagation
+- [Resource Management](../cli-and-pipeline/resource-management.md) -- `computeOrgWorkers()` and `computeMaxConcurrency()` that determine worker count
+- [Cross-Reference Parallel Orchestration](../cross-references/parallel-orchestration.md) -- analogous parallel architecture for the cross-reference phase
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- destination directory management and `removeEmptyDirs()` post-cleanup
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI rendering during the `organization` phase
 - [LLM Grouping Agent](../discovery-and-grouping/llm-grouping-agent.md) -- upstream grouping agent whose failures may affect downstream organization
 - [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- upstream agent whose session issues may surface during pipeline debugging
-- [Index Agent](index-agent.md) -- post-processing agent whose session and auth issues are covered by the same debugging patterns
+- [Index Agent](../post-processing/index-agent.md) -- post-processing agent whose session and auth issues are covered by the same debugging patterns
 - [Integration Reference](../terminal-ui-and-progress/integration-reference.md) -- Ink and React details for debugging rendering issues during organization phase

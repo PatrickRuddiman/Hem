@@ -171,5 +171,14 @@ For tool call failures at the agent level, see
 - [Decision Queue](decision-queue.md) -- how DECISION messages are sequenced
 - [Organization Agent](organization-agent.md) -- the orchestrator that runs the SSE relay
 - [Arbiter Agent](arbiter-agent.md) -- the coordinator that issues DECISION and RECALL messages through this tool
-- [Index Agent](index-agent.md) -- downstream post-processing agent that runs after the organization pass
+- [Cross-Reference Linking](../cross-references/overview.md) -- the `CrossRefAgent`
+  that reuses this same broadcast relay pattern for cross-reference coordination
+- [Cross-Reference Message Protocol](../cross-references/message-protocol.md) --
+  the message types used by cross-reference workers through this broadcast tool
+- [Search MCP Server](../search-index/mcp-server.md) -- the other MCP server following the same stdio-based pattern
+- [Provider Abstraction](../providers/overview.md) -- how MCP servers are registered in the provider configuration
+- [OpenCode Provider](../providers/opencode-provider.md) -- the provider
+  implementation that starts the OpenCode server and registers the broadcast MCP
+- [Index Agent](../post-processing/index-agent.md) -- downstream post-processing agent that runs after the organization pass
 - [Session Management](../exploration-and-documentation/session-management.md) -- SSE event subscription and `promptAsync` used for relay delivery
+- [Pipeline Phases](../cli-and-pipeline/pipeline-phases.md) -- where the organization phase (step 10f) and cross-reference phase (step 10g) use this server

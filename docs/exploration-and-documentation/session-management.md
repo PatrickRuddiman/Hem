@@ -1,10 +1,20 @@
-# Session management
+# Session Management
 
-The session management module (`src/session.ts`) provides the shared infrastructure that both the [ExplorationAgent](./exploration-agent.md) and [DocumentationAgent](./documentation-agent.md) use to communicate with the OpenCode server. It handles async prompt submission, session completion tracking (including subagent awareness), response extraction, and error propagation.
+The session management module (`src/session.ts`) provides shared infrastructure for communicating with the OpenCode server. It defines the `SessionClient` interface, the centralized `SessionTracker` for monitoring session completion, and the `promptAndWait()` helper for sending prompts. These components are used internally by the [Provider abstraction](../providers/overview.md) -- agents do not call them directly. The [Decision Queue](../inter-agent-communication/decision-queue.md) relies on worker completion events from this module to release blocked DELETEs.
+
+## Current usage status
+
+The session management infrastructure in `src/session.ts` occupies an important but indirect role in the codebase:
+
+- **Types imported at runtime**: `SessionClient`, `MessagePart`, and `SseEvent` are imported by `src/providers/types.ts` and `src/helpers/parsing.ts`.
+- **Functions not imported at runtime**: `createSessionTracker` and `promptAndWait` are **not imported by any file in `src/`**. They are exported but unused at the application level. The Provider abstraction (`src/providers/types.ts:78`) has internalized session tracking and prompt dispatch, making these functions legacy infrastructure.
+- **Helper functions relocated**: `extractJSON()`, `extractMarkdown()`, `parseRelatedFiles()`, `toSlug()`, and `extractConcepts()` were previously in `session.ts` but have been moved to `src/helpers/parsing.ts` and `src/helpers/strings.ts`.
+
+The `createSessionTracker` and `promptAndWait` functions remain exported for potential future use or for external consumers, but within Hem's own pipeline, agents call `this.provider.prompt()` which handles session lifecycle internally.
 
 ## SessionClient interface
 
-The `SessionClient` interface (`src/session.ts:70-117`) is a minimal abstraction over the OpenCode SDK client. It mirrors the subset of `OpencodeClient` methods needed for session lifecycle management:
+The `SessionClient` interface (`src/session.ts:78-125`) is a minimal abstraction over the OpenCode SDK client. It mirrors the subset of `OpencodeClient` methods needed for session lifecycle management:
 
 - **`session.create()`** -- Creates a new session, returns `{ data: { id: string } }`.
 - **`session.promptAsync()`** -- Fires a prompt asynchronously (returns 204 No Content from the server). Takes a session ID, message parts, and an optional `agent` name.
@@ -12,17 +22,17 @@ The `SessionClient` interface (`src/session.ts:70-117`) is a minimal abstraction
 - **`session.messages()`** -- Reads all messages from a session after completion.
 - **`session.abort()`** -- Aborts an in-progress session.
 - **`session.delete()`** -- Deletes a session.
-- **`event.subscribe()`** -- Returns an SSE `AsyncGenerator<SseEvent>` for real-time event streaming. This same subscription pattern is used by the [inter-agent communication layer](../inter-agent-communication/message-routing.md) for broadcast relay.
+- **`event.subscribe()`** -- Returns an SSE async generator (`AsyncGenerator<SseEvent>`) for real-time event streaming.
 
-This interface is easy to mock in tests without importing the full SDK. Both agent classes accept a `SessionClient` in their constructor. The [organization agent](../inter-agent-communication/organization-agent.md) also uses `SessionClient` methods directly for its SSE relay and session lifecycle management. The [index agent](../inter-agent-communication/index-agent.md) and [arbiter agent](../inter-agent-communication/arbiter-agent.md) also use these methods for their respective session flows.
+This interface is easy to mock in tests without importing the full SDK. The Provider implementations (`OpenCodeProvider`, `CopilotProvider`) accept a `SessionClient` and use it internally.
 
 ### How SessionClient is instantiated
 
-The `SessionClient` is not instantiated directly. The orchestrator calls `createOpencode()` from `@opencode-ai/sdk`, which starts both the OpenCode server and returns a `client` object. This client satisfies the `SessionClient` interface and is passed to agent constructors. See [Pipeline Overview -- OpenCode Server Integration](./overview.md#opencode-server-integration).
+The `SessionClient` is not instantiated directly. The orchestrator calls `createOpencode()` from `@opencode-ai/sdk`, which starts both the OpenCode server and returns a `client` object. This client satisfies the `SessionClient` interface and is passed to the Provider constructor. See [Pipeline Overview -- OpenCode Server Integration](./overview.md#opencode-server-integration).
 
 ## SessionTracker
 
-The `SessionTracker` (`src/session.ts:162-439`) is a centralized completion tracker that monitors multiple concurrent OpenCode sessions. It determines when a session is "done" by exploiting the server's status map behavior: sessions present in `GET /session/status` are actively processing; sessions absent from the map have completed.
+The `SessionTracker` (`src/session.ts:170-447`) is a centralized completion tracker that monitors multiple concurrent OpenCode sessions. It determines when a session is "done" by exploiting the server's status map behavior: sessions present in `GET /session/status` are actively processing; sessions absent from the map have completed.
 
 ### Lifecycle state diagram
 
@@ -35,7 +45,7 @@ stateDiagram-v2
     ChildTracking --> ChildTracking: pollOnce() — parent or children still busy
     ChildTracking --> Done: parent AND all children absent from status map
     Tracking --> Done: session absent from status map (no children)
-    Tracking --> TimedOut: now >= deadline (MAX_PROMPT_TIMEOUT_MS)
+    Tracking --> TimedOut: now >= deadline
     ChildTracking --> TimedOut: now >= deadline
     Done --> Idle: tracked set empty → poll loop pauses
     TimedOut --> Idle: tracked set empty → poll loop pauses
@@ -49,8 +59,7 @@ Key behaviors:
 
 - **Lazy poll loop**: The `setInterval` poll loop starts on the first `track()` call and pauses when the tracked set becomes empty. This avoids unnecessary polling when no sessions are active.
 - **Subagent awareness**: The tracker subscribes to SSE `session.created` events. When a child session is spawned by a tracked parent (or a descendant of a tracked parent), it is added to the parent's `children` set via the `childToRoot` map. A parent is only resolved as `"done"` when both the parent and all descendants have disappeared from the status map.
-- **Per-session deadlines**: Each tracked session gets a deadline of `Date.now() + MAX_PROMPT_TIMEOUT_MS`. Timeout is checked before completion in each poll cycle.
-- **Worker completion triggers**: When a tracked session resolves, its completion can trigger downstream actions such as releasing queued DELETEs in the [Decision Queue](../inter-agent-communication/decision-queue.md).
+- **Per-session deadlines**: Each tracked session gets a deadline of `Date.now() + ceiling` (where `ceiling` defaults to `MAX_PROMPT_TIMEOUT_MS`). Timeout is checked before completion in each poll cycle.
 
 ### SSE subscription and graceful degradation
 
@@ -66,16 +75,18 @@ The tracker starts an SSE subscription immediately on construction (before any `
 
 ### SseEvent interface
 
-The `SseEvent` interface (`src/session.ts:125-128`) is deliberately minimal:
+The `SseEvent` interface (`src/session.ts:133-136`) is deliberately minimal:
 
 - `type: string` -- The event type (e.g., `"session.created"`, `"message.part.updated"`, `"server.connected"`)
 - `properties: Record<string, unknown>` -- Event payload, cast as needed by consumers
 
-The tracker only inspects `session.created` events. The first SSE event from the server is always `server.connected`, which the tracker ignores. The [broadcast MCP server](../inter-agent-communication/broadcast-mcp-server.md) tool calls also generate SSE events (`message.part.updated`), but these are handled by the organization agent's relay loop, not by the tracker.
+The tracker only inspects `session.created` events. The first SSE event from the server is always `server.connected`, which the tracker ignores.
 
 ## promptAndWait()
 
-The `promptAndWait()` function (`src/session.ts:461-527`) is the primary async prompt flow used by both agents. It coordinates the four-step process:
+The `promptAndWait()` function (`src/session.ts:469-535`) is an async prompt helper that coordinates session prompting and completion tracking. While exported, it is **not called directly by any agent in the current codebase** -- the Provider abstraction handles this internally. It remains as reusable infrastructure.
+
+The function coordinates a four-step process:
 
 1. **Fire prompt**: Calls `session.promptAsync()` which sends the message without blocking (server returns 204).
 2. **Track completion**: Registers the session with the `SessionTracker` and awaits the returned promise. This resolves to `"done"` or `"timeout"`.
@@ -86,22 +97,41 @@ On timeout, `promptAndWait()` returns whatever response parts exist (which may b
 
 ### Timeout handling
 
-When `MAX_PROMPT_TIMEOUT_MS` (30 minutes, defined at `src/session.ts:28`) is exceeded:
+Three timeout constants are defined in `session.ts`:
 
-- The tracker resolves the session's promise with `"timeout"`.
+| Constant | Value | Location | Purpose |
+|---|---|---|---|
+| `POLL_INTERVAL_MS` | 250ms | `session.ts:24` | How often the tracker polls session status |
+| `EXPLORATION_TIMEOUT_MS` | 5 minutes | `session.ts:32` | Tighter timeout for exploration sessions (typically complete in 2-3 min) |
+| `DOCUMENTATION_TIMEOUT_MS` | 10 minutes | `session.ts:36` | Timeout for documentation generation sessions |
+| `MAX_PROMPT_TIMEOUT_MS` | 30 minutes | `session.ts:28` | Hard ceiling timeout for any session |
+
+When a timeout is exceeded:
+
+- The tracker resolves the session's promise with `"timeout"` (`session.ts:377`).
 - `promptAndWait()` logs the timeout (if verbose) but still reads messages and returns any available parts.
-- For the exploration agent, a timeout typically means the response is incomplete or missing, which causes `parseResponse()` to return `null` and the agent to throw. See [Exploration Agent -- Response Parsing](./exploration-agent.md).
-- For the documentation agent, a timeout means files may have been partially written. The pipeline's disk scan (see [Output Management -- File Scanning](../terminal-ui-and-progress/output-management.md#file-scanning)) discovers whatever was produced.
+- For exploration, a timeout typically means the response is incomplete. The agent returns whatever text was produced.
+- For documentation, a timeout means files may have been partially written. The pipeline's disk scan discovers whatever was produced.
 
-The poll interval (`POLL_INTERVAL_MS = 1000`, defined at `src/session.ts:24`) and timeout ceiling can be overridden via `createSessionTracker()` options, but `promptAndWait()` uses whatever tracker is passed to it.
+The poll interval and timeout ceiling can be overridden via the `options` parameter to `createSessionTracker()`:
+
+```
+createSessionTracker(client, { pollIntervalMs: 500, maxTimeoutMs: 10 * 60 * 1000 })
+```
+
+Trade-offs for the poll interval:
+
+- **Lower interval** (e.g., 100ms): Faster detection of session completion, but more HTTP requests. Could cause rate limiting with many concurrent sessions.
+- **Higher interval** (e.g., 1000ms): Fewer HTTP requests, but up to 1 second of latency before detecting completion.
+- **Default (250ms)**: A reasonable balance for typical pipelines with 5-20 concurrent sessions.
 
 ## AuthExpiredError propagation
 
 `AuthExpiredError` (imported from `src/auth.ts`) is checked at every API call boundary in the session lifecycle:
 
-1. **`promptAsync()` call** (`src/session.ts:484-496`): Checks both the return value's `error` field and caught exceptions via `isAuthExpired()`.
-2. **`session.status()` polling** (`src/session.ts:320-349`): If auth expires during polling, the tracker rejects ALL currently tracked sessions with `AuthExpiredError` and stops the poll loop.
-3. **`readSessionMessages()` call** (`src/session.ts:536-558`): Checks both return value errors and caught exceptions.
+1. **`promptAsync()` call** (`src/session.ts:486-504`): Checks both the return value's `error` field and caught exceptions via `isAuthExpired()`.
+2. **`session.status()` polling** (`src/session.ts:325-358`): If auth expires during polling, the tracker rejects ALL currently tracked sessions with `AuthExpiredError` and stops the poll loop.
+3. **`readSessionMessages()` call** (`src/session.ts:544-566`): Checks both return value errors and caught exceptions.
 
 The propagation pattern is consistent: `isAuthExpired()` inspects HTTP 401/403 status codes, string error codes, and message patterns. When detected, a new `AuthExpiredError` is constructed with the provider name and original error, then thrown or used to reject promises.
 
@@ -109,86 +139,41 @@ This means a single auth expiration during any poll cycle terminates all in-flig
 
 ## MessagePart type
 
-The `MessagePart` interface (`src/session.ts:48-61`) is a loose union that avoids coupling to every SDK part variant:
+The `MessagePart` interface (`src/session.ts:56-69`) is a loose union that avoids coupling to every SDK part variant:
 
 - **`type: string`** -- The part type. Common values: `"text"`, `"tool"`, `"patch"`.
 - **`text?: string`** -- Present on `"text"` parts. Contains the LLM's textual response.
-- **`files?: string[]`** -- Present on `"patch"` parts. Lists file paths that the edit tool touched during the session. This is how the pipeline can discover which files an agent wrote without scanning disk. See also [Output Management -- File Scanning](../terminal-ui-and-progress/output-management.md#file-scanning) for the disk-scan alternative.
+- **`files?: string[]`** -- Present on `"patch"` parts. Lists file paths that the edit tool touched during the session.
 - **`tool?: string`** -- Present on `"tool"` parts. The name of the tool invoked (e.g., `"edit"`, `"bash"`, `"webfetch"`).
 - **`state?: { status?, input?, output? }`** -- Present on `"tool"` parts. Contains the tool call's status, input parameters, and output.
 
-Callers narrow by inspecting `type`. The exploration agent filters for `type === "text"` parts to extract JSON (see [ExplorationFindings](../terminal-ui-and-progress/shared-types.md#explorationfindings-and-its-consumers) for the expected structure). The documentation agent discards the response entirely (it writes files directly).
+Callers narrow by inspecting `type`.
 
-## extractJSON()
+## Relocated helper functions
 
-The `extractJSON()` function (`src/session.ts:634-667`) extracts a JSON string from LLM responses that may contain preamble text. It uses three strategies in priority order:
+Several utility functions that were previously in `session.ts` have been moved to dedicated helper modules:
 
-1. **Fenced code block**: Matches `` ```json ... ``` `` and returns the inner content. This is the most reliable strategy since well-behaved LLMs wrap JSON in fences.
-2. **First brace/bracket matching**: Finds the first `{` or `[` in the string and the last matching `}` or `]`, returning everything between them. This handles responses where the LLM writes JSON inline after commentary.
-3. **Full string fallback**: Returns the entire input unchanged. The caller's `JSON.parse()` will validate whether it is actually valid JSON.
+| Function | New Location | Purpose |
+|---|---|---|
+| `extractJSON()` | [`src/helpers/parsing.ts:62`](../helpers/llm-response-parsing.md) | Extracts a JSON string from LLM responses (fenced blocks, brace matching, or full-string fallback) |
+| `extractMarkdown()` | [`src/helpers/parsing.ts:19`](../helpers/llm-response-parsing.md) | Strips wrapping code fences and preamble from LLM Markdown responses |
+| `parseRelatedFiles()` | [`src/helpers/parsing.ts:106`](../helpers/llm-response-parsing.md) | Extracts file paths from "Source Files" or "Related Files" sections |
+| `extractConcepts()` | [`src/helpers/parsing.ts:141`](../helpers/llm-response-parsing.md) | Extracts backtick-quoted identifiers from section content |
+| `toSlug()` | [`src/helpers/strings.ts:32`](../helpers/string-transformations.md#toslugheading) | Converts heading text to URL-friendly kebab-case |
 
-The function returns a string, not a parsed object. `ExplorationAgent.parseResponse()` calls `JSON.parse()` on the result and performs structural validation afterward.
-
-### Handling malformed LLM output
-
-If the LLM produces output that none of the three strategies can salvage into valid JSON:
-
-- Strategy 3 returns the full string.
-- `JSON.parse()` in `parseResponse()` throws a `SyntaxError`.
-- The `catch` block in `parseResponse()` returns `null`.
-- The exploration agent throws: `"Failed to parse exploration findings for group ... The model did not return valid JSON."`
-
-There is no automatic retry at the `extractJSON` level. Retry logic exists at the orchestrator level for the documentation agent (one retry), but the exploration agent fails immediately on parse failure.
-
-## extractMarkdown()
-
-The `extractMarkdown()` function (`src/session.ts:591-617`) processes LLM text responses into clean Markdown:
-
-1. Filters response parts to only `type === "text"` with a non-empty `text` field.
-2. Joins all text parts with newlines.
-3. Strips wrapping `` ```markdown ... ``` `` or `` ```md ... ``` `` fences if present.
-4. Strips preamble text before the first `# ` heading. LLMs often produce commentary like "Now I have a thorough understanding of the codebase..." before the actual document content. The function finds the first line matching `/^# .+/m` and discards everything before it.
-
-This function is used by post-processing stages that need clean Markdown from agent responses. The documentation agent does not use it directly since it writes files via the edit tool rather than returning Markdown in its response text.
-
-## Utility helpers
-
-`src/session.ts` also exports several utility functions:
-
-- **`parseRelatedFiles(content)`** (`src/session.ts:678-703`): Extracts file paths from a "Source Files" or "Related Files" section in generated Markdown. Looks for backtick-quoted entries in list items under the matching heading.
-- **`toSlug(heading)`** (`src/session.ts:711-718`): Converts heading text to a URL-friendly kebab-case slug (e.g., "Related Files" becomes "related-files").
-- **`extractConcepts(content)`** (`src/session.ts:728-738`): Extracts backtick-quoted identifiers from section content as a heuristic for key concepts.
-
-## Tuning the poll interval
-
-The default `POLL_INTERVAL_MS` is 1000ms (1 second). This can be overridden via the `pollIntervalMs` option passed to `createSessionTracker()`:
-
-```
-createSessionTracker(client, { pollIntervalMs: 2000 })
-```
-
-Trade-offs:
-
-- **Lower interval** (e.g., 500ms): Faster detection of session completion, but more HTTP requests to the OpenCode server. Could cause rate limiting issues with many concurrent sessions.
-- **Higher interval** (e.g., 3000ms): Fewer HTTP requests, but up to 3 seconds of latency before detecting completion. Acceptable for long-running doc generation sessions.
-- **Default (1000ms)**: A reasonable balance for typical pipelines with 5-20 concurrent sessions.
-
-The timeout ceiling (`maxTimeoutMs`) can also be overridden, defaulting to `MAX_PROMPT_TIMEOUT_MS` (30 minutes).
+These functions are imported by other agents (e.g., `index-agent.ts`, `architecture-agent.ts`, `grouping-agent.ts`) from their new locations. The exploration and documentation agents do not use them -- the exploration agent returns raw text, and the documentation agent writes files via the edit tool.
 
 ## Related documentation
 
 - [Pipeline Overview](./overview.md) -- End-to-end pipeline architecture and error handling
-- [Exploration Agent](./exploration-agent.md) -- How the exploration agent uses `promptAndWait()` and `extractJSON()`
-- [Documentation Agent](./documentation-agent.md) -- How the documentation agent uses `promptAndWait()`
+- [Exploration Agent](./exploration-agent.md) -- How the exploration agent uses the Provider to send prompts
+- [Documentation Agent](./documentation-agent.md) -- How the documentation agent uses the Provider to send prompts
+- [Merge Utilities](./merge-utils.md) -- How parallel exploration findings are merged
 - [Terminal UI & Progress Reporting](../terminal-ui-and-progress/overview.md) -- How session status is displayed in the dashboard
-- [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- Ink-based UI that renders `GroupStatus` driven by session events
 - [Shared Type Definitions (Terminal UI)](../terminal-ui-and-progress/shared-types.md) -- `ExplorationFindings`, `GroupStatus`, and other types consumed by session callers
 - [Shared Type Definitions (Discovery)](../discovery-and-grouping/shared-types.md) -- `FileInfo` and `FileGroup` types that flow into session prompts
-- [Organization Agent](../inter-agent-communication/organization-agent.md) -- Uses `SessionClient` methods and SSE subscription for parallel coordination
-- [Index Agent](../inter-agent-communication/index-agent.md) -- Post-processing agent that uses `promptAndWait()` to generate the landing page
-- [Arbiter Agent](../inter-agent-communication/arbiter-agent.md) -- Coordination agent that uses `promptAsync` and `promptAndWait` for its two-phase lifecycle
+- [Decision Queue](../inter-agent-communication/decision-queue.md) -- uses worker completion events from session management to release blocked DELETEs
+- [Cross-Reference Parallel Orchestration](../cross-references/parallel-orchestration.md) -- uses the same SSE subscription and session tracking patterns
+- [Organization Agent](../inter-agent-communication/organization-agent.md) -- Uses low-level session methods and SSE subscription for parallel coordination
 - [Broadcast MCP Server](../inter-agent-communication/broadcast-mcp-server.md) -- Tool calls that generate SSE events intercepted by the organization agent's relay
-- [Decision Queue](../inter-agent-communication/decision-queue.md) -- Worker completion triggers that release queued DELETEs
-- [Message Routing](../inter-agent-communication/message-routing.md) -- SSE event interception that shares the `event.subscribe()` pattern
-- [Incremental Generation](../incremental-generation/overview.md) -- Pipeline-level retry and session recovery that interacts with changelog writes
-- [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging SSE relay, orphaned sessions, and auth expiration during organization
+- [Provider Troubleshooting](../providers/troubleshooting.md) -- Diagnosing provider issues that surface during session lifecycle (auth failures, timeouts, retry behavior)

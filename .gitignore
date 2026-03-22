@@ -9,4 +9,3 @@ coverage/*
 .dispatch/*
 .dispatch/worktrees/
 .hem/worktree/
-.hem/search-index.db

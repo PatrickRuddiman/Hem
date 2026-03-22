@@ -111,7 +111,7 @@ flowchart TD
 
 ## Interaction with retries
 
-The orchestrator retries failed documentation sessions once
+The [orchestrator](../cli-and-pipeline/orchestrator.md) retries failed documentation sessions once
 (`GenerationSession.retryCount` max 1 at `src/types.ts:130`). Retry semantics
 interact with incremental generation as follows:
 
@@ -245,7 +245,12 @@ as an initial run.
   Debugging the post-processing organization pass that runs after generation
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) --
   Terminal UI that displays pipeline progress including incremental run status
-- [Index Agent](../inter-agent-communication/index-agent.md) --
+- [Index Agent](../post-processing/index-agent.md) --
   Post-processing agent that generates the landing page after all generation completes
 - [Output Management](../terminal-ui-and-progress/output-management.md) --
   Destination directory scanning and cleanup after documentation generation
+- [Search Index Pipeline Integration](../search-index/pipeline-integration.md) --
+  How the search index is updated pre- and post-generation, providing agents
+  with context about existing documentation
+- [CLI Troubleshooting](../cli-and-pipeline/troubleshooting.md) -- Exit codes
+  for "no source changes" and "could not compute diff" scenarios

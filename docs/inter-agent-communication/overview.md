@@ -9,9 +9,9 @@ arbiter, a broadcast relay, and a race-safe decision queue.
 When Hem generates documentation for a large project, it can produce many files
 (often 10-30+). A single organization agent reviewing all files sequentially
 becomes a bottleneck. The inter-agent communication layer splits this work
-across up to 4 parallel workers, each responsible for a subset of files, while
-an arbiter agent coordinates cross-subset issues like duplicate detection and
-link updates.
+across up to 7 parallel workers (scaled by file count and system resources),
+each responsible for a subset of files, while an arbiter agent coordinates
+cross-subset issues like duplicate detection and link updates.
 
 The core challenge is that parallel LLM agents cannot natively communicate with
 each other. Each runs in its own OpenCode session (managed via the [SessionClient interface](../exploration-and-documentation/session-management.md#sessionclient-interface)) with no shared state. This
@@ -63,7 +63,7 @@ sequenceDiagram
 | [Arbiter Agent](arbiter-agent.md) | `src/agents/arbiter-agent.ts` | Lightweight coordinator that issues DECISION directives |
 | [Decision Queue](decision-queue.md) | `src/decision-queue.ts` | Sequences MERGE/DELETE operations with filesystem watching |
 | [Message Routing](message-routing.md) | (within organization-agent.ts) | Asymmetric routing rules for worker and arbiter messages |
-| [Index Agent](index-agent.md) | `src/agents/index-agent.ts` | Generates `index.md` with a `<!-- TOC -->` placeholder (runs after organization) |
+| [Index Agent](../post-processing/index-agent.md) | `src/agents/index-agent.ts` | Generates `index.md` with a `<!-- TOC -->` placeholder (runs after organization) |
 
 ## Parallel vs. single-agent mode
 
@@ -73,8 +73,11 @@ count:
 - **Single-agent mode** (8 or fewer files): One session reviews and reorganizes
   all files. No broadcast, arbiter, or decision queue is needed.
 - **Parallel mode** (more than 8 files): Files are distributed across N workers
-  (up to 4, constrained by system resources), coordinated by an arbiter via the
-  broadcast relay.
+  (4 to 7, scaled by file count and constrained by system resources), coordinated
+  by an arbiter via the broadcast relay. The worker count is computed as
+  `min(MAX_WORKERS, computeOrgWorkers(fileCount), computeMaxConcurrency())`
+  where `MAX_WORKERS = 7`. See [Organization Agent -- Concurrency Limits](organization-agent.md#concurrency-limits)
+  for details.
 
 The threshold of 8 (`PARALLEL_THRESHOLD`) was chosen empirically. Below this
 count, a single LLM session can process all files within its context window
@@ -107,6 +110,16 @@ See: `src/orchestrator.ts` (agent definitions and permission overrides)
 - [Exploration & Documentation Generation](../exploration-and-documentation/overview.md) -- upstream pipeline that produces the files this layer organizes
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()`, `SessionTracker`, and SSE subscription used by this layer
 - [File Discovery & Grouping](../discovery-and-grouping/overview.md) -- pipeline phase that produces `FileGroup` objects processed upstream
+- [Cross-Reference Linking](../cross-references/overview.md) -- the cross-reference
+  phase that mirrors this layer's parallel architecture with arbiter + workers
+- [Provider Abstraction Layer](../providers/overview.md) -- the `Provider` interface
+  and per-agent permission configuration used by this layer
+- [Search Index](../search-index/overview.md) -- documentation search index that
+  agents can query to discover existing coverage during organization
+- [Pipeline Phases](../cli-and-pipeline/pipeline-phases.md) -- where the organization
+  phase (step 10f) executes in the numbered pipeline sequence
+- [Agent Base Class](../agent-base-and-lifecycle/overview.md) -- the `BaseAgent`
+  class extended by `OrganizationAgent` and `ArbiterAgent`
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- terminal UI that displays the `organization` phase status
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- post-organization file scanning and cleanup
 - [Troubleshooting](troubleshooting.md) -- operational debugging for the parallel organization pass

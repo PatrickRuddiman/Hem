@@ -15,7 +15,7 @@ Ink is React for the terminal. It uses [Yoga](https://github.com/facebook/yoga)
 (Facebook's Flexbox engine) to compute layout, and renders components as ANSI
 escape sequences. Hem uses Ink to render:
 
-- Interactive auth prompts (arrow-key navigation, text input)
+- Interactive [auth prompts](../authentication/overview.md) (arrow-key navigation, text input)
 - The [pipeline progress dashboard](./progress-dashboard.md) (phase rows, group status, spinners)
 - The final summary
 
@@ -194,7 +194,7 @@ checkmark).
 
 fast-glob is used by `scanDocFiles()` in `src/output.ts:123-141` to discover
 all `.md` files in the destination directory. This file list feeds the [TOC
-generator](./output-management.md#table-of-contents-generation) and post-processing agents (see [Organization Agent](../inter-agent-communication/organization-agent.md)).
+generator](./output-management.md#table-of-contents-generation) and post-processing agents (see [Architecture and Index Generation](../post-processing/overview.md) and [Organization Agent](../inter-agent-communication/organization-agent.md)). The [string transformations](../helpers/string-transformations.md) module converts discovered file paths to display titles for the TOC.
 
 ### How fast-glob handles symlinks
 
@@ -292,6 +292,10 @@ to prevent issues if the Node.js default changes in a future version.
   fast-glob for source file scanning with similar configuration
 - [Discovery Integration Reference](../discovery-and-grouping/integration-reference.md) --
   Integration details for the discovery layer (fast-glob, p-limit, OpenCode SDK)
+- [String Transformations](../helpers/string-transformations.md) -- `dirToHeading` and
+  `fileToTitle` used to convert scanned file paths into TOC entries
+- [Post-Processing Overview](../post-processing/overview.md) -- Architecture and
+  index agents that consume the scanned file list
 - [Session Management](../exploration-and-documentation/session-management.md) --
   `promptAndWait()` and SSE subscription used by agents whose output Ink renders
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- debugging

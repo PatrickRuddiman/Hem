@@ -21,7 +21,7 @@ can rely on. See the [pipeline overview](./overview.md) for how discovery fits i
 
 ### File scanning
 
-The `discoverFiles()` function at `src/discovery.ts:155` accepts three arguments:
+The `discoverFiles()` function at `src/discovery.ts:130` accepts three arguments:
 
 | Parameter | Description |
 |-----------|-------------|
@@ -67,27 +67,42 @@ nesting depth. With `dot: true` enabled, this also includes dotfiles (e.g.,
 
 ### Binary file detection
 
-Binary detection uses a two-tier strategy defined at `src/discovery.ts:120-135`:
+Binary detection uses a two-tier strategy defined at `src/discovery.ts:95-110`:
 
-1. **Extension-based classification** (`src/discovery.ts:52-80`): A hardcoded
+1. **Extension-based classification** (`src/discovery.ts:27-55`): A hardcoded
    set of 28 known binary extensions (images, fonts, audio/video, archives,
    executables, compiled artifacts). Files matching these extensions are
    immediately classified as binary without reading their contents.
 
-2. **Content-based heuristic** (`src/discovery.ts:90-109`): For files with no
+2. **Content-based heuristic** (`src/discovery.ts:65-84`): For files with no
    extension or an unrecognized extension, the first 512 bytes are read and
    scanned for null bytes (`0x00`). The presence of any null byte triggers
    binary classification.
 
-#### How the binary heuristic handles UTF-16 files
+#### How the null-byte heuristic works
 
-The null-byte heuristic at `src/discovery.ts:96-98` **will misclassify UTF-16
-encoded files as binary**. UTF-16 text uses two bytes per character, and ASCII
-characters in UTF-16 produce alternating content bytes and `0x00` bytes. For
-example, the ASCII string "hello" in UTF-16LE is `68 00 65 00 6C 00 6C 00 6F 00`.
+The `detectBinaryByContent()` function at `src/discovery.ts:65` opens the file,
+reads the first 512 bytes into a buffer, and scans for any `0x00` byte. This is
+a simple but effective heuristic that mirrors the approach used by Git's own
+binary detection. Key behaviors:
 
-This is a known limitation shared with the GNU `file` command's original binary
-detection heuristic. In practice, this rarely causes problems because:
+- **Files that cannot be opened**: If the file cannot be read (permission
+  denied, locked, etc.), it is treated as **non-binary** (`src/discovery.ts:77-79`).
+  This is a safe default -- the file will appear in results and can trigger
+  a read error later during grouping.
+- **Empty files**: Files with 0 bytes read contain no null bytes, so they are
+  classified as non-binary (text).
+- **Files shorter than 512 bytes**: Only the bytes actually read are scanned.
+
+#### UTF-16 false positives
+
+The null-byte heuristic **will misclassify UTF-16 encoded files as binary**.
+UTF-16 text uses two bytes per character, and ASCII characters in UTF-16 produce
+alternating content bytes and `0x00` bytes. For example, the ASCII string
+"hello" in UTF-16LE is `68 00 65 00 6C 00 6C 00 6F 00`.
+
+This is a known limitation shared with Git's binary detection heuristic. In
+practice, this rarely causes problems because:
 
 - Most modern source code is UTF-8 encoded.
 - UTF-16 files in source trees are uncommon and typically limited to Windows
@@ -96,9 +111,28 @@ detection heuristic. In practice, this rarely causes problems because:
    so they are visible in file counts and warnings -- they are simply excluded
    from documentation [grouping](./heuristic-grouping.md).
 
+#### Comparison with Git's binary detection
+
+Git uses a similar but more nuanced approach to binary detection:
+
+| Aspect | Hem | Git |
+|--------|-----|-----|
+| Sample size | First 512 bytes | First 8000 bytes |
+| Null-byte check | Any `0x00` = binary | Any `0x00` = binary |
+| BOM detection | Not checked | Checks for UTF-8 BOM |
+| Extension list | 28 hardcoded extensions | No extension-based check |
+| Performance | Extension check avoids I/O for known types | Always reads file content |
+
+The main practical difference is the smaller sample size (512 vs 8000 bytes).
+For typical source files, this makes no difference. For unusual binary formats
+that lack null bytes in the first 512 bytes, the content heuristic may produce
+false negatives (classifying a binary file as text). However, such files would
+then be read by the grouping agent and produce garbled content in the LLM
+prompt -- a noisy but non-breaking failure.
+
 #### Why the binary extension list is hardcoded
 
-The `BINARY_EXTENSIONS` set at `src/discovery.ts:52-80` is hardcoded rather than
+The `BINARY_EXTENSIONS` set at `src/discovery.ts:27-55` is hardcoded rather than
 configurable for the following reasons:
 
 - **Stability**: The list covers well-established binary formats that are
@@ -124,7 +158,7 @@ recommended approach is to open a pull request adding the extension to the
 
 When the documentation destination directory overlaps with or is inside the
 source directory, Hem must avoid documenting its own output. This is handled
-at two levels (`src/discovery.ts:168-195`):
+at two levels (`src/discovery.ts:143-170`):
 
 1. **fast-glob ignore pattern**: If the destination is within the source tree,
    a relative ignore pattern (e.g., `docs/**`) is added to fast-glob's `ignore`
@@ -138,9 +172,11 @@ at two levels (`src/discovery.ts:168-195`):
 
 #### Symlink behavior for destination exclusion
 
-The `isPathWithin()` function at `src/discovery.ts:30-43` uses `path.resolve()`,
-which does **not** resolve symlinks (it only resolves `.` and `..` segments). This
-means:
+The `isPathWithin()` helper from `src/helpers/paths.ts` uses `path.resolve()`,
+which does **not** resolve symlinks (it only resolves `.` and `..` segments).
+See [Path Validation](../helpers/path-validation.md) for details on the
+containment check implementation and its limitations.
+This means:
 
 - If the destination is a symlink pointing into the source tree, the
   fast-glob ignore pattern is computed based on the **symlink's own path**, not
@@ -157,51 +193,114 @@ means:
 - **Recommendation**: Avoid placing the destination directory as a symlink
   pointing into the source tree. Use a direct path instead.
 
-### Symlink cycle handling by fast-glob
+### Symlink handling and cycle prevention
 
-fast-glob's `followSymbolicLinks` option (which defaults to `true`) controls
-whether symlink directories are traversed when expanding `**` patterns. When
-symlinks form cycles:
+The `discoverFiles()` function at `src/discovery.ts:153` calls fast-glob
+**without** an explicit `followSymbolicLinks` configuration. fast-glob defaults
+to `followSymbolicLinks: true`, which means symlinked directories are traversed
+when expanding `**` patterns.
 
-- fast-glob tracks visited directories by their real path (via `fs.stat`)
-  and avoids re-entering already-visited directories. This prevents infinite
-  loops from symlink cycles.
-- If `throwErrorOnBrokenSymbolicLink` is `false` (the default), broken
-  symlinks are silently skipped rather than causing errors.
-- Hem's code at `src/discovery.ts:201-207` also handles broken symlinks
-  gracefully: if `stat()` fails on a matched file (e.g., a broken symlink),
-  the file is simply skipped with a `continue`.
+#### How fast-glob prevents infinite symlink loops
 
-Symlinks pointing outside the source directory are followed by fast-glob
-(since fast-glob matches based on patterns, not directory boundaries), but
-the resulting paths would not match patterns rooted in the source `cwd` unless
-the `absolute: true` option is used. In Hem's configuration, `absolute: true`
-is set, so such paths could appear in results. They will pass through the
-pipeline normally as long as they are readable.
+When symlinks form cycles (e.g., `a/` -> `b/` -> `a/`), fast-glob prevents
+infinite traversal by tracking visited directories by their real path (via
+`fs.stat`). A directory whose real path has already been visited is not
+re-entered. This is an internal safety mechanism in fast-glob's underlying
+`@nodelib/fs.walk` library.
+
+Key behaviors:
+
+- **Broken symlinks**: When `throwErrorOnBrokenSymbolicLink` is `false` (the
+  default), broken symlinks are silently skipped. Hem does not set this option,
+  so the default applies.
+- **Stat failures**: Hem's own code at `src/discovery.ts:176-182` handles
+  `stat()` failures gracefully: if `stat()` fails on a matched file (e.g., a
+  broken symlink that slipped past fast-glob's filter), the file is simply
+  skipped.
+- **Symlinks outside source**: Symlinks pointing outside the source directory
+  are followed. The resulting paths appear in results as absolute paths
+  (because `absolute: true` is set). These files pass through the pipeline
+  normally as long as they are readable.
+
+#### What is NOT protected against
+
+The `isPathWithin()` defence-in-depth check at `src/discovery.ts:168` protects
+against destination-overlap but does **not** protect against general symlink
+misuse. Specifically:
+
+- A symlink from inside the source tree pointing to a large external directory
+  (e.g., `/usr/lib`) would cause fast-glob to traverse that entire directory.
+  This could cause very large result sets and slow performance.
+- There is no explicit protection against this. The assumption is that users
+  control their source directory and would not create such symlinks
+  intentionally.
+
+### How fast-glob handles permission-denied directories
+
+fast-glob's `suppressErrors` option defaults to `false`, but fast-glob
+internally suppresses `ENOENT` errors by default. For `EACCES`
+(permission-denied) errors on directories:
+
+- fast-glob **throws** by default for errors other than `ENOENT`. However, in
+  practice, most Node.js `readdir` implementations on Linux skip entries that
+  cannot be accessed rather than throwing.
+- Hem's `discoverFiles()` does **not** wrap the `fg()` call in a try-catch
+  at `src/discovery.ts:153-159`, so a permission-denied error on a top-level
+  directory would propagate to the caller.
+- For individual file stat failures, Hem handles them gracefully at
+  `src/discovery.ts:176-182` by skipping the file.
+- **Recommendation**: If your source directory contains subdirectories with
+  restricted permissions, set the `suppressErrors` option in fast-glob's
+  configuration, or use a more restrictive glob pattern that avoids those
+  directories.
 
 ## Project name detection
 
-The `detectProjectName()` function at `src/discovery.ts:365` infers the project
+The `detectProjectName()` function at `src/discovery.ts:340` infers the project
 name by walking up from the source directory and inspecting manifest files.
 
 ### Detection priority
 
 The function checks manifest files in this order (first match wins):
 
-1. `package.json` -- `name` field (scoped names like `@scope/foo` are stripped
-   to `foo`)
-2. `Cargo.toml` -- `[package] name` field (parsed via regex, no TOML parser
-   dependency)
-3. `pyproject.toml` -- `[project] name` or `[tool.poetry] name`
-4. `go.mod` -- last segment of the module path
+1. **`package.json`** -- `name` field (scoped names like `@scope/foo` are
+   stripped to `foo`). Parser: `JSON.parse()` at `src/discovery.ts:246-260`.
+2. **`Cargo.toml`** -- `[package] name` field. Parser: regex
+   `\[package\][^[]*?name\s*=\s*"([^"]+)"` at `src/discovery.ts:267-273`.
+   Uses a simple regex to avoid a TOML parser dependency.
+3. **`pyproject.toml`** -- `[project] name` or `[tool.poetry] name`. Parser:
+   regex at `src/discovery.ts:280-289`. Checks `[project]` first, then falls
+   back to `[tool.poetry]`.
+4. **`go.mod`** -- last segment of the module path. Parser: regex
+   `^module\s+(\S+)` at `src/discovery.ts:296-304`. Splits on `/` and takes
+   the last segment.
 
 ### Walk strategy
+
+```mermaid
+flowchart TD
+    A["Start at parent of sourcePath"] --> B{"depth < 5?"}
+    B -->|No| F["Fallback chain"]
+    B -->|Yes| C["Try: package.json → Cargo.toml → pyproject.toml → go.mod"]
+    C -->|Name found| D["Return name"]
+    C -->|No manifest| E{".git directory?"}
+    E -->|Yes| G{"Repo dir name<br/>is generic?"}
+    G -->|No| H["Return repo dir name"]
+    G -->|Yes| F
+    E -->|No| I["Move up one directory"]
+    I --> B
+    F --> J{"Parent dir name<br/>is generic?"}
+    J -->|No| K["Return parent dir name"]
+    J -->|Yes| L["Return source dir basename"]
+```
 
 1. Start at the **parent** of the source path (since the source path itself is
    typically `src/` or similar).
 2. Walk up to `MAX_WALK_DEPTH` (5) ancestor directories.
-3. At each level, try all manifest detectors.
+3. At each level, try all four manifest detectors in order.
 4. Stop early if a `.git` directory is found (indicates the repository root).
+5. If a `.git` directory is found but no manifest, use the repo root directory
+   name (unless it is generic).
 
 ### Monorepo handling
 
@@ -230,9 +329,22 @@ If no manifest is found within the walk depth:
 2. Use the parent directory name of the source path (if not generic).
 3. Use the source directory basename itself.
 
-The `GENERIC_DIR_NAMES` set at `src/discovery.ts:238-250` contains names like
+The `GENERIC_DIR_NAMES` set at `src/discovery.ts:213-225` contains names like
 `src`, `lib`, `app`, `source`, `packages`, etc. that are skipped as project
 name candidates because they are too generic.
+
+### Files modified during scan
+
+The discovery process captures a point-in-time snapshot using `stat()` at
+`src/discovery.ts:177`. If a file is modified between the `stat()` call and a
+later `readFile()` in the grouping agent, the size recorded in `FileInfo.size`
+may no longer match the actual content. This is generally harmless:
+
+- The `size` field is used for display and cache hashing, not for correctness.
+- The grouping cache hash uses `path:size` pairs, so a stale size could cause
+  either an unexpected cache hit or miss -- neither is a critical failure.
+- The `readFile()` call reads whatever content exists at that moment, which
+  is the most current version available.
 
 ## Related documentation
 
@@ -244,3 +356,7 @@ name candidates because they are too generic.
 - [Exploration & Documentation](../exploration-and-documentation/overview.md) -- Downstream pipeline that consumes `FileInfo[]` and `FileGroup[]`
 - [Terminal UI & Progress](../terminal-ui-and-progress/overview.md) -- Dashboard that displays discovery statistics
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- Uses `isPathWithin()` from this module for path validation
+- [Path Validation](../helpers/path-validation.md) -- `isPathWithin()` and `resolveOutputPath()` implementations used for path containment checks
+- [Incremental Generation](../incremental-generation/overview.md) -- How `scopeToChangedFiles()` narrows the `FileInfo[]` array after discovery
+- [Changelog Management](../incremental-generation/changelog-management.md) -- Uses `FileInfo.path` format for tracking changed source files
+- [CLI Entry Point](../cli-and-pipeline/overview.md) -- CLI flags (`--source`, `--files`, `--destination`) that configure discovery parameters

@@ -20,7 +20,7 @@ limits, or cost constraints. During [incremental runs](../incremental-generation
 
 ### Three-pass assignment strategy
 
-The `groupFiles()` function at `src/grouping.ts:263` implements a multi-pass
+The `groupFiles()` function at `src/grouping.ts:248` implements a multi-pass
 grouping strategy:
 
 ```mermaid
@@ -45,7 +45,7 @@ flowchart TD
 #### Pass 1: Feature vertical grouping
 
 Each file's directory path is analyzed by `extractFeatureName()` at
-`src/grouping.ts:215-231`. The function walks directory segments from deepest
+`src/grouping.ts:200-216`. The function walks directory segments from deepest
 to shallowest, looking for the first segment that is **not** a known
 architectural layer directory (like `controllers`, `services`, `models`).
 
@@ -57,10 +57,44 @@ For example:
 
 Files with the same feature name (case-insensitive) are grouped together.
 
-#### Single-file feature promotion
+#### How deeply nested directories are handled
+
+The `extractFeatureName()` function handles deeply nested directory structures
+by walking segments from innermost to outermost. It returns the **deepest**
+non-layer segment, which in most codebases corresponds to the most specific
+feature name.
+
+For a path like `src/features/auth/services/middleware.ts`:
+
+1. Check `middleware` -> not in `LAYER_DIRECTORIES` -> this would be skipped
+   because only the `dirname()` segments are checked (the filename is excluded).
+2. Check `services` -> in `LAYER_DIRECTORIES` -> skip.
+3. Check `auth` -> **not** in `LAYER_DIRECTORIES` -> return `auth`.
+
+The `features` segment is never reached because the walk stops at the first
+non-layer match. This is the correct behavior for feature-oriented directory
+structures.
+
+For a path like `src/modules/payment/api/v2/handlers/create.ts`:
+
+1. Check `handlers` -> not in `LAYER_DIRECTORIES` -> return `handlers`.
+
+This may not be the ideal result (you might prefer `payment`). The algorithm
+prioritizes the deepest non-layer segment, which works well for conventional
+structures but can produce unexpected results for deeply nested trees where
+intermediate directories like `api`, `v2`, or `handlers` are not in the
+`LAYER_DIRECTORIES` map.
+
+**How to address this**: The `LAYER_DIRECTORIES` map at `src/grouping.ts:64-107`
+can be extended to include additional common non-feature directory names. Adding
+entries like `["api", "API"]`, `["handlers", "Handlers"]`, etc. would cause
+the walk to skip those segments and find the actual feature name deeper in the
+path.
+
+#### Single-file feature demotion
 
 After Pass 1, feature buckets containing only one file are dissolved
-(`src/grouping.ts:291-298`). These files are released back to the unassigned
+(`src/grouping.ts:276-283`). These files are released back to the unassigned
 pool for Pass 2.
 
 **Why enforce a minimum of 2 files per group?** A documentation page for a
@@ -75,25 +109,25 @@ no file is lost.
 
 Unassigned files are checked for layer membership via two detection methods:
 
-1. **Filename suffix detection** (`detectLayer()` at `src/grouping.ts:181-191`):
+1. **Filename suffix detection** (`detectLayer()` at `src/grouping.ts:166-176`):
    Checks the file name (without extension) against known suffixes like
    `.controller`, `.service`, `.repository`, `.model`, `.test`, etc.
 
 2. **Directory name detection** (`detectLayerByDirectory()` at
-   `src/grouping.ts:199-207`): Checks the file's containing directory names
+   `src/grouping.ts:184-192`): Checks the file's containing directory names
    against known layer directories like `controllers/`, `services/`, `models/`,
    `tests/`, etc.
 
 Suffix detection takes priority -- if a suffix match is found, directory
 detection is skipped for that file.
 
-Single-file layer buckets are also dissolved (`src/grouping.ts:315-322`), just
+Single-file layer buckets are also dissolved (`src/grouping.ts:300-307`), just
 like single-file features.
 
 #### Pass 3: Catch-all
 
 Any remaining files that could not be assigned to either a feature or a layer
-group are collected into a single "Other" group (`src/grouping.ts:358-366`).
+group are collected into a single "Other" group (`src/grouping.ts:310-314`).
 
 ### Feature vs. layer ambiguity
 
@@ -111,6 +145,29 @@ all services across different features grouped together.
 The only scenario where a file in a feature directory ends up in a layer group
 is when the feature has only one file (singleton demotion). In that case, the
 file's layer classification provides a more meaningful grouping context.
+
+### Single-assignment model
+
+Heuristic grouping uses a **single-assignment model**: each file appears in at
+most one group. This is in contrast to the [LLM grouping agent](./llm-grouping-agent.md),
+which allows files to appear in multiple groups when they are central to multiple
+features.
+
+The single-assignment constraint exists because:
+
+1. **Determinism**: The three-pass algorithm produces exactly one assignment per
+   file. Allowing multi-assignment would require additional heuristics to decide
+   which groups a file should appear in, adding complexity.
+2. **Simplicity**: For a deterministic fallback, simplicity is a virtue. The
+   algorithm is easy to understand and debug.
+3. **No duplication**: Generated documentation pages will not overlap in their
+   source file coverage, avoiding redundant content.
+
+The LLM grouping agent allows multi-assignment because it can understand
+semantic relationships -- a utility file used by three different features
+genuinely belongs in all three documentation contexts. The heuristic algorithm
+lacks this understanding, so single-assignment avoids making incorrect
+multi-assignment decisions.
 
 ## Known layer suffixes and directories
 
@@ -143,6 +200,9 @@ The module recognizes these architectural layers:
 | Resolvers | `.resolver` | `resolvers/` |
 | Modules | `.module` | `modules/` |
 
+The full list is defined in `LAYER_SUFFIXES` at `src/grouping.ts:22-59` and
+`LAYER_DIRECTORIES` at `src/grouping.ts:64-107`.
+
 ## Group output format
 
 Each group produced by `groupFiles()` has:
@@ -163,10 +223,10 @@ its type. The group type breakdown is displayed in the [progress dashboard](../t
 
 The module also exports helper functions used by the [LLM grouping agent](./llm-grouping-agent.md):
 
-- **`toKebabCase(input)`** (`src/grouping.ts:116`): Converts strings to
-  kebab-case for group IDs.
-- **`commonDirectory(files)`** (`src/grouping.ts:132`): Computes the common
-  parent directory for a set of `FileInfo` objects.
+- **`commonDirectory(files)`** (`src/grouping.ts:117`): Computes the common
+  parent directory for a set of `FileInfo` objects. Returns `"."` for files
+  spanning the root. Used by `GroupingAgent.mapToFileGroups()` to set the
+  `directory` field on LLM-generated groups.
 
 ## Related documentation
 
@@ -180,3 +240,5 @@ The module also exports helper functions used by the [LLM grouping agent](./llm-
 - [Diff Scoping](../incremental-generation/diff-scoping.md) -- Filters `FileInfo[]` to changed files before they enter this module
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- Displays group counts and type breakdown during the pipeline run
 - [Troubleshooting](../inter-agent-communication/troubleshooting.md) -- Debugging the post-processing organization pass that restructures grouped output
+- [Pipeline Phases](../cli-and-pipeline/pipeline-phases.md) -- Where heuristic grouping executes as the fallback in step 10c of the pipeline
+- [Cross-Reference Linking](../cross-references/overview.md) -- Post-processing phase that adds inter-document links to docs produced from these groups

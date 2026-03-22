@@ -348,11 +348,23 @@ with a mock.
   and other types consumed by the dashboard
 - [Integration Reference](./integration-reference.md) -- Ink, ink-spinner,
   and React details
+- [Authentication Overview](../authentication/overview.md) -- the auth flow that
+  renders the `AuthPrompt`, `ApiKeyInput`, and `FreeModelPicker` components
+- [Authentication Integration Reference](../authentication/integration-reference.md) --
+  Ink component details and `renderAndWait` helper used by auth prompts
+- [Cross-Reference Linking](../cross-references/overview.md) -- the `crossref`
+  pipeline phase visualized as a phase row in the dashboard
+- [Provider Abstraction Layer](../providers/overview.md) -- per-agent permission
+  profiles that determine what agents can do during dashboard-visible phases
+- [Pipeline Phases](../cli-and-pipeline/pipeline-phases.md) -- the numbered
+  pipeline steps that drive the `phase` state machine in the dashboard
+- [Search Index](../search-index/overview.md) -- search index used during the
+  `grouping` phase, visible through dashboard progress updates
 - [Session Management](../exploration-and-documentation/session-management.md) -- `SessionTracker` whose events drive `GroupStatus` transitions displayed in the dashboard
 - [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- agent whose per-group progress is rendered by `ExplorationDashboard`
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- agent whose per-group progress is rendered by `GenerationDashboard`
 - [Organization Agent](../inter-agent-communication/organization-agent.md) -- agent driving the `organization` phase row
-- [Index Agent](../inter-agent-communication/index-agent.md) -- agent driving the `indexing` phase row
+- [Index Agent](../post-processing/index-agent.md) -- agent driving the `indexing` phase row
 - [Arbiter Agent](../inter-agent-communication/arbiter-agent.md) -- coordination agent active during the `organization` phase
 - [Decision Queue](../inter-agent-communication/decision-queue.md) -- sequencing layer visible through timeout logs during organization
 - [Heuristic Grouping](../discovery-and-grouping/heuristic-grouping.md) -- grouping module whose output populates the `grouping` phase statistics

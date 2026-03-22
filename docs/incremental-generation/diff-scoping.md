@@ -182,3 +182,7 @@ only the changes within `./src`.
   File scanning and empty directory cleanup after generation and organization
 - [Shared Type Definitions (UI)](../terminal-ui-and-progress/shared-types.md) --
   `CLIOptions` and `GenerationResult` types referenced in the pipeline
+- [Pipeline Phases](../cli-and-pipeline/pipeline-phases.md) -- Where diff scoping
+  executes as step 10a' in the pipeline sequence
+- [Cross-Reference Linking](../cross-references/overview.md) -- Post-processing
+  phase that operates on documentation produced from the scoped file set

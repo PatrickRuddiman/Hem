@@ -110,6 +110,26 @@ grouping pipeline but owned by other modules:
 - **`GenerationContext`**: Contains `allGroups` field that carries group
   summaries to the [documentation agent](../exploration-and-documentation/documentation-agent.md#cross-group-context).
 
+### Grouping agent internal types
+
+The following types are defined in `src/agents/grouping-agent.ts` rather than
+`src/types.ts`, because they are internal to the grouping pipeline:
+
+- **`GroupingResult`**: The raw LLM output schema (`id`, `label`, `type`,
+  `files: string[]`, `rationale`). This is the shape validated by
+  `parseResponse()` before file paths are resolved against the known file set.
+  Exported at `src/agents/grouping-agent.ts:32-38`.
+- **`GroupingCache`**: The on-disk cache schema (`version: 1`, `filesHash`,
+  `results: GroupingResult[]`). Written to `grouping-cache.json` in the
+  `.hem/` directory. See [LLM Grouping Agent -- Grouping result cache](./llm-grouping-agent.md#grouping-result-cache)
+  for cache mechanics.
+
+The `GroupingResult` type differs from `FileGroup` in two ways:
+1. `files` is `string[]` (raw paths from LLM) rather than `FileInfo[]`
+   (resolved objects).
+2. It includes `rationale` (LLM's reasoning), which is not carried into
+   `FileGroup` since it is not needed by downstream agents.
+
 ## Related documentation
 
 - [Pipeline overview](./overview.md) -- How these types flow through the pipeline
@@ -122,3 +142,5 @@ grouping pipeline but owned by other modules:
 - [Incremental Generation](../incremental-generation/overview.md) -- How diff-scoping filters `FileInfo[]` before grouping
 - [Diff Scoping](../incremental-generation/diff-scoping.md) -- `scopeToChangedFiles()` filters `FileInfo[]` to changed files
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- Destination directory management for documentation produced from `FileGroup` data
+- [Pipeline Phases](../cli-and-pipeline/pipeline-phases.md) -- How `FileInfo[]` and `FileGroup[]` flow through the numbered pipeline steps
+- [Cross-Reference Linking](../cross-references/overview.md) -- Post-processing phase that operates on documentation produced from `FileGroup` data

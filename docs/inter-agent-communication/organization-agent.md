@@ -1,4 +1,4 @@
-# Organization agent
+# Organization Agent
 
 The `OrganizationAgent` is the top-level orchestrator for Hem's post-generation
 documentation organization pass. It reviews all generated documentation files,
@@ -31,7 +31,7 @@ The agent automatically selects execution mode:
   N workers with an [arbiter](arbiter-agent.md) coordinator.
 
 The threshold is defined by `PARALLEL_THRESHOLD = 8` at
-`src/agents/organization-agent.ts:34`.
+`src/agents/organization-agent.ts:31`.
 
 ### Why 8 files?
 
@@ -45,21 +45,24 @@ yields faster completion.
 The number of parallel workers is determined by:
 
 ```
-effectiveMaxWorkers = min(MAX_WORKERS, computeMaxConcurrency())
+effectiveMaxWorkers = min(MAX_WORKERS, computeOrgWorkers(fileCount), computeMaxConcurrency())
 numWorkers = min(effectiveMaxWorkers, fileCount)
 ```
 
 Where:
 
-- `MAX_WORKERS = 4` -- hard ceiling on worker count
+- `MAX_WORKERS = 7` -- hard ceiling on worker count
+- `computeOrgWorkers(fileCount)` -- file-count-aware scaling from `src/resources.ts`:
+  scales linearly from 4 workers at 9 files to 7 workers at 50 files
 - `computeMaxConcurrency()` -- resource-aware cap from `src/resources.ts`:
-  `min(freemem / 512MB, cpuCount / 2)`, always at least 1
+  `max(CONCURRENCY_FLOOR, min(freemem / 500MB, cpuCount / 1))`, always at least
+  `CONCURRENCY_FLOOR` (4)
 - `fileCount` -- no more workers than files
 
 The **arbiter is excluded** from this cap. It is a lightweight agent that does
 not edit files, so its resource footprint is minimal.
 
-See: `src/agents/organization-agent.ts:36-41` and `src/resources.ts`
+See: `src/agents/organization-agent.ts:33-38` and `src/resources.ts`
 
 ### `computeMaxConcurrency()` details
 
@@ -67,12 +70,24 @@ The `computeMaxConcurrency()` function in `src/resources.ts` calculates a
 resource-aware concurrency ceiling:
 
 ```
-maxConcurrency = min(freemem / 512MB, cpuCount / 2)
+maxByMemory = max(1, floor(freemem / 500MB))
+maxByCpu    = max(1, floor(cpuCount / 1))
+resourceLimit = max(CONCURRENCY_FLOOR, min(maxByMemory, maxByCpu))
 ```
 
-The result is always at least 1, ensuring at least one worker can run regardless
-of system resources. Both `freemem` and `cpuCount` are read from the `os`
-module at call time.
+Key parameters (from `src/resources.ts:26-36`):
+
+| Parameter | Value | Rationale |
+|-----------|-------|-----------|
+| `BYTES_PER_SESSION` | 500 MB | Approximate memory footprint per OpenCode session |
+| `CORES_PER_SESSION` | 1 | Each session is CPU-intensive |
+| `CONCURRENCY_FLOOR` | 4 | Prevents over-serialization with cloud-hosted LLMs where local resources are not the bottleneck |
+
+The floor of 4 ensures that even on resource-constrained machines, Hem runs
+enough parallel sessions to avoid becoming bottlenecked on sequential LLM calls.
+The rationale: when using cloud-hosted models, local memory and CPU are not the
+throughput bottleneck. Use `--concurrency 1` to restrict parallelism when running
+a local model on a constrained machine.
 
 **User override behavior**: If the user passes a `--concurrency` flag, the
 user's value is **clamped** to the computed maximum -- it can lower but never
@@ -84,7 +99,34 @@ The arbiter session is excluded from the concurrency count because it does not
 edit files and has a minimal resource footprint (it only reads broadcast
 messages and issues short DECISION responses).
 
-See: `src/resources.ts:1-67`
+See: `src/resources.ts:63-72`
+
+### `computeOrgWorkers()` details
+
+The `computeOrgWorkers()` function in `src/resources.ts` provides file-count-aware
+worker scaling for the organization pass:
+
+```
+scaleStart = 9   (first file count above PARALLEL_THRESHOLD)
+scaleEnd   = 50
+ratio      = clamp((fileCount - scaleStart) / (scaleEnd - scaleStart), 0, 1)
+desired    = round(MIN_ORG_WORKERS + ratio * (MAX_ORG_WORKERS - MIN_ORG_WORKERS))
+result     = max(1, min(desired, resourceCeiling))
+```
+
+| File count | Workers (before resource clamping) |
+|------------|-----------------------------------|
+| 9          | 4                                 |
+| 20         | 5                                 |
+| 30         | 5                                 |
+| 40         | 6                                 |
+| 50+        | 7                                 |
+
+This scaling ensures small parallel runs (9-20 files) do not spawn more workers
+than necessary, while large runs (50+ files) use the full 7 workers for
+throughput.
+
+See: `src/resources.ts:167-190`
 
 ## File assignment algorithm
 
@@ -176,11 +218,11 @@ See: `src/auth.ts` and `src/agents/organization-agent.ts:537-547`
 The organization agent operates on files within the destination directory. Path
 confinement relies on two functions from the output and discovery modules:
 
-- **`resolveOutputPath()`** (from `src/output.ts`) -- Validates that a resolved
+- **`resolveOutputPath()`** (from `src/helpers/paths.ts`) -- Validates that a resolved
   path stays within the destination directory using `path.resolve()`,
-  `path.normalize()`, and `path.relative()`.
-- **`isPathWithin()`** (from `src/discovery.ts`) -- Checks whether one path is
-  within another using `path.resolve()` followed by a string prefix comparison.
+  `path.normalize()`, and `path.relative()`. See [Path Validation](../helpers/path-validation.md) for implementation details.
+- **`isPathWithin()`** (from `src/helpers/paths.ts`) -- Checks whether one path is
+  within another using `path.resolve()` followed by a string prefix comparison. See [Path Validation](../helpers/path-validation.md#ispathwithinchild-parent) for behavior and limitations.
 
 **Symlink limitation**: `isPathWithin()` uses `path.resolve()`, which resolves
 `.` and `..` segments but does **not** follow symbolic links (it does not call
@@ -194,7 +236,7 @@ confinement relies on two functions from the output and discovery modules:
   provides an additional layer of confinement that prevents agents from writing
   outside allowed directories.
 
-See: `src/discovery.ts` and `src/output.ts:69-84`
+See: `src/helpers/paths.ts` and `src/output.ts`
 
 ## SSE event subscription
 
@@ -315,10 +357,17 @@ See: `src/agents/organization-agent.ts:748-817`
 - [Troubleshooting](troubleshooting.md) -- operational debugging
 - [Session Management](../exploration-and-documentation/session-management.md) -- `promptAndWait()`, `SessionTracker`, and `SessionClient` interface used throughout
 - [Documentation Agent](../exploration-and-documentation/documentation-agent.md) -- upstream agent whose output this layer reorganizes
-- [Index Agent](index-agent.md) -- downstream post-processing agent that generates `index.md` after organization completes
+- [Index Agent](../post-processing/index-agent.md) -- downstream post-processing agent that generates `index.md` after organization completes
 - [Output Management](../terminal-ui-and-progress/output-management.md) -- file scanning and cleanup after organization completes
 - [Progress Dashboard](../terminal-ui-and-progress/progress-dashboard.md) -- renders the `organization` phase in the terminal UI
 - [Exploration Agent](../exploration-and-documentation/exploration-agent.md) -- upstream read-only agent whose findings drive the documentation that this layer organizes
 - [Diff Scoping](../incremental-generation/diff-scoping.md) -- how `scopeToChangedFiles()` narrows the source file set before generation begins
 - [Incremental Generation](../incremental-generation/overview.md) -- how diff-scoping determines the file set before generation; the organization agent may encounter stale docs from [deleted source files](../incremental-generation/overview.md#stale-documentation-for-deleted-files)
 - [Shared Type Definitions](../terminal-ui-and-progress/shared-types.md) -- `CLIOptions`, `GenerationResult`, and other types referenced by this agent
+- [Path Validation](../helpers/path-validation.md) -- `resolveOutputPath()` and `isPathWithin()` used for path containment
+- [Cross-Reference Message Protocol](../cross-references/message-protocol.md) -- the cross-ref phase that adapts this agent's broadcast/routing pattern
+- [Authentication Overview](../authentication/overview.md) -- auth flow and `AuthExpiredError` propagation during parallel workers
+- [Authentication Troubleshooting](../authentication/troubleshooting.md) -- debugging `AuthExpiredError` during organization
+- [OpenCode Provider](../providers/opencode-provider.md) -- server lifecycle, SSE events, and MCP registration used by workers
+- [CLI Entry Point](../cli-and-pipeline/overview.md) -- pipeline phase ordering and how organization fits in the overall flow
+- [Search Index](../search-index/search-index-module.md) -- documentation index that is updated after organization completes

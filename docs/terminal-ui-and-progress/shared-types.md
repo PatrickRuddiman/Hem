@@ -4,7 +4,7 @@ The types module (`src/types.ts`) defines the shared data model that underpins
 the entire Hem pipeline. Every module in the codebase imports from this file —
 it serves as the central type contract for authentication state, file discovery,
 grouping, generation, progress tracking, exploration findings, and agent
-permissions.
+permissions. The [Provider Contract](../agent-base-and-lifecycle/provider-contract.md) and [Per-Agent Permission Matrix](../providers/permission-matrix.md) both reference types defined here.
 
 ## Why it exists
 
@@ -28,15 +28,15 @@ The types are organized into these logical sections:
 | Auth | `AuthState`, `ConnectedProvider`, `ModelSelection`, `UserPreferences`, `FreeModelInfo` | `auth.ts`, `progress.tsx`, `index.ts` |
 | Discovery | `FileInfo` | [`discovery.ts`](../discovery-and-grouping/file-discovery.md), [`grouping.ts`](../discovery-and-grouping/heuristic-grouping.md) |
 | Grouping | `FileGroup` | [`grouping.ts`](../discovery-and-grouping/heuristic-grouping.md), `orchestrator.ts`, [`session.ts`](../exploration-and-documentation/session-management.md) |
-
-`FileInfo` represents a single discovered source file (path, size, binary flag).
-`FileGroup` clusters related files into a unit documented as one page (ID, label, vertical/horizontal type, file list).
-For detailed field-by-field documentation of `FileInfo` and `FileGroup`, see [Shared Types (Discovery)](../discovery-and-grouping/shared-types.md).
 | Generation | `GenerationResult`, `GenerationSession`, `GenerationContext` | `orchestrator.ts`, [`session.ts`](../exploration-and-documentation/session-management.md), agents |
 | Progress/UI | `ProgressState`, `GroupStatus` | [`progress.tsx`](./progress-dashboard.md), `orchestrator.ts` |
 | CLI | `CLIOptions` | `index.ts` |
 | Exploration | `CodeQuestion`, `IntegrationDiscovery`, `ComplexitySignal`, `StyleGuideReference`, `ExplorationFindings` | [Exploration agent](../exploration-and-documentation/exploration-agent.md), [documentation agent](../exploration-and-documentation/documentation-agent.md), [`session.ts`](../exploration-and-documentation/session-management.md) |
 | Permissions | `AgentPermissionConfig` | `orchestrator.ts` |
+
+`FileInfo` represents a single discovered source file (path, size, binary flag).
+`FileGroup` clusters related files into a unit documented as one page (ID, label, vertical/horizontal type, file list).
+For detailed field-by-field documentation of `FileInfo` and `FileGroup`, see [Shared Types (Discovery)](../discovery-and-grouping/shared-types.md).
 
 ## Key type relationships
 
@@ -184,7 +184,7 @@ conditional rendering.
 
 ### AuthState
 
-Represents the authentication state detected at startup:
+Represents the authentication state detected at startup (see [Authentication Overview](../authentication/overview.md) for the full detection flow and [Model Resolution](../authentication/model-resolution.md) for how `activeModel` is determined):
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -240,7 +240,7 @@ security boundary for each agent class:
 | `webfetch` | `"allow" \| "deny"` | Whether the agent can fetch URLs |
 
 The orchestrator uses these configurations to set up the OpenCode server's
-permission model (see [Pipeline Overview](../exploration-and-documentation/overview.md#opencode-server-integration)), ensuring [exploration agents](../exploration-and-documentation/exploration-agent.md) can read but not write, while
+permission model (see [Pipeline Overview](../exploration-and-documentation/overview.md#opencode-server-integration) and [Per-Agent Permission Matrix](../providers/permission-matrix.md)), ensuring [exploration agents](../exploration-and-documentation/exploration-agent.md) can read but not write, while
 [documentation agents](../exploration-and-documentation/documentation-agent.md) can write only within the destination directory.
 
 ## Removed types
@@ -274,6 +274,10 @@ Several types were removed in the v2 architecture:
   produces `FileInfo` arrays
 - [Discovery Shared Types](../discovery-and-grouping/shared-types.md) -- `FileInfo`
   and `FileGroup` type definitions (subset of `src/types.ts` focused on discovery)
+- [Provider Contract](../agent-base-and-lifecycle/provider-contract.md) --
+  The `Provider` interface that consumes `ProviderConfig` and `AgentPermissionConfig`
+- [Model Resolution](../authentication/model-resolution.md) -- How `ModelSelection`
+  is resolved from CLI flags, config, and preferences
 - [Organization Agent](../inter-agent-communication/organization-agent.md) --
   Agent that consumes documentation files and uses `AgentPermissionConfig`
 - [Arbiter Agent](../inter-agent-communication/arbiter-agent.md) --
