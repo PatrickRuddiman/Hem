@@ -56,6 +56,7 @@ import {
   InvalidApiKeyError,
   INVALID_API_KEY_ERROR,
   ZenCatalogError,
+  PROJECT_CONFIG_DIR,
 } from "./auth.js";
 import { createOpencode } from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
@@ -547,7 +548,7 @@ export async function handleGenerate(
     // ── Step 10c: Grouping phase (LLM with heuristic fallback) ─────────
 
     const groupingAgent = new GroupingAgent(provider, projectName);
-    let groups = await groupingAgent.run(textFiles, verboseLog);
+    let groups = await groupingAgent.run(textFiles, verboseLog, PROJECT_CONFIG_DIR);
     if (!groups) {
       if (cliOptions.verbose) {
         verboseLog!(`[grouping] LLM grouping unavailable, using heuristic fallback`);
@@ -683,12 +684,21 @@ export async function handleGenerate(
         });
       }
 
-      // ── Step 10h: Architecture overview ────────────────────────────────
-      try {
-        updateState({ phase: "architecture" });
+      // ── Steps 10h+10i: Architecture overview + Index page (parallel) ───
+      // Both agents write independent files (architecture.md and index.md)
+      // and neither reads the other's output, so they can run concurrently.
+      updateState({ phase: "architecture" });
 
-        const archAgent = new ArchitectureAgent(provider);
-        await archAgent.run(
+      const archAgent = new ArchitectureAgent(provider);
+      const indexAgent = new IndexAgent(provider);
+
+      // The index agent's context mirrors what it would see in the sequential
+      // pipeline (where arch ran first): include architecture.md in the list
+      // even though it may not be written yet when index starts.
+      const allDocFilesWithArch = [...allDocFiles, "architecture.md"];
+
+      const [archSettled, indexSettled] = await Promise.allSettled([
+        archAgent.run(
           {
             projectName,
             sourceRoot: resolve(cliOptions.source),
@@ -702,66 +712,80 @@ export async function handleGenerate(
             allDocFiles,
           },
           verboseLog,
-        );
+        ),
+        indexAgent.run(
+          {
+            projectName,
+            destinationPath: absoluteDestination,
+            allDocFiles: allDocFilesWithArch,
+            allFindings: explorationFindings,
+            allGroupSummaries: groups.map((group) => ({
+              id: group.id,
+              label: group.label,
+              files: group.files.map((f) => f.path),
+            })),
+          },
+          verboseLog,
+        ),
+      ]);
 
-        // Re-scan disk to discover what files exist after architecture overview
-        allDocFiles = await deps.scanDocFiles(absoluteDestination);
-        allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "changelog.md");
-      } catch (archErr: unknown) {
-        if (archErr instanceof AuthExpiredError) {
-          throw archErr;
+      // Handle architecture result
+      if (archSettled.status === "rejected") {
+        if (archSettled.reason instanceof AuthExpiredError) {
+          throw archSettled.reason;
         }
         const msg =
-          archErr instanceof Error ? archErr.message : String(archErr);
+          archSettled.reason instanceof Error
+            ? archSettled.reason.message
+            : String(archSettled.reason);
         updateState({
           warnings: [`Architecture overview generation failed: ${msg}`],
         });
       }
 
-      // ── Step 10i: Index page generation (AI-generated + procedural TOC) ──
+      // Handle index result + TOC post-processing
       {
         updateState({ phase: "indexing" });
         const indexFiles: string[] = [];
 
         try {
-          // Scan actual files on disk for the TOC link list
+          // Scan disk AFTER both agents complete so the TOC includes architecture.md
           const diskFiles = await deps.scanDocFiles(absoluteDestination);
 
           let indexWritten = false;
 
-          // Try AI-generated index.md with <!-- TOC --> placeholder
-          try {
-            const indexAgent = new IndexAgent(provider);
-            await indexAgent.run(
-              {
-                projectName,
-                destinationPath: absoluteDestination,
-                allDocFiles,
-                allFindings: explorationFindings,
-                allGroupSummaries: groups.map((group) => ({
-                  id: group.id,
-                  label: group.label,
-                  files: group.files.map((f) => f.path),
-                })),
-              },
-              verboseLog,
-            );
+          if (indexSettled.status === "fulfilled") {
+            try {
+              // Read back what the agent wrote
+              const indexPath = join(absoluteDestination, "index.md");
+              const agentContent = await readFile(indexPath, "utf-8");
 
-            // Read back what the agent wrote
-            const indexPath = join(absoluteDestination, "index.md");
-            const agentContent = await readFile(indexPath, "utf-8");
-
-            // Replace <!-- TOC --> placeholder with procedural link list
-            const tocLinkList = generateTocLinkList(projectName, diskFiles);
-            const finalContent = replaceTocPlaceholder(agentContent, tocLinkList);
-            await deps.writeTableOfContents(absoluteDestination, finalContent);
-            indexWritten = true;
-          } catch (agentErr: unknown) {
-            if (agentErr instanceof AuthExpiredError) {
-              throw agentErr;
+              // Replace <!-- TOC --> placeholder with procedural link list
+              const tocLinkList = generateTocLinkList(projectName, diskFiles);
+              const finalContent = replaceTocPlaceholder(agentContent, tocLinkList);
+              await deps.writeTableOfContents(absoluteDestination, finalContent);
+              indexWritten = true;
+            } catch (agentErr: unknown) {
+              if (agentErr instanceof AuthExpiredError) {
+                throw agentErr;
+              }
+              const msg =
+                agentErr instanceof Error ? agentErr.message : String(agentErr);
+              if (verboseLog) {
+                verboseLog(`[index-agent] Failed to post-process index.md, falling back to procedural TOC: ${msg}`);
+              }
+              updateState({
+                warnings: [`Index page post-processing failed (using fallback): ${msg}`],
+              });
+            }
+          } else {
+            if (indexSettled.reason instanceof AuthExpiredError) {
+              throw indexSettled.reason;
             }
             const msg =
-              agentErr instanceof Error ? agentErr.message : String(agentErr);
+              indexSettled.reason instanceof Error
+                ? indexSettled.reason.message
+                : String(indexSettled.reason);
             if (verboseLog) {
               verboseLog(`[index-agent] Failed, falling back to procedural TOC: ${msg}`);
             }

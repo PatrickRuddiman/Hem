@@ -288,7 +288,7 @@ export async function scanExistingDocs(
 // ── Per-group doc relevance filtering ─────────────────────────────────
 
 /** Maximum number of existing docs to include with full content per group. */
-const MAX_RELEVANT_DOCS = 10;
+const MAX_RELEVANT_DOCS = 5;
 
 /**
  * Extracts keywords from a string by splitting on non-alphanumeric characters,
@@ -426,7 +426,14 @@ export function filterRelevantDocs(
   // Sort by score descending, stable on original order for ties
   scored.sort((a, b) => b.score - a.score);
 
-  const relevantDocs = scored.slice(0, MAX_RELEVANT_DOCS).map((s) => s.doc);
+  const MAX_DOC_CONTENT_CHARS = 3_072;
+  const relevantDocs = scored.slice(0, MAX_RELEVANT_DOCS).map((s) => ({
+    path: s.doc.path,
+    content:
+      s.doc.content.length > MAX_DOC_CONTENT_CHARS
+        ? s.doc.content.slice(0, MAX_DOC_CONTENT_CHARS) + "\n... [truncated]"
+        : s.doc.content,
+  }));
   const mentionedPaths = scored.slice(MAX_RELEVANT_DOCS).map((s) => s.doc.path);
 
   return { relevantDocs, mentionedPaths };

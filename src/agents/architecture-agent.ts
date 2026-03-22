@@ -13,12 +13,15 @@
  *   - Runs as the last content agent in the pipeline (after org + xref).
  */
 
+import pLimit from "p-limit";
 import { extractJSON } from "../helpers/parsing.js";
 import type { Provider } from "../providers/types.js";
 import type {
   ExplorationFindings,
 } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
+import { computeMaxConcurrency } from "../resources.js";
+import { AuthExpiredError } from "../auth.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
@@ -165,45 +168,67 @@ export class ArchitectureAgent extends BaseAgent {
       );
     }
 
-    // 2. Summarise each chunk sequentially to avoid overwhelming the server
+    // 2. Summarise chunks in parallel (bounded by resource concurrency)
+    const concurrency = computeMaxConcurrency();
+    const limit = pLimit(concurrency);
+
+    const settled = await Promise.allSettled(
+      chunks.map((chunk, i) =>
+        limit(async (): Promise<ArchChunkSummary> => {
+          const chunkLabel = `chunk-${i + 1}/${chunks.length}`;
+          if (verbose) {
+            verbose(
+              `[${tag}] Summarising ${chunkLabel} (${chunk.findings.length} findings, ${chunk.groups.length} groups)`,
+            );
+          }
+
+          const chunkPrompt = ArchitectureAgent.buildChunkSummaryPrompt(
+            params.projectName,
+            chunk.findings,
+            chunk.groups,
+            i,
+            chunks.length,
+          );
+
+          if (verbose) {
+            verbose(
+              `[${tag}] ${chunkLabel} prompt: ${chunkPrompt.length.toLocaleString()} chars`,
+            );
+          }
+
+          const sessionId = await this.createSession(`Hem: arch ${chunkLabel}`);
+          const response = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-arch" }) ?? "";
+          const summary = ArchitectureAgent.parseChunkSummary(response, i);
+
+          if (verbose) {
+            verbose(
+              `[${tag}] ${chunkLabel} summarised: ${summary.patterns.length} patterns, ${summary.components.length} components`,
+            );
+          }
+
+          return summary;
+        }),
+      ),
+    );
+
+    // Collect results; use empty fallback for failed chunks so synthesis still runs.
+    // Re-throw AuthExpiredError immediately.
     const chunkSummaries: ArchChunkSummary[] = [];
-    for (let i = 0; i < chunks.length; i++) {
-      const chunk = chunks[i]!;
-      const chunkLabel = `chunk-${i + 1}/${chunks.length}`;
-      if (verbose) {
-        verbose(
-          `[${tag}] Summarising ${chunkLabel} (${chunk.findings.length} findings, ${chunk.groups.length} groups)`,
-        );
-      }
-
-      const chunkPrompt = ArchitectureAgent.buildChunkSummaryPrompt(
-        params.projectName,
-        chunk.findings,
-        chunk.groups,
-        i,
-        chunks.length,
-      );
-
-      if (verbose) {
-        verbose(
-          `[${tag}] ${chunkLabel} prompt: ${chunkPrompt.length.toLocaleString()} chars`,
-        );
-      }
-
-      const sessionId = await this.createSession(
-        `Hem: arch ${chunkLabel}`,
-      );
-
-      // Extract text from response
-      const response = await this.provider.prompt(sessionId, chunkPrompt, { agent: "hem-arch" }) ?? "";
-
-      const summary = ArchitectureAgent.parseChunkSummary(response, i);
-      chunkSummaries.push(summary);
-
-      if (verbose) {
-        verbose(
-          `[${tag}] ${chunkLabel} summarised: ${summary.patterns.length} patterns, ${summary.components.length} components`,
-        );
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i]!;
+      if (result.status === "fulfilled") {
+        chunkSummaries.push(result.value);
+      } else {
+        if (result.reason instanceof AuthExpiredError) {
+          throw result.reason;
+        }
+        if (verbose) {
+          const msg =
+            result.reason instanceof Error ? result.reason.message : String(result.reason);
+          verbose(`[${tag}] chunk-${i + 1}/${chunks.length} failed: ${msg}`);
+        }
+        // Push an empty fallback so the synthesis index is not skewed
+        chunkSummaries.push(ArchitectureAgent.parseChunkSummary("", i));
       }
     }
 
