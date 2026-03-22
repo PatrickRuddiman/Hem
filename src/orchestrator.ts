@@ -40,6 +40,7 @@ import { findFreePort } from "./server-utils.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 import { OpenCodeProvider } from "./providers/index.js";
 import type { Provider } from "./providers/index.js";
+import type { SearchIndex } from "./search-index.js";
 
 // Re-export permission constants from provider module for backward compatibility.
 export { READ_ONLY_BASH, ORG_AGENT_BASH } from "./providers/index.js";
@@ -437,6 +438,90 @@ export function filterRelevantDocs(
   const mentionedPaths = scored.slice(MAX_RELEVANT_DOCS).map((s) => s.doc.path);
 
   return { relevantDocs, mentionedPaths };
+}
+
+// ── Index-based doc resolution ────────────────────────────────────────
+
+/** Maximum content chars to read from disk per relevant doc when using index. */
+const MAX_DOC_CONTENT_CHARS_INDEX = 3_072;
+
+/**
+ * Builds an FTS5 search query from a file group's label, ID, and exploration findings.
+ */
+function buildGroupSearchQuery(
+  group: FileGroup,
+  findings: ExplorationFindings | undefined,
+): string {
+  const parts: string[] = [
+    group.label,
+    group.id.replace(/[-_]/g, " "),
+  ];
+  if (findings?.text) {
+    parts.push(findings.text.slice(0, 200));
+  }
+  return parts.join(" ");
+}
+
+/**
+ * Resolves the most relevant existing docs for a group using a SearchIndex.
+ *
+ * Uses FTS5 search to rank docs by keyword overlap with the group's label,
+ * ID, and exploration findings. Reads the top results from disk (capped at
+ * 3 072 chars each). All other indexed paths are returned as mentionedPaths.
+ */
+async function queryRelevantDocsFromIndex(
+  index: SearchIndex,
+  destinationPath: string,
+  group: FileGroup,
+  groupFindings: ExplorationFindings | undefined,
+): Promise<{
+  relevantDocs: Array<{ path: string; content: string }>;
+  mentionedPaths: string[];
+}> {
+  const query = buildGroupSearchQuery(group, groupFindings);
+  const topResults = index.search(query, MAX_RELEVANT_DOCS);
+  const topPaths = new Set(topResults.map((r) => r.path));
+
+  const relevantDocs = await Promise.all(
+    topResults.map(async ({ path }) => {
+      try {
+        const raw = await readFile(join(destinationPath, path), "utf-8");
+        const content =
+          raw.length > MAX_DOC_CONTENT_CHARS_INDEX
+            ? raw.slice(0, MAX_DOC_CONTENT_CHARS_INDEX) + "\n... [truncated]"
+            : raw;
+        return { path, content };
+      } catch {
+        return { path, content: "" };
+      }
+    }),
+  );
+
+  const mentionedPaths = [...index.getAllHashes().keys()].filter(
+    (p) => !topPaths.has(p),
+  );
+
+  return { relevantDocs: relevantDocs.filter((d) => d.content !== ""), mentionedPaths };
+}
+
+/**
+ * Resolves relevant existing docs for a group using either the search index
+ * (primary path) or the in-memory fallback (`filterRelevantDocs`).
+ */
+async function resolveRelevantDocs(
+  searchIndex: SearchIndex | undefined,
+  destinationPath: string,
+  existingDocs: Array<{ path: string; content: string }>,
+  group: FileGroup,
+  groupFindings: ExplorationFindings | undefined,
+): Promise<{
+  relevantDocs: Array<{ path: string; content: string }>;
+  mentionedPaths: string[];
+}> {
+  if (searchIndex) {
+    return queryRelevantDocsFromIndex(searchIndex, destinationPath, group, groupFindings);
+  }
+  return filterRelevantDocs(existingDocs, group, groupFindings);
 }
 
 // ── Exploration Phase ─────────────────────────────────────────────────
@@ -908,6 +993,7 @@ export async function generateDocumentation(
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
   explorationAgent?: ExplorationAgent,
+  searchIndex?: SearchIndex,
 ): Promise<{
   results: GenerationResult[];
   explorationFindings: ExplorationFindings[];
@@ -997,17 +1083,25 @@ export async function generateDocumentation(
     }
   }
 
-  // Scan existing docs in parallel with exploration
-  existingDocsPromise = scanExistingDocs(destinationPath, verbose);
+  // When a search index is available, skip the full-content scan.
+  // Relevant docs are fetched on demand (per group) via the index.
+  // Fall back to scanExistingDocs when no index is provided.
+  existingDocsPromise = searchIndex
+    ? Promise.resolve([])
+    : scanExistingDocs(destinationPath, verbose);
 
   // ── Wait for existing docs (needed before launching any doc agent) ──
   const existingDocs = await existingDocsPromise;
 
   if (verbose) {
-    verbose(
-      `[orchestrator] Existing docs: ${existingDocs.length} file(s) found` +
-        (existingDocs.length > 0 ? " — will provide to doc agents for merge" : ""),
-    );
+    if (searchIndex) {
+      verbose("[orchestrator] Existing docs: using search index for per-group relevance queries");
+    } else {
+      verbose(
+        `[orchestrator] Existing docs: ${existingDocs.length} file(s) found` +
+          (existingDocs.length > 0 ? " — will provide to doc agents for merge" : ""),
+      );
+    }
   }
 
   // ── Documentation phase ─────────────────────────────────────────
@@ -1079,8 +1173,10 @@ export async function generateDocumentation(
           });
 
           // Build per-group context with accumulated findings at this point
-          // Filter existing docs to the most relevant subset for this group
-          const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+          // Resolve relevant docs via index (preferred) or in-memory filter
+          const { relevantDocs, mentionedPaths } = await resolveRelevantDocs(
+            searchIndex,
+            destinationPath,
             existingDocs,
             group,
             groupFindings,
@@ -1219,7 +1315,9 @@ export async function generateDocumentation(
         });
 
         // Build per-group context (shared across all sub-agents for this group)
-        const { relevantDocs, mentionedPaths } = filterRelevantDocs(
+        const { relevantDocs, mentionedPaths } = await resolveRelevantDocs(
+          searchIndex,
+          destinationPath,
           existingDocs,
           group,
           groupFindings,

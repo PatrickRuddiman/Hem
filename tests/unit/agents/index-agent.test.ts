@@ -655,3 +655,58 @@ describe("IndexAgent.run — chunked mode", () => {
     expect(calls.some((c) => c.includes("chunked:"))).toBe(true);
   });
 });
+
+// ── Parallel chunk processing ────────────────────────────────────────────
+
+describe("IndexAgent.run (parallel chunk processing)", () => {
+  const CHUNK_RESPONSE = '{"narrative":"chunk summary","keyConcepts":[],"readingGuideEntries":[]}';
+
+  function makeLargeParams(): IndexPromptParams {
+    const manyFindings = Array.from({ length: 100 }, (_, i) =>
+      makeFindings({ groupId: `group-${i}`, text: "A".repeat(800) }),
+    );
+    const manySummaries = manyFindings.map((f) =>
+      makeGroupSummary({ id: f.groupId, label: `Group ${f.groupId}` }),
+    );
+    return makeParams({ allFindings: manyFindings, allGroupSummaries: manySummaries });
+  }
+
+  it("all chunks get processed (multiple prompt calls in chunked mode)", async () => {
+    const params = makeLargeParams();
+    const provider = makeProvider({ promptResult: CHUNK_RESPONSE });
+    await new IndexAgent(provider).run(params);
+
+    // Chunked mode triggers multiple prompt calls (chunks + synthesis)
+    const promptCalls = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls;
+    expect(promptCalls.length).toBeGreaterThan(1);
+  });
+
+  it("a failed chunk produces an empty fallback and does not abort the run", async () => {
+    const params = makeLargeParams();
+    const provider = makeProvider();
+    let callCount = 0;
+
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      callCount++;
+      // Fail the second chunk; all others succeed
+      if (callCount === 2) throw new Error("Simulated chunk failure");
+      return CHUNK_RESPONSE;
+    });
+
+    await expect(new IndexAgent(provider).run(params)).resolves.not.toThrow();
+  });
+
+  it("re-throws AuthExpiredError from within a chunk", async () => {
+    const { AuthExpiredError } = await import("../../../src/auth.js");
+    const params = makeLargeParams();
+    const provider = makeProvider();
+    let callCount = 0;
+
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      if (++callCount === 2) throw new AuthExpiredError("test-provider");
+      return CHUNK_RESPONSE;
+    });
+
+    await expect(new IndexAgent(provider).run(params)).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+});

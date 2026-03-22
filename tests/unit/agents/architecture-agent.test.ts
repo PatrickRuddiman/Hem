@@ -1134,6 +1134,74 @@ describe("ArchitectureAgent.run (chunked mode)", () => {
   });
 });
 
+// ── Parallel chunk processing ────────────────────────────────────────────
+
+describe("ArchitectureAgent.run (parallel chunk processing)", () => {
+  const CHUNK_RESPONSE =
+    '```json\n{"patterns":[],"crossCuttingConcerns":[],"integrations":[],"components":[],"dataFlows":[],"rawSummary":"ok"}\n```';
+
+  function makeLargeParams(): ArchPromptParams {
+    const bigFindings = Array.from({ length: 200 }, (_, i) =>
+      makeFindings({ groupId: `group-${i}`, text: "Summary ".repeat(500) }),
+    );
+    const bigGroups = bigFindings.map((f) =>
+      makeGroupSummary({
+        id: f.groupId,
+        label: `Label ${f.groupId}`,
+        files: Array.from({ length: 20 }, (_, j) => `src/${f.groupId}/file${j}.ts`),
+      }),
+    );
+    return makeParams({ allFindings: bigFindings, allGroupSummaries: bigGroups });
+  }
+
+  it("all chunks get a prompt call (concurrent processing)", async () => {
+    const params = makeLargeParams();
+    // Only run if chunked mode is actually triggered
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const provider = makeProvider({ promptResult: CHUNK_RESPONSE });
+    await new ArchitectureAgent(provider).run(params);
+
+    // More than 2 prompt calls confirms chunking happened (chunks + synthesis)
+    expect((provider.prompt as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(2);
+  });
+
+  it("a failed chunk produces an empty fallback and does not abort the run", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    let callCount = 0;
+    const provider = makeProvider();
+    const originalPrompt = provider.prompt as ReturnType<typeof vi.fn>;
+    originalPrompt.mockImplementation(async (_sid: string, _text: string, opts?: { agent?: string }) => {
+      callCount++;
+      // Fail every second chunk call; synthesis call succeeds
+      if (opts?.agent === "hem-arch" && callCount % 2 === 0 && callCount < 5) {
+        throw new Error("Simulated chunk failure");
+      }
+      return CHUNK_RESPONSE;
+    });
+
+    // Should not throw — failed chunks get empty fallback
+    await expect(new ArchitectureAgent(provider).run(params)).resolves.not.toThrow();
+  });
+
+  it("re-throws AuthExpiredError from within a chunk", async () => {
+    const { AuthExpiredError } = await import("../../../src/auth.js");
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const provider = makeProvider();
+    let callCount = 0;
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      if (++callCount === 2) throw new AuthExpiredError("test-provider");
+      return CHUNK_RESPONSE;
+    });
+
+    await expect(new ArchitectureAgent(provider).run(params)).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+});
+
 // ── Constants ───────────────────────────────────────────────────────────
 
 describe("Architecture agent constants", () => {

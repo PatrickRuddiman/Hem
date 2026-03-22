@@ -27,6 +27,8 @@ import { createRequire } from "node:module";
 import { resolve, join } from "node:path";
 import { realpathSync } from "node:fs";
 import { access, readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import fg from "fast-glob";
 import { fileURLToPath } from "node:url";
 import type {
   AuthState,
@@ -73,6 +75,7 @@ import type { Provider } from "./providers/types.js";
 import { OpenCodeProvider } from "./providers/opencode.js";
 import { CopilotProvider } from "./providers/copilot.js";
 import { generateDocumentation, getExitCode } from "./orchestrator.js";
+import { SearchIndex } from "./search-index.js";
 import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD, computeAgentsPerGroup } from "./resources.js";
 
 // Re-export getExitCode so existing imports from index.ts continue to work.
@@ -202,6 +205,121 @@ export const defaultDeps: Dependencies = {
   writeChangelogEntry,
   scopeToChangedFiles,
 };
+
+// ── Search index helpers ────────────────────────────────────────────────
+
+/**
+ * Build/update the FTS search index from `.md` files in `destinationPath`.
+ *
+ * Uses a two-pass strategy:
+ *  1. **Git-diff fast path**: if the destination is tracked by git, only
+ *     re-index files that changed since HEAD (falls back to hash scan on error).
+ *  2. **Hash scan**: glob all `*.md` files, call `SearchIndex.upsertDoc` for
+ *     each — the method is a no-op when the SHA-256 hash is unchanged.
+ *  3. **Deletion sweep**: remove index entries for paths no longer on disk.
+ */
+async function updateSearchIndex(
+  index: SearchIndex,
+  destinationPath: string,
+  verbose?: (msg: string) => void,
+): Promise<void> {
+  let mdFiles: string[];
+  try {
+    mdFiles = await fg("**/*.md", {
+      cwd: destinationPath,
+      absolute: false,
+      onlyFiles: true,
+      dot: false,
+    });
+  } catch {
+    return; // destination doesn't exist yet
+  }
+
+  if (mdFiles.length === 0) return;
+
+  // Try git-diff fast path: only re-index files that changed since HEAD
+  let changedPaths: Set<string> | null = null;
+  try {
+    const output = execFileSync(
+      "git",
+      ["-C", destinationPath, "diff", "--name-only", "HEAD", "--", "*.md"],
+      { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] },
+    );
+    const changed = output.trim().split("\n").filter(Boolean);
+    // Only use git fast path when it returns a strict subset (otherwise full scan is equally cheap)
+    if (changed.length < mdFiles.length) {
+      changedPaths = new Set(changed);
+    }
+  } catch {
+    // git unavailable or no HEAD — fall through to full hash scan
+  }
+
+  const toIndex = changedPaths ? mdFiles.filter((p) => changedPaths!.has(p)) : mdFiles;
+
+  let indexed = 0;
+  let skipped = 0;
+  for (const relPath of toIndex) {
+    try {
+      const content = await readFile(join(destinationPath, relPath), "utf-8");
+      const wasUpdated = index.upsertDoc(relPath, content);
+      if (wasUpdated) indexed++;
+      else skipped++;
+    } catch {
+      // file unreadable — skip
+    }
+  }
+
+  // Deletion sweep: remove index entries for docs no longer on disk
+  const currentPaths = new Set(mdFiles);
+  let removed = 0;
+  for (const [path] of index.getAllHashes()) {
+    if (!currentPaths.has(path)) {
+      index.removeDoc(path);
+      removed++;
+    }
+  }
+
+  if (verbose) {
+    verbose(
+      `[search-index] Updated: ${indexed} indexed, ${skipped} unchanged, ${removed} removed` +
+        (changedPaths ? " (git-diff fast path)" : " (full hash scan)"),
+    );
+  }
+}
+
+/**
+ * Records source-file → doc-file mappings in the search index.
+ *
+ * For each group, finds doc files whose path shares a segment with the
+ * group's directory or file paths, then maps the group's source files
+ * to those docs.
+ *
+ * This is a best-effort heuristic; paths without clear overlap are skipped.
+ */
+function buildSourceDocMappings(
+  index: SearchIndex,
+  docFiles: string[],
+  groups: import("./types.js").FileGroup[],
+  _destinationPath: string,
+): void {
+  for (const group of groups) {
+    const groupSegments = new Set<string>([
+      group.id,
+      ...group.id.split(/[-_/]+/).filter((s) => s.length > 2),
+      ...group.files.flatMap((f) => f.path.split(/[/\\]+/)).filter((s) => s.length > 2),
+    ]);
+
+    const matchingDocs = docFiles.filter((docPath) => {
+      const docSegments = docPath.replace(/\.md$/, "").split(/[/\\]+/);
+      return docSegments.some((seg) => groupSegments.has(seg));
+    });
+
+    const sourcePaths = group.files.map((f) => f.path);
+    for (const docPath of matchingDocs) {
+      index.setSourceMappings(docPath, sourcePaths);
+    }
+  }
+}
 
 // ── Handlers ───────────────────────────────────────────────────────────
 
@@ -568,12 +686,16 @@ export async function handleGenerate(
 
     // ── Step 10b: Start provider ─────────────────────────────────────
 
+    const hemDir = PROJECT_CONFIG_DIR;
+    const searchDbPath = join(hemDir, "search-index.db");
+
     let provider: Provider;
     try {
       provider = await deps.createProvider({
         model: resolvedModel,
         destinationPath: absoluteDestination,
         verbose: verboseLog,
+        searchDbPath,
       });
     } catch (orchError: unknown) {
       const errorMessage =
@@ -604,6 +726,13 @@ export async function handleGenerate(
 
     // Ensure destination directory exists before agents write to it
     await deps.ensureDestinationDir(absoluteDestination);
+
+    // ── Open search index + update from existing docs ────────────────
+    // Build/refresh the FTS index over any existing .md files in the
+    // destination directory. This runs quickly on second+ runs because
+    // unchanged files are skipped via SHA-256 hash comparison.
+    const searchIndex = SearchIndex.open(searchDbPath);
+    await updateSearchIndex(searchIndex, absoluteDestination, verboseLog);
 
     updateState({
       phase: "generation",
@@ -658,6 +787,7 @@ export async function handleGenerate(
         cliOptions,
         (partial) => updateState(partial),
         exploreAgent,
+        searchIndex,
       );
       results = genResult.results;
       explorationFindings = genResult.explorationFindings;
@@ -666,6 +796,12 @@ export async function handleGenerate(
       // under-report when sessions time out but still write files).
       let allDocFiles = await deps.scanDocFiles(absoluteDestination);
       allDocFiles = allDocFiles.filter(f => f !== "index.md" && f !== "architecture.md" && f !== "changelog.md");
+
+      // ── Update index with newly written docs + source-doc mappings ───
+      // Re-index any docs written during this run (hash check skips unchanged).
+      // Then record source-file → doc-file mappings for each group.
+      await updateSearchIndex(searchIndex, absoluteDestination, verboseLog);
+      buildSourceDocMappings(searchIndex, allDocFiles, groups, absoluteDestination);
 
       // ── Step 10f: Organization phase ──────────────────────────────────
       try {
@@ -860,6 +996,7 @@ export async function handleGenerate(
       await deps.removeEmptyDirs(absoluteDestination);
     } finally {
       await provider.cleanup();
+      searchIndex.close();
     }
 
     // ── Step 10k: Complete phase ──────────────────────────────────────

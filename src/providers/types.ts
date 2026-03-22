@@ -52,6 +52,13 @@ export interface ProviderConfig {
    * Providers should call this for diagnostic output when set.
    */
   verbose?: (msg: string) => void;
+
+  /**
+   * Absolute path to the `.hem/search-index.db` file.
+   * When set, the `hem-search` MCP tool is registered and available
+   * to doc/org/xref agents for on-demand doc search.
+   */
+  searchDbPath?: string;
 }
 
 // ── Provider Interface ───────────────────────────────────────────────

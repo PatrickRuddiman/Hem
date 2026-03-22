@@ -273,6 +273,8 @@ export class OpenCodeProvider implements Provider {
     // Resolve the path to the compiled broadcast MCP server script.
     const thisDir = dirname(fileURLToPath(import.meta.url));
     const broadcastMcpPath = join(thisDir, "..", "broadcast-mcp.js");
+    const searchMcpPath = join(thisDir, "..", "search-mcp.js");
+    const searchDbPath = this._config.searchDbPath;
 
     try {
       const { client, server } = await startWithRetry(async () => {
@@ -287,6 +289,13 @@ export class OpenCodeProvider implements Provider {
                 command: ["node", broadcastMcpPath],
                 enabled: true,
               },
+              ...(searchDbPath && {
+                "hem-search": {
+                  type: "local" as const,
+                  command: ["node", searchMcpPath, searchDbPath],
+                  enabled: true,
+                },
+              }),
             },
             permission: {
               edit: "deny",

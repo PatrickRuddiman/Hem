@@ -27,6 +27,14 @@ export const POLL_INTERVAL_MS = 250;
  *  give up and recover from tool history (ms). */
 export const MAX_PROMPT_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes
 
+/** Tighter timeout for exploration sessions — they typically finish in 2-3 min.
+ *  Surfaces hangs 25 minutes earlier than the default ceiling. */
+export const EXPLORATION_TIMEOUT_MS = 5 * 60 * 1_000; // 5 minutes
+
+/** Timeout for documentation generation sessions — more complex than
+ *  exploration but still bounded; surfaces hangs 20 minutes earlier. */
+export const DOCUMENTATION_TIMEOUT_MS = 10 * 60 * 1_000; // 10 minutes
+
 // ── Types ───────────────────────────────────────────────────────────────
 
 /**

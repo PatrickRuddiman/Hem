@@ -172,6 +172,17 @@ export async function saveProjectConfig(
 /** URL for the Opencode model catalog. */
 export const ZEN_CATALOG_URL = "https://opencode.ai/zen/v1/models";
 
+/** Path to the on-disk model catalog cache (TTL: 24 hours). */
+const CATALOG_CACHE_PATH = join(CONFIG_DIR, "model-catalog-cache.json");
+
+/** How long a cached model catalog is considered fresh (ms). */
+const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
+
+interface CatalogCache {
+  ts: number;
+  models: FreeModelInfo[];
+}
+
 /** Error message when the Zen catalog is unreachable. */
 export const ZEN_FETCH_ERROR =
   "Could not reach Opencode model catalog.\n" +
@@ -263,6 +274,26 @@ export function classifyRetention(
 export async function fetchFreeModels(
   fetchFn: typeof globalThis.fetch = globalThis.fetch,
 ): Promise<FreeModelInfo[]> {
+  // Only use the on-disk cache when the real global fetch is in use.
+  // Tests pass a custom fetchFn and must always hit the network mock.
+  const useCache = fetchFn === globalThis.fetch;
+
+  if (useCache) {
+    try {
+      const raw = await readFile(CATALOG_CACHE_PATH, "utf-8");
+      const cached = JSON.parse(raw) as CatalogCache;
+      if (
+        typeof cached.ts === "number" &&
+        Array.isArray(cached.models) &&
+        Date.now() - cached.ts < CATALOG_CACHE_TTL_MS
+      ) {
+        return cached.models;
+      }
+    } catch {
+      // Cache miss or parse error — fall through to network fetch
+    }
+  }
+
   let response: Response;
   try {
     response = await fetchFn(ZEN_CATALOG_URL);
@@ -319,6 +350,14 @@ export async function fetchFreeModels(
       (retentionOrder[a.dataRetention] ?? 2) -
       (retentionOrder[b.dataRetention] ?? 2),
   );
+
+  // Write cache (fire-and-forget; errors are silent)
+  if (useCache) {
+    const cache: CatalogCache = { ts: Date.now(), models: result };
+    mkdir(CONFIG_DIR, { recursive: true })
+      .then(() => writeFile(CATALOG_CACHE_PATH, JSON.stringify(cache, null, 2), "utf-8"))
+      .catch(() => {});
+  }
 
   return result;
 }
