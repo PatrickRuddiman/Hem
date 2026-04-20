@@ -99,9 +99,9 @@ export class ExplorationAgent extends BaseAgent {
 
     // System-level instructions
     parts.push(
-      `You are a code exploration agent. Your job is to discover what questions the code`,
-      `asks — the operational, conceptual, and architectural questions`,
-      `that a reader would naturally have after reading this code.`,
+      `Discover what questions the code asks — the operational, conceptual, and`,
+      `architectural questions that a reader would naturally have after reading`,
+      `this code.`,
       "",
       "## Quality Standard: Answer the Questions Code Asks",
       "",
