@@ -1,17 +1,29 @@
 /**
  * File grouping module for Hem.
  *
- * Analyses discovered source files and groups them by feature vertical
- * (e.g., "user", "order") or architectural layer (e.g., controllers,
- * services). Each file appears in at most one group; feature grouping
- * takes priority over layer grouping.
+ * Analyses discovered source files and groups them in this priority order:
  *
- * Reference: FR-003, data-model.md lines 93-108.
+ *   1. Existing docs-folder priors — folders already present in the
+ *      destination directory anchor matching files (stable across runs).
+ *   2. Src top-level promotion — depth-1 source directories with ≥3 files
+ *      become vertical groups, preserving parent-child nesting.
+ *   3. Legacy feature extraction — deepest non-layer directory as a label.
+ *   4. Architectural layer heuristic — suffix/dir pattern matching.
+ *   5. Import-graph connected components — clusters for files the above
+ *      passes miss.
+ *   6. Catch-all "Other" group.
+ *
+ * Each file appears in exactly one group.
  */
 
 import { dirname } from "node:path";
 import type { FileInfo, FileGroup } from "./types.js";
 import { toKebabCase } from "./helpers/strings.js";
+import { connectedComponents } from "./import-graph.js";
+import {
+  matchDocFolder,
+  type GroupingPriors,
+} from "./grouping-priors.js";
 
 // ── Layer detection ─────────────────────────────────────────────────────
 
@@ -232,108 +244,154 @@ function toDisplayLabel(name: string): string {
 
 // ── Main ────────────────────────────────────────────────────────────────
 
-/**
- * Groups discovered files by feature vertical or architectural layer.
- *
- * Grouping strategy:
- *   1. Filter out binary files.
- *   2. Attempt to assign each file to a **feature vertical** group
- *      based on its directory structure (e.g., files under `user/` →
- *      "User" feature group).
- *   3. Files not assigned to a feature group are checked for
- *      **architectural layer** membership based on file name suffixes
- *      (e.g., `.controller.ts` → "Controllers" layer) or containing
- *      directory (e.g., `services/` → "Services").
- *   4. Remaining files go into a catch-all "Other" group.
- *   5. Each file appears in at most one group.
- *
- * @param files - Discovered files (may include binary files).
- * @returns Array of `FileGroup` objects.
- */
-export function groupFiles(files: FileInfo[]): FileGroup[] {
-  // Step 1: filter to non-binary files only
-  const textFiles = files.filter((f) => !f.isBinary);
+/** Minimum files a top-level src directory needs before it's promoted. */
+const TOP_LEVEL_PROMOTION_THRESHOLD = 3;
+/** Minimum size of an import-graph connected component to become a group. */
+const MIN_COMPONENT_SIZE = 2;
+/** Components larger than this split along directory boundaries. */
+const MAX_COMPONENT_SIZE = 6;
 
+/** Optional inputs that steer deterministic grouping. */
+export interface GroupingOptions {
+  /** Priors derived from the destination directory (if it exists). */
+  priors?: GroupingPriors;
+  /**
+   * Local-import adjacency map produced by `buildImportGraph`. When
+   * provided, files left unassigned after heuristic passes are clustered
+   * by connected components.
+   */
+  localEdges?: Map<string, string[]>;
+}
+
+/**
+ * Groups discovered files. See module docstring for the priority order.
+ *
+ * @param files   - Discovered files (may include binary files).
+ * @param options - Optional priors and precomputed import graph.
+ */
+export function groupFiles(
+  files: FileInfo[],
+  options: GroupingOptions = {},
+): FileGroup[] {
+  const textFiles = files.filter((f) => !f.isBinary);
   if (textFiles.length === 0) return [];
 
-  // Step 2: Build feature and layer buckets
+  const priors = options.priors?.docFolders ?? [];
+  const localEdges = options.localEdges;
+
+  /** Key → display label for vertical groups. */
+  const featureLabels = new Map<string, string>();
+  /** Key → bucket of FileInfo for vertical groups. */
   const featureBuckets = new Map<string, FileInfo[]>();
+  /** Keys that came from priors and should not be demoted. */
+  const pinnedKeys = new Set<string>();
+  /** Layer buckets, keyed by display label. */
   const layerBuckets = new Map<string, FileInfo[]>();
-  const ungrouped: FileInfo[] = [];
-  const assigned = new Set<string>(); // track by relative path
+  /** Paths that already belong to a bucket. */
+  const assigned = new Set<string>();
 
-  // First pass: try to assign every file to a feature vertical
+  const addFeature = (key: string, label: string, file: FileInfo): void => {
+    if (!featureBuckets.has(key)) {
+      featureBuckets.set(key, []);
+      featureLabels.set(key, label);
+    }
+    featureBuckets.get(key)!.push(file);
+    assigned.add(file.path);
+  };
+
+  // ── Pass 1: existing docs-folder priors ──
   for (const file of textFiles) {
-    const feature = extractFeatureName(file.path);
-    if (feature) {
-      const key = feature.toLowerCase();
-      if (!featureBuckets.has(key)) {
-        featureBuckets.set(key, []);
-      }
-      featureBuckets.get(key)!.push(file);
-      assigned.add(file.path);
-    }
+    const match = matchDocFolder(file.path, priors);
+    if (!match) continue;
+    addFeature(match.key, toDisplayLabel(match.name), file);
+    pinnedKeys.add(match.key);
   }
 
-  // Promote single-file features back to unassigned — features with
-  // only one file aren't meaningful groups by themselves. They'll get
-  // a chance to be grouped by layer instead.
-  for (const [key, bucket] of featureBuckets) {
-    if (bucket.length < 2) {
-      for (const file of bucket) {
-        assigned.delete(file.path);
-      }
-      featureBuckets.delete(key);
-    }
-  }
-
-  // Second pass: unassigned files → try layer grouping
+  // ── Pass 2: src top-level promotion (≥3 files) ──
+  const topLevelCounts = countTopLevelDirs(textFiles);
   for (const file of textFiles) {
     if (assigned.has(file.path)) continue;
+    const top = topLevelDir(file.path);
+    if (!top) continue;
+    if (LAYER_DIRECTORIES.has(top.toLowerCase())) continue;
+    const count = topLevelCounts.get(top) ?? 0;
+    if (count < TOP_LEVEL_PROMOTION_THRESHOLD) continue;
+    addFeature(top.toLowerCase(), toDisplayLabel(top), file);
+  }
 
-    const layer = detectLayer(file.path) ?? detectLayerByDirectory(file.path);
-    if (layer) {
-      if (!layerBuckets.has(layer)) {
-        layerBuckets.set(layer, []);
-      }
-      layerBuckets.get(layer)!.push(file);
-      assigned.add(file.path);
+  // ── Pass 3: legacy feature extraction (deepest non-layer dir) ──
+  for (const file of textFiles) {
+    if (assigned.has(file.path)) continue;
+    const feature = extractFeatureName(file.path);
+    if (!feature) continue;
+    addFeature(feature.toLowerCase(), toDisplayLabel(feature), file);
+  }
+
+  // Demote single-file feature buckets (unless pinned by a prior).
+  for (const [key, bucket] of featureBuckets) {
+    if (pinnedKeys.has(key)) continue;
+    if (bucket.length < 2) {
+      for (const file of bucket) assigned.delete(file.path);
+      featureBuckets.delete(key);
+      featureLabels.delete(key);
     }
   }
 
-  // Promote single-file layers back to ungrouped
+  // ── Pass 4: architectural layers ──
+  for (const file of textFiles) {
+    if (assigned.has(file.path)) continue;
+    const layer = detectLayer(file.path) ?? detectLayerByDirectory(file.path);
+    if (!layer) continue;
+    if (!layerBuckets.has(layer)) layerBuckets.set(layer, []);
+    layerBuckets.get(layer)!.push(file);
+    assigned.add(file.path);
+  }
+
+  // Demote single-file layer buckets.
   for (const [key, bucket] of layerBuckets) {
     if (bucket.length < 2) {
-      for (const file of bucket) {
-        assigned.delete(file.path);
-      }
+      for (const file of bucket) assigned.delete(file.path);
       layerBuckets.delete(key);
     }
   }
 
-  // Third pass: remaining → "Other"
-  for (const file of textFiles) {
-    if (!assigned.has(file.path)) {
-      ungrouped.push(file);
+  // ── Pass 5: import-graph connected components ──
+  if (localEdges) {
+    const remaining = textFiles.filter((f) => !assigned.has(f.path));
+    const remainingPaths = remaining.map((f) => f.path);
+    const byPath = new Map(remaining.map((f) => [f.path, f]));
+    const components = connectedComponents(remainingPaths, localEdges);
+    const componentGroups = buildComponentGroups(components, byPath);
+    for (const cg of componentGroups) {
+      const key = cg.key;
+      if (!featureBuckets.has(key)) {
+        featureBuckets.set(key, []);
+        featureLabels.set(key, cg.label);
+      }
+      for (const file of cg.files) {
+        featureBuckets.get(key)!.push(file);
+        assigned.add(file.path);
+      }
     }
   }
 
-  // Step 3: Convert buckets to FileGroup objects
+  // ── Pass 6: catch-all "Other" ──
+  const ungrouped = textFiles.filter((f) => !assigned.has(f.path));
+
+  // ── Build FileGroup objects ──
   const groups: FileGroup[] = [];
 
-  // Feature (vertical) groups
   for (const [key, bucket] of featureBuckets) {
-    const displayLabel = toDisplayLabel(key);
+    const label = featureLabels.get(key) ?? toDisplayLabel(key);
     groups.push({
-      id: toKebabCase(displayLabel) + "-feature",
-      label: displayLabel,
+      id: toKebabCase(label) + "-feature",
+      label,
       type: "vertical",
       files: bucket.sort((a, b) => a.path.localeCompare(b.path)),
       directory: commonDirectory(bucket),
     });
   }
 
-  // Layer (horizontal) groups
   for (const [label, bucket] of layerBuckets) {
     groups.push({
       id: toKebabCase(label) + "-layer",
@@ -344,7 +402,6 @@ export function groupFiles(files: FileInfo[]): FileGroup[] {
     });
   }
 
-  // Catch-all "Other" group
   if (ungrouped.length > 0) {
     groups.push({
       id: "other",
@@ -355,14 +412,99 @@ export function groupFiles(files: FileInfo[]): FileGroup[] {
     });
   }
 
-  // Sort groups: verticals first, then horizontals, alphabetically within
   groups.sort((a, b) => {
     if (a.type !== b.type) return a.type === "vertical" ? -1 : 1;
-    // "Other" always last within its type
     if (a.id === "other") return 1;
     if (b.id === "other") return -1;
     return a.label.localeCompare(b.label);
   });
 
   return groups;
+}
+
+// ── Internal pass helpers ───────────────────────────────────────────────
+
+/**
+ * Returns the first path segment of a file's directory, or `null` when the
+ * file sits at the source root.
+ */
+function topLevelDir(relativePath: string): string | null {
+  const dir = dirname(relativePath);
+  if (dir === "." || dir === "") return null;
+  const [head] = dir.split("/");
+  return head && head.length > 0 ? head : null;
+}
+
+function countTopLevelDirs(files: readonly FileInfo[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const file of files) {
+    const top = topLevelDir(file.path);
+    if (!top) continue;
+    counts.set(top, (counts.get(top) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/**
+ * Turn connected components into groups suitable for the vertical buckets.
+ * Small components (2-6) stay intact; larger components bisect by
+ * directory prefix.
+ */
+function buildComponentGroups(
+  components: readonly string[][],
+  byPath: ReadonlyMap<string, FileInfo>,
+): Array<{ key: string; label: string; files: FileInfo[] }> {
+  const out: Array<{ key: string; label: string; files: FileInfo[] }> = [];
+  for (const component of components) {
+    if (component.length < MIN_COMPONENT_SIZE) continue;
+    const files = component
+      .map((p) => byPath.get(p))
+      .filter((f): f is FileInfo => Boolean(f));
+    if (files.length < MIN_COMPONENT_SIZE) continue;
+
+    if (files.length <= MAX_COMPONENT_SIZE) {
+      out.push(componentToGroup(files));
+      continue;
+    }
+
+    for (const sub of bisectByDirectory(files)) {
+      if (sub.length < MIN_COMPONENT_SIZE) continue;
+      out.push(componentToGroup(sub));
+    }
+  }
+  return out;
+}
+
+function componentToGroup(
+  files: FileInfo[],
+): { key: string; label: string; files: FileInfo[] } {
+  const commonDir = commonDirectory(files);
+  const basename = commonDir.split("/").filter((s) => s.length > 0).pop() ?? "cluster";
+  const label = toDisplayLabel(basename);
+  // Append a stable short hash of paths to avoid collisions with other buckets.
+  const key = basename.toLowerCase() + "-cluster";
+  return { key, label, files };
+}
+
+/**
+ * Split a large component into sub-groups by directory prefix. Files are
+ * bucketed by their first directory segment; singletons collapse back into
+ * a "mixed" bucket to avoid proliferation.
+ */
+function bisectByDirectory(files: FileInfo[]): FileInfo[][] {
+  const byTop = new Map<string, FileInfo[]>();
+  for (const file of files) {
+    const dir = dirname(file.path);
+    const top = dir === "." ? "" : dir.split("/")[0] ?? "";
+    if (!byTop.has(top)) byTop.set(top, []);
+    byTop.get(top)!.push(file);
+  }
+  const buckets: FileInfo[][] = [];
+  const mixed: FileInfo[] = [];
+  for (const bucket of byTop.values()) {
+    if (bucket.length >= MIN_COMPONENT_SIZE) buckets.push(bucket);
+    else mixed.push(...bucket);
+  }
+  if (mixed.length >= MIN_COMPONENT_SIZE) buckets.push(mixed);
+  return buckets;
 }

@@ -31,12 +31,6 @@ vi.mock("../../../src/agents/exploration-agent.js", () => ({
   }),
 }));
 
-vi.mock("../../../src/agents/grouping-agent.js", () => ({
-  GroupingAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockResolvedValue(null) };
-  }),
-}));
-
 import { handleGenerate } from "../../../src/index.js";
 import type { AuthState, ModelSelection, ProgressState, UserPreferences } from "../../../src/types.js";
 import {

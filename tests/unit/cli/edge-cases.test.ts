@@ -35,12 +35,6 @@ vi.mock("../../../src/agents/exploration-agent.js", () => ({
   }),
 }));
 
-vi.mock("../../../src/agents/grouping-agent.js", () => ({
-  GroupingAgent: vi.fn().mockImplementation(function () {
-    return { run: vi.fn().mockResolvedValue(null) };
-  }),
-}));
-
 beforeEach(() => {
   mockArchRun.mockReset().mockResolvedValue({ filesWritten: ["architecture.md"] });
 });

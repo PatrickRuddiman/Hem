@@ -1,12 +1,11 @@
 /**
  * Comprehensive test suite for large-project multi-agent scaling.
  *
- * Covers five areas:
+ * Covers four areas:
  *   1. Threshold detection (constants and boundary conditions)
- *   2. Chunked grouping merge (splitIntoChunks, mergeGroupingResults)
- *   3. Exploration findings merge (mergeExplorationFindings)
- *   4. Multi-agent orchestration logic (computeAgentsPerGroup, partitionGroupFiles, runExploration)
- *   5. Increased org worker scaling (computeOrgWorkers, PARALLEL_THRESHOLD, MAX_WORKERS)
+ *   2. Exploration findings merge (mergeExplorationFindings)
+ *   3. Multi-agent orchestration logic (computeAgentsPerGroup, partitionGroupFiles, runExploration)
+ *   4. Increased org worker scaling (computeOrgWorkers, PARALLEL_THRESHOLD, MAX_WORKERS)
  */
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -45,13 +44,6 @@ import {
   LARGE_PROJECT_THRESHOLD as RES_THRESHOLD,
 } from "../../../src/resources.js";
 
-// ── Imports: grouping-agent.ts ─────────────────────────────────────────
-import {
-  GroupingAgent,
-  GROUPING_CHUNK_THRESHOLD,
-  FILES_PER_CHUNK,
-} from "../../../src/agents/grouping-agent.js";
-
 // ── Imports: organization-agent.ts ─────────────────────────────────────
 import {
   PARALLEL_THRESHOLD,
@@ -84,14 +76,6 @@ describe("1 — Threshold detection", () => {
 
     it("both modules agree on the threshold value", () => {
       expect(ORCH_THRESHOLD).toBe(RES_THRESHOLD);
-    });
-
-    it("GROUPING_CHUNK_THRESHOLD equals 200", () => {
-      expect(GROUPING_CHUNK_THRESHOLD).toBe(200);
-    });
-
-    it("FILES_PER_CHUNK equals 100", () => {
-      expect(FILES_PER_CHUNK).toBe(100);
     });
 
     it("PARALLEL_THRESHOLD for org workers equals 8", () => {
@@ -138,222 +122,10 @@ describe("1 — Threshold detection", () => {
 });
 
 // ════════════════════════════════════════════════════════════════════════
-// 2. CHUNKED GROUPING MERGE
+// 2. EXPLORATION FINDINGS MERGE
 // ════════════════════════════════════════════════════════════════════════
 
-describe("2 — Chunked grouping merge", () => {
-  describe("GroupingAgent.splitIntoChunks", () => {
-    const makeFileContent = (path: string) => ({
-      path,
-      content: `// ${path}`,
-      size: 50,
-    });
-
-    it("returns a single chunk when files fit within chunkSize", () => {
-      const files = Array.from({ length: 5 }, (_, i) =>
-        makeFileContent(`file-${i}.ts`),
-      );
-      const chunks = GroupingAgent.splitIntoChunks(files, 100);
-      expect(chunks).toHaveLength(1);
-      expect(chunks[0]).toHaveLength(5);
-    });
-
-    it("splits into correct number of chunks", () => {
-      const files = Array.from({ length: 250 }, (_, i) =>
-        makeFileContent(`file-${i}.ts`),
-      );
-      const chunks = GroupingAgent.splitIntoChunks(files, 100);
-      expect(chunks).toHaveLength(3); // ceil(250/100) = 3
-      expect(chunks[0]).toHaveLength(100);
-      expect(chunks[1]).toHaveLength(100);
-      expect(chunks[2]).toHaveLength(50);
-    });
-
-    it("preserves all files without loss or duplication", () => {
-      const files = Array.from({ length: 350 }, (_, i) =>
-        makeFileContent(`file-${i}.ts`),
-      );
-      const chunks = GroupingAgent.splitIntoChunks(files, 100);
-      const allPaths = chunks.flat().map((f) => f.path);
-      expect(allPaths).toHaveLength(350);
-      expect(new Set(allPaths).size).toBe(350);
-    });
-
-    it("returns empty array for empty input", () => {
-      const chunks = GroupingAgent.splitIntoChunks([], 100);
-      expect(chunks).toHaveLength(0);
-    });
-
-    it("handles exact multiple of chunkSize", () => {
-      const files = Array.from({ length: 200 }, (_, i) =>
-        makeFileContent(`file-${i}.ts`),
-      );
-      const chunks = GroupingAgent.splitIntoChunks(files, 100);
-      expect(chunks).toHaveLength(2);
-      expect(chunks[0]).toHaveLength(100);
-      expect(chunks[1]).toHaveLength(100);
-    });
-
-    it("handles chunkSize of 1", () => {
-      const files = Array.from({ length: 3 }, (_, i) =>
-        makeFileContent(`file-${i}.ts`),
-      );
-      const chunks = GroupingAgent.splitIntoChunks(files, 1);
-      expect(chunks).toHaveLength(3);
-      for (const chunk of chunks) {
-        expect(chunk).toHaveLength(1);
-      }
-    });
-  });
-
-  describe("GroupingAgent.mergeGroupingResults", () => {
-    it("merges groups with the same kebab-case id", () => {
-      const results = [
-        {
-          id: "auth-module",
-          label: "Auth Module",
-          type: "vertical" as const,
-          files: ["auth/login.ts", "auth/logout.ts"],
-          rationale: "Handles login and logout",
-        },
-        {
-          id: "auth-module",
-          label: "Auth Module (chunk 2)",
-          type: "vertical" as const,
-          files: ["auth/register.ts"],
-          rationale: "Handles registration",
-        },
-      ];
-      const merged = GroupingAgent.mergeGroupingResults(results);
-      expect(merged).toHaveLength(1);
-      expect(merged[0]!.files).toHaveLength(3);
-      expect(merged[0]!.files).toContain("auth/login.ts");
-      expect(merged[0]!.files).toContain("auth/logout.ts");
-      expect(merged[0]!.files).toContain("auth/register.ts");
-    });
-
-    it("deduplicates file paths when merging", () => {
-      const results = [
-        {
-          id: "shared",
-          label: "Shared",
-          type: "horizontal" as const,
-          files: ["utils.ts", "types.ts"],
-          rationale: "Common utilities",
-        },
-        {
-          id: "shared",
-          label: "Shared (chunk 2)",
-          type: "horizontal" as const,
-          files: ["utils.ts", "helpers.ts"],
-          rationale: "More utilities",
-        },
-      ];
-      const merged = GroupingAgent.mergeGroupingResults(results);
-      expect(merged).toHaveLength(1);
-      expect(merged[0]!.files).toHaveLength(3); // utils.ts deduplicated
-    });
-
-    it("keeps label and type from first occurrence", () => {
-      const results = [
-        {
-          id: "api",
-          label: "API Layer",
-          type: "vertical" as const,
-          files: ["api/routes.ts"],
-          rationale: "API routes",
-        },
-        {
-          id: "api",
-          label: "API Endpoints",
-          type: "horizontal" as const,
-          files: ["api/handlers.ts"],
-          rationale: "API handlers",
-        },
-      ];
-      const merged = GroupingAgent.mergeGroupingResults(results);
-      expect(merged).toHaveLength(1);
-      expect(merged[0]!.label).toBe("API Layer");
-      expect(merged[0]!.type).toBe("vertical");
-    });
-
-    it("concatenates rationales with semicolon separator", () => {
-      const results = [
-        {
-          id: "db",
-          label: "Database",
-          type: "vertical" as const,
-          files: ["db/conn.ts"],
-          rationale: "Connection management",
-        },
-        {
-          id: "db",
-          label: "Database",
-          type: "vertical" as const,
-          files: ["db/query.ts"],
-          rationale: "Query execution",
-        },
-      ];
-      const merged = GroupingAgent.mergeGroupingResults(results);
-      expect(merged[0]!.rationale).toContain("Connection management");
-      expect(merged[0]!.rationale).toContain("Query execution");
-    });
-
-    it("does not duplicate identical rationales", () => {
-      const results = [
-        {
-          id: "cache",
-          label: "Cache",
-          type: "horizontal" as const,
-          files: ["cache/redis.ts"],
-          rationale: "Caching layer",
-        },
-        {
-          id: "cache",
-          label: "Cache",
-          type: "horizontal" as const,
-          files: ["cache/memory.ts"],
-          rationale: "Caching layer",
-        },
-      ];
-      const merged = GroupingAgent.mergeGroupingResults(results);
-      // Same rationale string → should NOT be appended again
-      expect(merged[0]!.rationale).toBe("Caching layer");
-    });
-
-    it("preserves distinct groups from different chunks", () => {
-      const results = [
-        {
-          id: "auth",
-          label: "Auth",
-          type: "vertical" as const,
-          files: ["auth/login.ts"],
-          rationale: "Auth",
-        },
-        {
-          id: "payments",
-          label: "Payments",
-          type: "vertical" as const,
-          files: ["pay/process.ts"],
-          rationale: "Payments",
-        },
-      ];
-      const merged = GroupingAgent.mergeGroupingResults(results);
-      expect(merged).toHaveLength(2);
-    });
-
-    it("handles empty input", () => {
-      const merged = GroupingAgent.mergeGroupingResults([]);
-      expect(merged).toHaveLength(0);
-    });
-  });
-});
-
-// ════════════════════════════════════════════════════════════════════════
-// 3. EXPLORATION FINDINGS MERGE
-// ════════════════════════════════════════════════════════════════════════
-
-describe("3 — Exploration findings merge", () => {
+describe("2 — Exploration findings merge", () => {
   it("returns empty findings for empty input array", () => {
     const result = mergeExplorationFindings("group-x", []);
     expect(result.groupId).toBe("group-x");
@@ -434,10 +206,10 @@ describe("3 — Exploration findings merge", () => {
 });
 
 // ════════════════════════════════════════════════════════════════════════
-// 4. MULTI-AGENT ORCHESTRATION LOGIC
+// 3. MULTI-AGENT ORCHESTRATION LOGIC
 // ════════════════════════════════════════════════════════════════════════
 
-describe("4 — Multi-agent orchestration logic", () => {
+describe("3 — Multi-agent orchestration logic", () => {
   let progressUpdates: Array<Partial<ProgressState>>;
   let onProgress: (state: Partial<ProgressState>) => void;
 
@@ -692,10 +464,10 @@ describe("4 — Multi-agent orchestration logic", () => {
 });
 
 // ════════════════════════════════════════════════════════════════════════
-// 5. INCREASED ORG WORKER SCALING
+// 4. INCREASED ORG WORKER SCALING
 // ════════════════════════════════════════════════════════════════════════
 
-describe("5 — Increased org worker scaling", () => {
+describe("4 — Increased org worker scaling", () => {
   const mockedFreemem = vi.mocked(freemem);
   const mockedCpus = vi.mocked(cpus);
 

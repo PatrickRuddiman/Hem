@@ -64,7 +64,8 @@ import { createOpencode, type OpencodeClient } from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
 import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
-import { GroupingAgent } from "./agents/grouping-agent.js";
+import { buildImportGraph, type ImportAnalysis } from "./import-graph.js";
+import { loadGroupingPriors } from "./grouping-priors.js";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ArchitectureAgent } from "./agents/architecture-agent.js";
 import { IndexAgent } from "./agents/index-agent.js";
@@ -706,16 +707,29 @@ export async function handleGenerate(
       return null;
     }
 
-    // ── Step 10c: Grouping phase (LLM with heuristic fallback) ─────────
+    // ── Step 10c: Deterministic grouping (priors + import graph) ──────
 
-    const groupingAgent = new GroupingAgent(provider, projectName);
-    let groups = await groupingAgent.run(textFiles, verboseLog, PROJECT_CONFIG_DIR);
-    if (!groups) {
-      if (cliOptions.verbose) {
-        verboseLog!(`[grouping] LLM grouping unavailable, using heuristic fallback`);
-      }
-      groups = deps.groupFiles(textFiles);
+    const priors = await loadGroupingPriors(absoluteDestination);
+    if (cliOptions.verbose && priors.docFolders.length > 0) {
+      verboseLog!(
+        `[grouping] ${priors.docFolders.length} doc-folder prior(s): ${priors.docFolders
+          .map((p) => p.name)
+          .join(", ")}`,
+      );
     }
+
+    const importAnalysis: ImportAnalysis = await buildImportGraph(textFiles);
+    if (cliOptions.verbose) {
+      verboseLog!(
+        `[grouping] import graph: ${importAnalysis.localEdges.size} files with local edges, ` +
+          `${importAnalysis.externalImports.size} with external imports`,
+      );
+    }
+
+    const groups = deps.groupFiles(textFiles, {
+      priors,
+      localEdges: importAnalysis.localEdges,
+    });
 
     const featureGroups = groups.filter((g) => g.type === "vertical").length;
     const layerGroups = groups.filter((g) => g.type === "horizontal").length;
