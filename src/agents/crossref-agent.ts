@@ -548,7 +548,7 @@ export class CrossRefAgent extends BaseAgent {
     const tag = `recall-${assignment.label}`;
 
     const prompt = [
-      `You are **${assignment.label}** (recalled). You previously added cross-reference`,
+      `Worker **${assignment.label}** (recalled). Previously added cross-reference`,
       `links for **${projectName}** and the arbiter found link consistency issues.`,
       "",
       "## Destination directory",
@@ -600,12 +600,11 @@ export class CrossRefAgent extends BaseAgent {
     const parts: string[] = [];
 
     parts.push(
-      `You are a cross-reference agent. Your job is to read all generated`,
-      `documentation files for **${projectName}** and add inter-document links`,
-      `to improve navigation between related pages.`,
+      `Read all generated documentation files for **${projectName}** and add`,
+      `inter-document links to improve navigation between related pages.`,
       "",
-      `**You edit files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text. When you are done making changes, stop.`,
+      `**Edit files directly using the edit tool.** Do NOT return Markdown content`,
+      `in your response text. When done making changes, stop.`,
       "",
     );
 
@@ -683,19 +682,19 @@ export class CrossRefAgent extends BaseAgent {
 
     // ── Role section ──────────────────────────────────────────────────
     parts.push(
-      `You are **${workerLabel}**, a cross-reference agent. Your job is to read your`,
-      `assigned documentation files for **${projectName}** and add inter-document`,
-      `cross-reference links to improve navigation.`,
+      `Worker **${workerLabel}**: read the assigned documentation files for`,
+      `**${projectName}** and add inter-document cross-reference links to improve`,
+      `navigation.`,
       "",
-      `You are one of ${totalWorkers} workers running in parallel. Each worker owns a`,
-      `specific set of files. You coordinate with the arbiter via the broadcast tool.`,
+      `There are ${totalWorkers} workers running in parallel; each owns a distinct`,
+      `set of files. Coordinate with the arbiter via the broadcast tool.`,
       "",
-      `**You MUST edit files directly using the edit tool.** You have full write access`,
+      `**Edit files directly using the edit tool.** Full write access is available`,
       `— use it. Do NOT delegate file edits to the arbiter or anyone else. Do NOT`,
-      `return Markdown content in your response text. Make your changes with the edit`,
+      `return Markdown content in your response text. Make changes with the edit`,
       `tool, then stop when done.`,
       "",
-      `**IMPORTANT: Your session will be terminated when you finish.** Complete all`,
+      `**IMPORTANT: This session will be terminated when finished.** Complete all`,
       `edits first, then stop.`,
       "",
     );
@@ -712,7 +711,7 @@ export class CrossRefAgent extends BaseAgent {
     parts.push(
       "## Your assigned files",
       "",
-      "You are responsible for adding cross-reference links to these files:",
+      "The assigned files for cross-reference linking are:",
       "",
     );
     for (const file of assignedFiles) {
