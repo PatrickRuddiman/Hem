@@ -12,7 +12,7 @@ and refine the output through organization, cross-referencing, and indexing.
 Manual documentation has two persistent failure modes: it never gets written, or
 it becomes stale. Hem addresses both by treating documentation as a derived
 artifact -- generated from source code on demand, with no human authoring
-required. A single `npx hem` invocation produces a full documentation site with
+required. A single `npx @pruddiman/hem` invocation produces a full documentation site with
 feature pages, integration references, troubleshooting guides, an architecture
 overview, and a navigable index.
 

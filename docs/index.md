@@ -6,7 +6,7 @@ the two persistent failure modes of manual documentation -- it never gets
 written, or it drifts out of date -- by treating documentation as a derived
 artifact, generated from source on demand with no human authoring required.
 
-A single `npx hem` invocation scans your codebase, clusters related files into
+A single `npx @pruddiman/hem` invocation scans your codebase, clusters related files into
 coherent topics, and orchestrates multiple LLM-powered agents to explore the
 code, generate Markdown pages, eliminate redundancy, inject cross-references,
 synthesize an architecture overview, and produce a navigable index. The result is
