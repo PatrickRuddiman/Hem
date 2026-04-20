@@ -190,13 +190,13 @@ describe("DocumentationAgent.summarizeCrossGroupFindings", () => {
 // ── buildPrompt ─────────────────────────────────────────────────────────
 
 describe("DocumentationAgent.buildPrompt", () => {
-  it("should include documentation agent role in the prompt", () => {
+  it("should include task description in the prompt", () => {
     const group = makeGroup();
     const context = makeContext();
 
     const prompt = DocumentationAgent.buildPrompt(group, context);
 
-    expect(prompt).toContain("documentation agent");
+    expect(prompt).toContain("Generate documentation files");
     expect(prompt).toContain("answer the questions the code asks");
   });
 

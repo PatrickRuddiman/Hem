@@ -111,8 +111,8 @@ export class DocumentationAgent extends BaseAgent {
 
     // 1. System-level instructions
     parts.push(
-      `You are a documentation agent. Your job is to generate documentation files`,
-      `that answer the questions the code asks — not merely describe what the code does.`,
+      `Generate documentation files that answer the questions the code asks — not`,
+      `merely describe what the code does.`,
       "",
       `**You write files directly using the edit tool.** Do NOT return Markdown content`,
       `in your response text. Instead, use the edit tool to create and write files in`,
