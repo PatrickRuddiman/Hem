@@ -158,12 +158,12 @@ export class ArbiterAgent extends BaseAgent {
 
     // ── Role ──────────────────────────────────────────────────────────
     parts.push(
-      `You are the **arbiter** for a parallel documentation organization pass on`,
-      `**${projectName}**. There are ${totalWorkers} workers running in parallel,`,
-      `each responsible for a subset of files. Your job is to coordinate them.`,
+      `Coordinate a parallel documentation organization pass on`,
+      `**${projectName}** as the **arbiter**. There are ${totalWorkers} workers running in parallel,`,
+      `each responsible for a subset of files.`,
       "",
-      `You are a coordinator — you do NOT edit files. Workers have the edit tool`,
-      `and make all file changes themselves. You issue DECISION messages to tell`,
+      `Coordinate only — do NOT edit files. Workers have the edit tool`,
+      `and make all file changes themselves. Issue DECISION messages to tell`,
       `workers what to do.`,
       "",
       `**IMPORTANT: Workers are terminated immediately after they finish.**`,
@@ -275,7 +275,7 @@ export class ArbiterAgent extends BaseAgent {
       "4. **Resolve conflicts.** If two workers propose contradictory conventions",
       "   or make conflicting changes, issue a DECISION picking one approach.",
       "",
-      "5. **Never edit files.** You are a coordinator, not an editor. Workers have",
+      "5. **Never edit files.** This is a coordination task, not editing. Workers have",
       "   the edit tool and make all file changes themselves.",
       "",
     );

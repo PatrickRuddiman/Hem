@@ -217,7 +217,7 @@ describe("ArbiterAgent", () => {
       const prompt = ArbiterAgent.buildPrompt(params);
 
       expect(prompt).toContain("Never edit files");
-      expect(prompt).toContain("coordinator, not an editor");
+      expect(prompt).toContain("coordination task, not editing");
     });
 
     it('should contain output format with { "status": "complete" }', () => {

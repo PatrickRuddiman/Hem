@@ -158,13 +158,13 @@ export class CrossRefArbiterAgent extends BaseAgent {
 
     // ── Role ──────────────────────────────────────────────────────────
     parts.push(
-      `You are the **arbiter** for a parallel cross-reference pass on`,
-      `**${projectName}**. There are ${totalWorkers} workers running in parallel,`,
+      `Coordinate a parallel cross-reference pass on`,
+      `**${projectName}** as the **arbiter**. There are ${totalWorkers} workers running in parallel,`,
       `each responsible for adding cross-reference links to a subset of`,
-      `documentation files. Your job is to coordinate them for link consistency.`,
+      `documentation files. Coordinate them for link consistency.`,
       "",
-      `You are a coordinator — you do NOT edit files. Workers have the edit tool`,
-      `and make all file changes themselves. You issue DECISION messages to tell`,
+      `Coordinate only — do NOT edit files. Workers have the edit tool`,
+      `and make all file changes themselves. Issue DECISION messages to tell`,
       `workers what to do.`,
       "",
       `**IMPORTANT: Workers are terminated immediately after they finish.**`,
@@ -268,7 +268,7 @@ export class CrossRefArbiterAgent extends BaseAgent {
       "4. **Resolve conflicts.** If two workers propose contradictory link structures",
       "   or make conflicting changes, issue a DECISION picking one approach.",
       "",
-      "5. **Never edit files.** You are a coordinator, not an editor. Workers have",
+      "5. **Never edit files.** This is a coordination task, not editing. Workers have",
       "   the edit tool and make all file changes themselves.",
       "",
     );
