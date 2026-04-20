@@ -120,7 +120,7 @@ describe("CLI entry point — handleGenerate", () => {
         "--api-key requires --model to specify which provider to use.",
       );
       expect(msg).toContain(
-        "Example: npx hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx",
+        "Example: npx @pruddiman/hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx",
       );
     });
 

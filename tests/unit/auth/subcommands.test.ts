@@ -337,7 +337,7 @@ describe("auth — handleAuthList", () => {
       await handleAuthList(client, tempDir, cap.writeFn);
 
       expect(cap.output).toContain("No providers connected.");
-      expect(cap.output).toContain("npx hem auth login");
+      expect(cap.output).toContain("npx @pruddiman/hem auth login");
     });
   });
 

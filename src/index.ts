@@ -371,7 +371,7 @@ export async function handleGenerate(
   if (opts.apiKey && !opts.model) {
     process.stderr.write(
       "--api-key requires --model to specify which provider to use.\n" +
-        "  Example: npx hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx\n",
+        "  Example: npx @pruddiman/hem --model anthropic/claude-sonnet-4 --api-key sk-ant-xxx\n",
     );
     process.exitCode = 2;
     return null;
@@ -1298,7 +1298,7 @@ export async function handleConfig(
       const updatedAuthState = await deps.detectAuthState(client as any);
       if (updatedAuthState.connectedProviders.length === 0) {
         process.stderr.write(
-          "No providers connected. Run `npx hem auth login` to set up authentication.\n",
+          "No providers connected. Run `npx @pruddiman/hem auth login` to set up authentication.\n",
         );
         process.exitCode = 2;
         return null;

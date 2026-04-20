@@ -187,7 +187,7 @@ interface CatalogCache {
 export const ZEN_FETCH_ERROR =
   "Could not reach Opencode model catalog.\n" +
   "  Check your internet connection, or log in with an existing provider:\n" +
-  "  npx hem auth login\n";
+  "  npx @pruddiman/hem auth login\n";
 
 /**
  * Custom error class thrown when the Opencode model catalog cannot be
@@ -373,7 +373,7 @@ export async function fetchFreeModels(
  */
 export const INVALID_MODEL_WARNING =
   'Model "{providerID}/{modelID}" is no longer available.\n' +
-  "  Run `npx hem` without --model to select a new model.\n";
+  "  Run `npx @pruddiman/hem` without --model to select a new model.\n";
 
 /**
  * Validate that a stored model selection still corresponds to an available
@@ -506,7 +506,7 @@ export async function listProviderModels(
  */
 export const AUTH_EXPIRED_ERROR =
   'Authentication expired for {providerName}.\n' +
-  "  Run `npx hem auth login` to re-authenticate.\n";
+  "  Run `npx @pruddiman/hem auth login` to re-authenticate.\n";
 
 /**
  * Custom error class thrown when an auth expiry is detected during
@@ -1255,7 +1255,7 @@ export async function handleAuthList(
 
   if (connectedProviders.length === 0) {
     writeFn("  No providers connected.\n");
-    writeFn("  Run `npx hem auth login` to set up authentication.\n");
+    writeFn("  Run `npx @pruddiman/hem auth login` to set up authentication.\n");
   } else {
     writeFn("  Connected providers:\n");
 
