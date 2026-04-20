@@ -19,7 +19,7 @@
 
 import { readFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
-import pLimit from "p-limit";
+import pLimit, { type LimitFunction } from "p-limit";
 import fg from "fast-glob";
 import type {
   ModelSelection,
@@ -540,6 +540,12 @@ async function resolveRelevantDocs(
  * @param onGroupComplete  - Optional callback invoked each time a group's
  *                           exploration finishes successfully. Used by the
  *                           streaming pipeline to launch doc agents eagerly.
+ * @param sharedLimit      - Optional p-limit instance to share with the
+ *                           downstream documentation phase. When omitted, a
+ *                           local instance sized to `computeMaxConcurrency`
+ *                           is created. Passing a shared limit is how the
+ *                           real pipeline prevents exploration + generation
+ *                           from each spawning their own resource budget.
  * @returns All successful `ExplorationFindings[]`.
  */
 export async function runExploration(
@@ -548,6 +554,7 @@ export async function runExploration(
   options: CLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
   onGroupComplete?: (groupId: string, findings: ExplorationFindings) => void,
+  sharedLimit?: LimitFunction,
 ): Promise<ExplorationFindings[]> {
   const sourceRoot = resolve(options.source);
 
@@ -562,7 +569,10 @@ export async function runExploration(
 
   if (verbose) {
     verbose(`[orchestrator] Resource limits: ${describeResourceLimits(options.concurrency)}`);
-    verbose(`[orchestrator] Starting exploration: ${groups.length} groups, concurrency=${effectiveConcurrency}`);
+    verbose(
+      `[orchestrator] Starting exploration: ${groups.length} groups, concurrency=${effectiveConcurrency}` +
+        (sharedLimit ? " (shared with generation)" : ""),
+    );
   }
 
   // Build allGroups summary for cross-group awareness
@@ -594,7 +604,7 @@ export async function runExploration(
     explorationStatuses: [...explorationStatuses],
   });
 
-  const limit = pLimit(effectiveConcurrency);
+  const limit = sharedLimit ?? pLimit(effectiveConcurrency);
 
   // ── Single-agent path (existing behavior, totalFiles < threshold) ──
   if (!isMultiAgent) {
@@ -1034,6 +1044,15 @@ export async function generateDocumentation(
   // Accumulated findings — grows as explorations complete.
   const allFindings: ExplorationFindings[] = [];
 
+  // ── Shared concurrency limit ─────────────────────────────────────
+  // Exploration and documentation run concurrently via the streaming
+  // gate pattern below. Without a shared p-limit each phase would spin
+  // up its own resource budget, doubling the effective concurrency and
+  // OOMing Node on large projects. One semaphore spans both phases so
+  // `computeMaxConcurrency` actually caps total in-flight LLM sessions.
+  const sharedConcurrency = computeMaxConcurrency(options.concurrency);
+  const sharedLimit = pLimit(sharedConcurrency);
+
   // ── Launch exploration + existingDocs scan in parallel ───────────
   let explorationPromise: Promise<ExplorationFindings[]> | undefined;
   let existingDocsPromise: Promise<Array<{ path: string; content: string }>>;
@@ -1053,6 +1072,7 @@ export async function generateDocumentation(
         allFindings.push(findings);
         groupGates.get(groupId)?.resolve(findings);
       },
+      sharedLimit,
     );
 
     // When exploration fully settles, resolve any remaining gates for groups
@@ -1140,8 +1160,6 @@ export async function generateDocumentation(
     failedSessions: 0,
   });
 
-  const docConcurrency = computeMaxConcurrency(options.concurrency);
-
   // ── Multi-agent documentation detection ──────────────────────────
   const totalFiles = groups.reduce((sum, g) => sum + g.files.length, 0);
   const docAgentsPerGroup = computeAgentsPerGroup(totalFiles);
@@ -1149,12 +1167,12 @@ export async function generateDocumentation(
 
   if (verbose) {
     verbose(
-      `[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${docConcurrency}` +
+      `[orchestrator] Starting documentation: ${groups.length} groups, concurrency=${sharedConcurrency} (shared with exploration)` +
         (isMultiAgentDoc ? `, multi-agent=${docAgentsPerGroup} agents/group` : ""),
     );
   }
 
-  const limit = pLimit(docConcurrency);
+  const limit = sharedLimit;
 
   const results = await Promise.allSettled(
     groups.map((group, i) => {
