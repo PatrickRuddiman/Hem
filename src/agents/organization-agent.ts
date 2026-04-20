@@ -601,8 +601,8 @@ export class OrganizationAgent extends BaseAgent {
     const tag = `recall-${assignment.label}`;
 
     const prompt = [
-      `You are **${assignment.label}** (recalled). You previously organized documentation`,
-      `files for **${projectName}** and the arbiter found issues that need fixing.`,
+      `Worker **${assignment.label}** (recalled). Previously organized documentation`,
+      `files for **${projectName}**; the arbiter found issues that need fixing.`,
       "",
       "## Destination directory",
       "",
@@ -619,9 +619,9 @@ export class OrganizationAgent extends BaseAgent {
       "## Rules",
       "",
       "- Use the edit tool to make the requested fixes directly.",
-      "- Only modify files in your assigned list unless the arbiter specifically",
+      "- Only modify files in the assigned list unless the arbiter specifically",
       "  instructed otherwise.",
-      "- When you have completed all fixes, stop.",
+      "- When all fixes are complete, stop.",
     ].join("\n");
 
     if (verbose) {
@@ -653,12 +653,11 @@ export class OrganizationAgent extends BaseAgent {
     const parts: string[] = [];
 
     parts.push(
-      `You are a documentation organization agent. Your job is to review all`,
-      `generated documentation files for **${projectName}** and ensure they are`,
-      `well-organized, consistent, and free of duplication.`,
+      `Review all generated documentation files for **${projectName}** and ensure`,
+      `they are well-organized, consistent, and free of duplication.`,
       "",
-      `**You edit files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text.`,
+      `**Edit files directly using the edit tool.** Do NOT return Markdown content`,
+      `in the response text.`,
       "",
     );
 
@@ -741,19 +740,19 @@ export class OrganizationAgent extends BaseAgent {
 
     // ── Role section ──────────────────────────────────────────────────
     parts.push(
-      `You are **${workerLabel}**, a documentation organization agent. Your job is to`,
-      `review your assigned subset of generated documentation files for **${projectName}**`,
-      `and ensure they are well-organized, consistent, and free of duplication.`,
+      `Worker **${workerLabel}**: review the assigned subset of generated documentation`,
+      `files for **${projectName}** and ensure they are well-organized, consistent,`,
+      `and free of duplication.`,
       "",
-      `You are one of ${totalWorkers} workers running in parallel. Each worker owns a`,
-      `specific set of files. You coordinate with the arbiter via the broadcast tool.`,
+      `There are ${totalWorkers} workers running in parallel; each owns a distinct set`,
+      `of files. Coordinate with the arbiter via the broadcast tool.`,
       "",
-      `**You MUST edit files directly using the edit tool.** You have full write access`,
+      `**Edit files directly using the edit tool.** Full write access is granted`,
       `— use it. Do NOT delegate file edits to the arbiter or anyone else. Do NOT`,
-      `return Markdown content in your response text. Make your changes with the edit`,
+      `return Markdown content in the response text. Make changes with the edit`,
       `tool, then stop when done.`,
       "",
-      `**IMPORTANT: Your session will be terminated when you finish.** Complete all`,
+      `**IMPORTANT: This session will be terminated on completion.** Complete all`,
       `edits first, then stop.`,
       "",
     );
@@ -770,7 +769,7 @@ export class OrganizationAgent extends BaseAgent {
     parts.push(
       "## Your assigned files",
       "",
-      "You are responsible for organizing these files:",
+      "The assigned files for organization are:",
       "",
     );
     for (const file of assignedFiles) {
