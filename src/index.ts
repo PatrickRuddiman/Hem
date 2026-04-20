@@ -718,10 +718,17 @@ export async function handleGenerate(
       );
     }
 
-    const importAnalysis: ImportAnalysis = await buildImportGraph(textFiles);
     if (cliOptions.verbose) {
       verboseLog!(
-        `[grouping] import graph: ${importAnalysis.localEdges.size} files with local edges, ` +
+        `[grouping] building import graph from ${textFiles.length} files...`,
+      );
+    }
+    const importGraphStart = Date.now();
+    const importAnalysis: ImportAnalysis = await buildImportGraph(textFiles);
+    if (cliOptions.verbose) {
+      const elapsed = ((Date.now() - importGraphStart) / 1000).toFixed(1);
+      verboseLog!(
+        `[grouping] import graph built in ${elapsed}s: ${importAnalysis.localEdges.size} files with local edges, ` +
           `${importAnalysis.externalImports.size} with external imports`,
       );
     }

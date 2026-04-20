@@ -12,7 +12,18 @@
  */
 
 import { readFile } from "node:fs/promises";
+import pLimit from "p-limit";
 import type { FileInfo } from "./types.js";
+
+/**
+ * Files larger than this byte count are skipped when building the import
+ * graph. Huge generated files (lockfiles, bundled output) rarely contain
+ * useful import edges and reading them can stall the pipeline for minutes.
+ */
+const MAX_FILE_BYTES = 2 * 1024 * 1024; // 2 MB
+
+/** Parallel file reads when building the graph. */
+const READ_CONCURRENCY = 32;
 
 // ── Types ───────────────────────────────────────────────────────────────
 
@@ -51,7 +62,8 @@ const DYNAMIC_RE = /(?:import|require)\s*\(\s*["']([^"']+)["']\s*\)/g;
 
 /**
  * Build the import graph for a set of files. Files that fail to read are
- * silently skipped (they contribute no edges).
+ * silently skipped (they contribute no edges). Reads run in parallel with
+ * a bounded concurrency to keep wall-clock time low on large projects.
  */
 export async function buildImportGraph(
   files: FileInfo[],
@@ -60,38 +72,44 @@ export async function buildImportGraph(
   const localEdges = new Map<string, string[]>();
   const externalImports = new Map<string, ImportOccurrence[]>();
 
-  for (const file of files) {
-    if (file.isBinary) continue;
+  const limit = pLimit(READ_CONCURRENCY);
+  await Promise.all(
+    files.map((file) =>
+      limit(async () => {
+        if (file.isBinary) return;
+        if (file.size > MAX_FILE_BYTES) return;
 
-    let content: string;
-    try {
-      content = await readFile(file.absolutePath, "utf-8");
-    } catch {
-      continue;
-    }
-
-    const local: string[] = [];
-    const external: ImportOccurrence[] = [];
-
-    for (const { specifier, line } of extractImports(content)) {
-      if (isRelativeSpecifier(specifier)) {
-        const resolved = resolveRelative(file.path, specifier, known);
-        if (resolved && resolved !== file.path) {
-          local.push(resolved);
+        let content: string;
+        try {
+          content = await readFile(file.absolutePath, "utf-8");
+        } catch {
+          return;
         }
-      } else if (isBareSpecifier(specifier)) {
-        external.push({ specifier, line });
-      }
-      // Absolute filesystem paths and URL-like specifiers are ignored.
-    }
 
-    if (local.length > 0) {
-      localEdges.set(file.path, dedupe(local));
-    }
-    if (external.length > 0) {
-      externalImports.set(file.path, external);
-    }
-  }
+        const local: string[] = [];
+        const external: ImportOccurrence[] = [];
+
+        for (const { specifier, line } of extractImports(content)) {
+          if (isRelativeSpecifier(specifier)) {
+            const resolved = resolveRelative(file.path, specifier, known);
+            if (resolved && resolved !== file.path) {
+              local.push(resolved);
+            }
+          } else if (isBareSpecifier(specifier)) {
+            external.push({ specifier, line });
+          }
+          // Absolute filesystem paths and URL-like specifiers are ignored.
+        }
+
+        if (local.length > 0) {
+          localEdges.set(file.path, dedupe(local));
+        }
+        if (external.length > 0) {
+          externalImports.set(file.path, external);
+        }
+      }),
+    ),
+  );
 
   return { localEdges, externalImports };
 }
