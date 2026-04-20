@@ -419,7 +419,7 @@ export function groupFiles(
   for (const [key, bucket] of featureBuckets) {
     const label = featureLabels.get(key) ?? toDisplayLabel(key);
     groups.push({
-      id: toKebabCase(label) + "-feature",
+      id: toKebabCase(label),
       label,
       type: "vertical",
       files: bucket.sort((a, b) => a.path.localeCompare(b.path)),
@@ -429,6 +429,10 @@ export function groupFiles(
 
   for (const [label, bucket] of layerBuckets) {
     groups.push({
+      // Layer groups keep the `-layer` suffix because they're a different
+      // architectural concept than feature verticals, and without it an
+      // "Auth" feature + "Controllers" layer + "Controllers" feature prior
+      // could collide on ID.
       id: toKebabCase(label) + "-layer",
       label,
       type: "horizontal",

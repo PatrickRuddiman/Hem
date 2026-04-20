@@ -80,14 +80,14 @@ describe("grouping", () => {
       expect(orderGroup!.files).toHaveLength(2);
     });
 
-    it("should set feature group id with '-feature' suffix", () => {
+    it("should set feature group id to the kebab-cased label (no suffix)", () => {
       const files = [
         makeFile("user/controller.ts"),
         makeFile("user/service.ts"),
       ];
       const groups = groupFiles(files);
       const userGroup = groups.find((g) => g.label === "User");
-      expect(userGroup!.id).toBe("user-feature");
+      expect(userGroup!.id).toBe("user");
     });
 
     it("should set correct directory for feature groups", () => {

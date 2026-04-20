@@ -85,7 +85,7 @@ export interface FileInfo {
 
 /** A collection of related source files to be documented together. */
 export interface FileGroup {
-  /** Unique group identifier (e.g., `user-feature`, `controllers-layer`). */
+  /** Unique group identifier (e.g., `user`, `auth`, `controllers-layer`). */
   id: string;
   /** Human-readable group name (e.g., "User Feature", "Controllers"). */
   label: string;
