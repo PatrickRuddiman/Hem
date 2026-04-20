@@ -372,12 +372,12 @@ describe("ArchitectureAgent.buildPrompt", () => {
     expect(prompt).not.toContain("## Generated documentation files");
   });
 
-  it("should include the architecture agent system role", () => {
+  it("should describe the architecture overview task", () => {
     const params = makeParams();
 
     const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("architecture documentation agent");
+    expect(prompt).toContain("architecture overview");
     expect(prompt).toContain("mental model");
   });
 
@@ -395,7 +395,7 @@ describe("ArchitectureAgent.buildPrompt", () => {
 
     const prompt = ArchitectureAgent.buildPrompt(params);
 
-    expect(prompt).toContain("write files directly using the edit tool");
+    expect(prompt).toContain("Write files directly using the edit tool");
     expect(prompt).toContain("Do NOT return Markdown content");
   });
 

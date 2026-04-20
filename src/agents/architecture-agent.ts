@@ -283,13 +283,12 @@ export class ArchitectureAgent extends BaseAgent {
 
     // 1. System-level instructions
     parts.push(
-      `You are an architecture documentation agent. Your job is to generate a`,
-      `comprehensive architecture overview that gives readers a mental model of the`,
-      `entire system before they dive into individual feature or module pages.`,
+      `Generate a comprehensive architecture overview that gives readers a mental model`,
+      `of the entire system before they dive into individual feature or module pages.`,
       "",
-      `**You write files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text. Instead, use the edit tool to create \`architecture.md\``,
-      `in the destination directory. When you are done, stop.`,
+      `**Write files directly using the edit tool.** Do NOT return Markdown content`,
+      `in the response text. Instead, use the edit tool to create \`architecture.md\``,
+      `in the destination directory. When done, stop.`,
       "",
     );
 
@@ -549,11 +548,11 @@ export class ArchitectureAgent extends BaseAgent {
     const parts: string[] = [];
 
     parts.push(
-      `You are an architecture analysis agent. You are summarising chunk ${chunkIndex + 1}`,
-      `of ${totalChunks} for the **${projectName}** project.`,
+      `Summarise chunk ${chunkIndex + 1} of ${totalChunks} for the **${projectName}**`,
+      `project as part of an architecture analysis.`,
       "",
-      `Your task is to read the exploration findings and group summaries below,`,
-      `then produce a structured JSON summary of the architectural insights.`,
+      `Read the exploration findings and group summaries below, then produce a`,
+      `structured JSON summary of the architectural insights.`,
       "",
       `Respond with ONLY a JSON object inside a \`\`\`json code fence. No other text.`,
       "",
@@ -665,13 +664,12 @@ export class ArchitectureAgent extends BaseAgent {
 
     // 1. System-level instructions
     parts.push(
-      `You are an architecture documentation agent. Your job is to generate a`,
-      `comprehensive architecture overview that gives readers a mental model of the`,
-      `entire system before they dive into individual feature or module pages.`,
+      `Generate a comprehensive architecture overview that gives readers a mental model`,
+      `of the entire system before they dive into individual feature or module pages.`,
       "",
-      `**You write files directly using the edit tool.** Do NOT return Markdown content`,
-      `in your response text. Instead, use the edit tool to create \`architecture.md\``,
-      `in the destination directory. When you are done, stop.`,
+      `**Write files directly using the edit tool.** Do NOT return Markdown content`,
+      `in the response text. Instead, use the edit tool to create \`architecture.md\``,
+      `in the destination directory. When done, stop.`,
       "",
       `**NOTE**: This project is too large for a single-pass analysis. The findings`,
       `below are pre-summarised from ${chunkSummaries.length} analysis chunks.`,
