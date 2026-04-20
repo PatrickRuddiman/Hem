@@ -17,7 +17,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "publish:beta": "node scripts/publish-beta.mjs"
   },
   "dependencies": {
     "@github/copilot-sdk": "^0.2.2",
