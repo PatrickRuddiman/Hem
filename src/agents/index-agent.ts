@@ -207,12 +207,12 @@ export class IndexAgent extends BaseAgent {
 
     // 1. System-level instructions
     parts.push(
-      `You are a documentation index page agent. Your job is to generate a rich,`,
-      `narrative \`index.md\` that serves as the landing page for the project's`,
-      `documentation. It should orient readers with a project description, explain`,
-      `what the documentation covers, and provide a reading guide.`,
+      `Generate a rich, narrative \`index.md\` that serves as the landing page`,
+      `for the project's documentation. It should orient readers with a project`,
+      `description, explain what the documentation covers, and provide a reading`,
+      `guide.`,
       "",
-      `**You write files directly using the edit tool.** Do NOT return Markdown content`,
+      `**Write files directly using the edit tool.** Do NOT return Markdown content`,
       `in your response text. Instead, use the edit tool to create \`index.md\``,
       `in the destination directory. When you are done, stop.`,
       "",
@@ -230,7 +230,7 @@ export class IndexAgent extends BaseAgent {
     parts.push(
       "## Table of contents placeholder",
       "",
-      `Your \`index.md\` MUST include the exact placeholder \`<!-- TOC -->\` on its`,
+      `The \`index.md\` MUST include the exact placeholder \`<!-- TOC -->\` on its`,
       `own line. The pipeline will replace this placeholder with an auto-generated,`,
       `navigable table of contents linking to every documentation page. Do NOT`,
       `generate your own links to individual doc pages — the placeholder handles that.`,
@@ -453,9 +453,9 @@ export class IndexAgent extends BaseAgent {
     const parts: string[] = [];
 
     parts.push(
-      `You are a documentation analysis agent. You are processing chunk ${chunkIndex} of`,
-      `${totalChunks} for the project **${projectName}**. Your job is to analyze the`,
-      `exploration findings and file group summaries below, then return a JSON summary.`,
+      `Process chunk ${chunkIndex} of ${totalChunks} for the project **${projectName}**.`,
+      `Analyze the exploration findings and file group summaries below, then return`,
+      `a JSON summary.`,
       "",
       `**Do NOT write any files.** Do NOT use the edit tool. Return ONLY a JSON object`,
       `in your response.`,
@@ -539,12 +539,12 @@ export class IndexAgent extends BaseAgent {
 
     // 1. System instructions (same as original buildPrompt)
     parts.push(
-      `You are a documentation index page agent. Your job is to generate a rich,`,
-      `narrative \`index.md\` that serves as the landing page for the project's`,
-      `documentation. It should orient readers with a project description, explain`,
-      `what the documentation covers, and provide a reading guide.`,
+      `Generate a rich, narrative \`index.md\` that serves as the landing page`,
+      `for the project's documentation. It should orient readers with a project`,
+      `description, explain what the documentation covers, and provide a reading`,
+      `guide.`,
       "",
-      `**You write files directly using the edit tool.** Do NOT return Markdown content`,
+      `**Write files directly using the edit tool.** Do NOT return Markdown content`,
       `in your response text. Instead, use the edit tool to create \`index.md\``,
       `in the destination directory. When you are done, stop.`,
       "",
@@ -562,7 +562,7 @@ export class IndexAgent extends BaseAgent {
     parts.push(
       "## Table of contents placeholder",
       "",
-      `Your \`index.md\` MUST include the exact placeholder \`<!-- TOC -->\` on its`,
+      `The \`index.md\` MUST include the exact placeholder \`<!-- TOC -->\` on its`,
       `own line. The pipeline will replace this placeholder with an auto-generated,`,
       `navigable table of contents linking to every documentation page. Do NOT`,
       `generate your own links to individual doc pages — the placeholder handles that.`,

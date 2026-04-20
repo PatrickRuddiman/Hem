@@ -224,16 +224,16 @@ describe("IndexAgent.buildPrompt", () => {
 
     const prompt = IndexAgent.buildPrompt(params);
 
-    expect(prompt).toContain("write files directly using the edit tool");
+    expect(prompt).toContain("Write files directly using the edit tool");
     expect(prompt).toContain("Do NOT return Markdown content");
   });
 
-  it("should include the system role description", () => {
+  it("should include the task description", () => {
     const params = makeParams();
 
     const prompt = IndexAgent.buildPrompt(params);
 
-    expect(prompt).toContain("documentation index page agent");
+    expect(prompt).toContain("Generate a rich, narrative");
     expect(prompt).toContain("landing page");
   });
 
@@ -425,7 +425,7 @@ describe("IndexAgent.buildSynthesisPrompt", () => {
     const params = makeParams();
     const prompt = IndexAgent.buildSynthesisPrompt(params, []);
 
-    expect(prompt).toContain("write files directly using the edit tool");
+    expect(prompt).toContain("Write files directly using the edit tool");
   });
 
   it("should include destination path", () => {
