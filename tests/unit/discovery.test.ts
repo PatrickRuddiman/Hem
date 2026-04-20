@@ -73,6 +73,20 @@ beforeAll(async () => {
     join(DEST_INSIDE_SRC, "generated.md"),
     "# Generated\nThis should be excluded.",
   );
+
+  // Framework build-output / cache directories — discovery must exclude
+  // these even when the project's own .gitignore isn't picked up.
+  await createFixture(".next/server/app.js", "export const page = () => null;");
+  await createFixture(".next/static/chunks/abc123.js", "console.log('x');");
+  await createFixture(".turbo/cache/tasks.json", "{}");
+  await createFixture(".vercel/output/static/index.html", "<html></html>");
+  await createFixture(".nuxt/dist/server.mjs", "export default {}");
+  await createFixture(".svelte-kit/generated/app.js", "//");
+  await createFixture(".astro/types.d.ts", "declare module x {}");
+  await createFixture(".parcel-cache/foo.json", "{}");
+  await createFixture(".vite/deps/bar.js", "//");
+  await createFixture("out/index.html", "<html></html>");
+  await createFixture("storybook-static/index.html", "<html></html>");
 });
 
 afterAll(async () => {
@@ -109,6 +123,33 @@ describe("discovery", () => {
       const files = await discoverFiles(SOURCE_DIR, "**/*", DEST_DIR);
       const paths = files.map((f) => f.path);
       expect(paths).toContain(".eslintrc.json");
+    });
+
+    it("excludes framework build output and cache directories", async () => {
+      const files = await discoverFiles(SOURCE_DIR, "**/*", DEST_DIR);
+      const paths = files.map((f) => f.path);
+      // Nothing from any of these directories should be discovered,
+      // regardless of whether the project's .gitignore covers them.
+      const excluded = [
+        ".next",
+        ".turbo",
+        ".vercel",
+        ".nuxt",
+        ".svelte-kit",
+        ".astro",
+        ".parcel-cache",
+        ".vite",
+        "out",
+        "storybook-static",
+      ];
+      for (const prefix of excluded) {
+        expect(
+          paths.some((p) => p.startsWith(prefix + "/")),
+          `expected no files under ${prefix}/ but found: ${paths
+            .filter((p) => p.startsWith(prefix + "/"))
+            .join(", ")}`,
+        ).toBe(false);
+      }
     });
 
     it("should set correct relative paths", async () => {

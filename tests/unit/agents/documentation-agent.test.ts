@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { DocumentationAgent } from "../../../src/agents/documentation-agent.js";
+import {
+  DocumentationAgent,
+  MAX_PROMPT_CHARS,
+  MAX_FINDINGS_CHARS,
+  MAX_EXISTING_DOC_CHARS,
+  MAX_EXISTING_DOCS_SECTION_CHARS,
+  MAX_CROSS_GROUP_CHARS,
+  truncateForPrompt,
+} from "../../../src/agents/documentation-agent.js";
 import type { Provider } from "../../../src/providers/types.js";
 import type {
   GenerationContext,
@@ -249,6 +257,17 @@ describe("DocumentationAgent.buildPrompt", () => {
     const prompt = DocumentationAgent.buildPrompt(group, context);
 
     expect(prompt).toContain("/project/output/docs");
+  });
+
+  it("instructs the agent to write under the group's own subfolder", () => {
+    const group = makeGroup({ id: "auth-feature" });
+    const context = makeContext({ destinationPath: "/project/docs" });
+
+    const prompt = DocumentationAgent.buildPrompt(group, context);
+
+    expect(prompt).toContain("/project/docs/auth-feature/");
+    expect(prompt).toContain("Do NOT");
+    expect(prompt).toContain("one-subfolder-per-group");
   });
 
   it("should include documentation quality standards", () => {
@@ -635,10 +654,97 @@ describe("DocumentationAgent.buildPrompt", () => {
 
     const prompt = DocumentationAgent.buildPrompt(group, context);
 
+    // Autonomy is scoped to "inside the group's subfolder" post-regression.
     expect(prompt).toContain("full autonomy");
     expect(prompt).toContain("File naming");
-    expect(prompt).toContain("Directory structure");
+    expect(prompt).toContain("Nested subdirectories");
     expect(prompt).toContain("Number of files");
+  });
+
+  describe("prompt-size budget", () => {
+    it("truncates oversized exploration findings with a recovery note", () => {
+      const group = makeGroup();
+      const huge = "a".repeat(MAX_FINDINGS_CHARS * 2);
+      const context = makeContext({
+        groupFindings: makeFindings({ text: huge }),
+      });
+
+      const prompt = DocumentationAgent.buildPrompt(group, context);
+
+      // The full huge blob must not appear verbatim.
+      expect(prompt).not.toContain(huge);
+      // A truncation note points the agent at the recovery action.
+      expect(prompt).toContain("truncated");
+      expect(prompt).toContain("re-run hem exploration");
+    });
+
+    it("caps the existing-docs section when many large docs are provided", () => {
+      const group = makeGroup();
+      const bigDoc = "x".repeat(MAX_EXISTING_DOC_CHARS * 3);
+      const existingDocs = Array.from({ length: 20 }, (_, i) => ({
+        path: `existing/doc-${i}.md`,
+        content: bigDoc,
+      }));
+      const context = makeContext({ existingDocs });
+
+      const prompt = DocumentationAgent.buildPrompt(group, context);
+
+      // Section heading reports a dropped-docs note.
+      expect(prompt).toMatch(/\d+ of 20 files?, full content; \d+ omitted/);
+      // No single embedded doc is anywhere near the raw size.
+      expect(prompt).not.toContain(bigDoc);
+    });
+
+    it("keeps prompt under MAX_PROMPT_CHARS with extreme inputs", () => {
+      const group = makeGroup();
+      const huge = "z".repeat(MAX_FINDINGS_CHARS * 4);
+      const bigDoc = "q".repeat(MAX_EXISTING_DOC_CHARS * 5);
+      const context = makeContext({
+        groupFindings: makeFindings({ text: huge }),
+        existingDocs: Array.from({ length: 30 }, (_, i) => ({
+          path: `existing/doc-${i}.md`,
+          content: bigDoc,
+        })),
+        mentionedDocPaths: Array.from(
+          { length: 50 },
+          (_, i) => `existing/other-${i}.md`,
+        ),
+      });
+
+      const prompt = DocumentationAgent.buildPrompt(group, context);
+
+      expect(prompt.length).toBeLessThanOrEqual(MAX_PROMPT_CHARS);
+    });
+  });
+});
+
+describe("truncateForPrompt", () => {
+  it("returns input unchanged when within budget", () => {
+    expect(truncateForPrompt("hello", 100, "note")).toBe("hello");
+  });
+
+  it("truncates long input and appends a note", () => {
+    const result = truncateForPrompt("a".repeat(50), 10, "run cat file");
+    expect(result.length).toBeGreaterThanOrEqual(10);
+    expect(result).toContain("truncated");
+    expect(result).toContain("run cat file");
+  });
+
+  it("reports the number of chars dropped", () => {
+    const result = truncateForPrompt("a".repeat(100), 20, "note");
+    expect(result).toContain("80 chars");
+  });
+});
+
+// Keep the cross-group cap export reachable via the test suite so future
+// callers don't accidentally remove it when refactoring.
+describe("prompt-size constants", () => {
+  it("cross-group cap is below the overall prompt cap", () => {
+    expect(MAX_CROSS_GROUP_CHARS).toBeLessThan(MAX_PROMPT_CHARS);
+  });
+
+  it("existing-docs section cap is below the overall prompt cap", () => {
+    expect(MAX_EXISTING_DOCS_SECTION_CHARS).toBeLessThan(MAX_PROMPT_CHARS);
   });
 });
 

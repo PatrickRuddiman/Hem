@@ -20,6 +20,41 @@ import type {
 } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
 
+// ── Prompt-size budgets ─────────────────────────────────────────────────
+//
+// Copilot Sonnet has a ~168k token context window. Claude 1M is larger but
+// we pick the smaller envelope for a one-size-fits-all cap. At ~4 chars per
+// token the hard ceiling is ~670k chars; we target ~500k to leave headroom
+// for the model's output tokens. Per-section caps keep any single section
+// from dominating the prompt.
+
+/** Upper bound on the final prompt size before progressive section drops. */
+export const MAX_PROMPT_CHARS = 500_000;
+/** Cap on per-group exploration findings text. */
+export const MAX_FINDINGS_CHARS = 60_000;
+/** Cap on each individual existing-doc's embedded content. */
+export const MAX_EXISTING_DOC_CHARS = 8_000;
+/** Cap on the aggregate existing-docs section (drops trailing docs beyond this). */
+export const MAX_EXISTING_DOCS_SECTION_CHARS = 40_000;
+/** Cap on the cross-group findings summary. */
+export const MAX_CROSS_GROUP_CHARS = 20_000;
+
+/**
+ * Truncate `text` to `max` chars, appending a short note explaining how to
+ * retrieve the rest. Returns the original text if already within budget.
+ */
+export function truncateForPrompt(
+  text: string,
+  max: number,
+  tailNote: string,
+): string {
+  if (text.length <= max) return text;
+  return (
+    text.slice(0, max).trimEnd() +
+    `\n\n[… truncated ${text.length - max} chars — ${tailNote}]`
+  );
+}
+
 // ── Agent ───────────────────────────────────────────────────────────────
 
 /**
@@ -51,6 +86,16 @@ export class DocumentationAgent extends BaseAgent {
     const prompt = DocumentationAgent.buildPrompt(group, context);
     if (verbose) {
       verbose(`[${tag}] Prompt: ${prompt.length.toLocaleString()} chars`);
+    }
+    if (prompt.length > MAX_PROMPT_CHARS) {
+      // Per-section caps should have prevented this; log loudly so we can
+      // investigate what's overflowing rather than silently failing at the
+      // provider's 168k-token barrier.
+      process.stderr.write(
+        `[${tag}] WARNING: prompt ${prompt.length.toLocaleString()} chars exceeds ` +
+          `MAX_PROMPT_CHARS=${MAX_PROMPT_CHARS.toLocaleString()}. ` +
+          `Provider may reject. Investigate per-section truncation.\n`,
+      );
     }
 
     // 2. Create a new session
@@ -121,21 +166,25 @@ export class DocumentationAgent extends BaseAgent {
     );
 
     // 2. Where to write files
+    const groupSubfolder = `${context.destinationPath}/${group.id}`;
     parts.push(
       "## Destination directory",
       "",
-      `Write all documentation files under: \`${context.destinationPath}\``,
+      `Write ALL documentation files for this group under this exact subfolder:`,
       "",
-      `You have full autonomy over:`,
-      `- **File naming**: Choose descriptive kebab-case filenames (e.g., \`user-authentication.md\`)`,
-      `- **Directory structure**: Create subdirectories that make sense for this codebase`,
-      `- **Number of files**: Create as many files as needed to properly document the group`,
-      `- **File structure**: Design each document's heading hierarchy and sections`,
+      `  \`${groupSubfolder}/\``,
       "",
-      `Guidelines for file organization:`,
-      `- Choose a directory layout that reflects how the codebase is actually organized`,
-      `- You may use flat files, subdirectories, or nested structures — whatever fits best`,
-      `- Use \`.md\` extension for all files`,
+      `**Do NOT** write outside this subfolder. **Do NOT** write to the root`,
+      `\`${context.destinationPath}\` directory or any sibling group's subfolder.`,
+      `This keeps the docs tree organized one-subfolder-per-group.`,
+      "",
+      `Within \`${groupSubfolder}/\` you have full autonomy over:`,
+      `- **File naming**: Choose descriptive kebab-case filenames (e.g., \`overview.md\`, \`api-reference.md\`).`,
+      `- **Nested subdirectories**: Create child folders inside the group subfolder if it helps (e.g., \`${groupSubfolder}/guides/getting-started.md\`).`,
+      `- **Number of files**: Create as many files as needed to properly document the group.`,
+      `- **File structure**: Design each document's heading hierarchy and sections.`,
+      "",
+      `Use \`.md\` extension for all files.`,
       "",
     );
 
@@ -211,7 +260,13 @@ export class DocumentationAgent extends BaseAgent {
         "The exploration phase discovered these findings for your group:",
         "",
       );
-      parts.push(DocumentationAgent.formatFindings(groupFindings));
+      parts.push(
+        truncateForPrompt(
+          DocumentationAgent.formatFindings(groupFindings),
+          MAX_FINDINGS_CHARS,
+          "re-run hem exploration or inspect the source files directly",
+        ),
+      );
     } else {
       parts.push(
         "No exploration findings available for this group. Use tools to read and analyze the source files directly.",
@@ -227,9 +282,13 @@ export class DocumentationAgent extends BaseAgent {
       "",
     );
     parts.push(
-      DocumentationAgent.summarizeCrossGroupFindings(
-        allFindings,
-        group.id,
+      truncateForPrompt(
+        DocumentationAgent.summarizeCrossGroupFindings(
+          allFindings,
+          group.id,
+        ),
+        MAX_CROSS_GROUP_CHARS,
+        "inspect sibling group docs directly with `cat`",
       ),
     );
     parts.push("");
@@ -255,13 +314,37 @@ export class DocumentationAgent extends BaseAgent {
         "",
       );
 
-      // Full content for the most relevant docs
+      // Full content for the most relevant docs — with per-file + total
+      // caps so a single group's docs can't blow out the prompt window.
+      // `context.existingDocs` is already ranked by the search index, so
+      // when we hit the total budget we drop the trailing (least relevant)
+      // entries rather than truncating across the board.
       if (context.existingDocs.length > 0) {
+        const includedDocs: Array<{ path: string; content: string }> = [];
+        let includedBytes = 0;
+        let droppedDocs = 0;
+        for (const doc of context.existingDocs) {
+          const truncated = truncateForPrompt(
+            doc.content,
+            MAX_EXISTING_DOC_CHARS,
+            `run \`cat ${doc.path}\` to read the full content`,
+          );
+          if (
+            includedBytes + truncated.length > MAX_EXISTING_DOCS_SECTION_CHARS &&
+            includedDocs.length > 0
+          ) {
+            droppedDocs = context.existingDocs.length - includedDocs.length;
+            break;
+          }
+          includedDocs.push({ path: doc.path, content: truncated });
+          includedBytes += truncated.length;
+        }
+
         parts.push(
-          `### Most relevant existing docs (${context.existingDocs.length} file${context.existingDocs.length === 1 ? "" : "s"}, full content)`,
+          `### Most relevant existing docs (${includedDocs.length} of ${context.existingDocs.length} file${context.existingDocs.length === 1 ? "" : "s"}, full content${droppedDocs > 0 ? `; ${droppedDocs} omitted — read with \`cat\` as needed` : ""})`,
           "",
         );
-        for (const doc of context.existingDocs) {
+        for (const doc of includedDocs) {
           parts.push(`#### \`${doc.path}\``);
           parts.push("```markdown");
           parts.push(doc.content);

@@ -244,12 +244,25 @@ function toDisplayLabel(name: string): string {
 
 // ── Main ────────────────────────────────────────────────────────────────
 
-/** Minimum files a top-level src directory needs before it's promoted. */
-const TOP_LEVEL_PROMOTION_THRESHOLD = 3;
+/**
+ * Minimum files a top-level src directory needs before it's promoted.
+ *
+ * Raised from 3 to 6 after a real-world run produced 71 groups on a
+ * Next.js monorepo — every tiny infrastructure directory (heartbeat/,
+ * ngrok/, caddy/) was auto-promoted. A higher bar keeps those files
+ * flowing through to layer/component passes or "Other".
+ */
+const TOP_LEVEL_PROMOTION_THRESHOLD = 6;
 /** Minimum size of an import-graph connected component to become a group. */
 const MIN_COMPONENT_SIZE = 2;
 /** Components larger than this split along directory boundaries. */
 const MAX_COMPONENT_SIZE = 6;
+/**
+ * Maximum number of vertical groups before consolidation kicks in. When
+ * exceeded, the smallest non-pinned groups are merged into "Other" until
+ * the count drops back under this cap.
+ */
+const MAX_VERTICAL_GROUPS = 20;
 
 /** Optional inputs that steer deterministic grouping. */
 export interface GroupingOptions {
@@ -307,13 +320,14 @@ export function groupFiles(
     pinnedKeys.add(match.key);
   }
 
-  // ── Pass 2: src top-level promotion (≥3 files) ──
+  // ── Pass 2: src top-level promotion (≥TOP_LEVEL_PROMOTION_THRESHOLD files) ──
   const topLevelCounts = countTopLevelDirs(textFiles);
   for (const file of textFiles) {
     if (assigned.has(file.path)) continue;
     const top = topLevelDir(file.path);
     if (!top) continue;
     if (LAYER_DIRECTORIES.has(top.toLowerCase())) continue;
+    if (!isValidLabelCandidate(top)) continue;
     const count = topLevelCounts.get(top) ?? 0;
     if (count < TOP_LEVEL_PROMOTION_THRESHOLD) continue;
     addFeature(top.toLowerCase(), toDisplayLabel(top), file);
@@ -324,6 +338,7 @@ export function groupFiles(
     if (assigned.has(file.path)) continue;
     const feature = extractFeatureName(file.path);
     if (!feature) continue;
+    if (!isValidLabelCandidate(feature)) continue;
     addFeature(feature.toLowerCase(), toDisplayLabel(feature), file);
   }
 
@@ -377,6 +392,26 @@ export function groupFiles(
 
   // ── Pass 6: catch-all "Other" ──
   const ungrouped = textFiles.filter((f) => !assigned.has(f.path));
+
+  // ── Pass 7: consolidate if too many vertical groups ──
+  // Monorepos with many top-level feature dirs produce too many verticals
+  // to be useful. Fold the smallest non-pinned ones into "Other" until
+  // we're back under the cap. Priors stay pinned regardless.
+  // If consolidation runs, "Other" will exist afterward, so we target
+  // one fewer bucket to keep the total (buckets + Other) at the cap.
+  if (featureBuckets.size > MAX_VERTICAL_GROUPS - 1) {
+    const candidates = [...featureBuckets.entries()]
+      .filter(([key]) => !pinnedKeys.has(key))
+      .sort(([, a], [, b]) => a.length - b.length);
+    let excess = featureBuckets.size - (MAX_VERTICAL_GROUPS - 1);
+    for (const [key, bucket] of candidates) {
+      if (excess <= 0) break;
+      ungrouped.push(...bucket);
+      featureBuckets.delete(key);
+      featureLabels.delete(key);
+      excess--;
+    }
+  }
 
   // ── Build FileGroup objects ──
   const groups: FileGroup[] = [];
@@ -463,27 +498,56 @@ function buildComponentGroups(
     if (files.length < MIN_COMPONENT_SIZE) continue;
 
     if (files.length <= MAX_COMPONENT_SIZE) {
-      out.push(componentToGroup(files));
+      const group = componentToGroup(files);
+      if (group) out.push(group);
       continue;
     }
 
     for (const sub of bisectByDirectory(files)) {
       if (sub.length < MIN_COMPONENT_SIZE) continue;
-      out.push(componentToGroup(sub));
+      const group = componentToGroup(sub);
+      if (group) out.push(group);
     }
   }
   return out;
 }
 
+/**
+ * Build a vertical group from an import-graph component.
+ *
+ * Returns `null` when the component has no meaningful shared directory
+ * (root-level files) or when the derived basename would produce a
+ * degenerate label (leading dot, hash-only, empty). Rejected components
+ * fall through to the "Other" bucket rather than inventing a group name
+ * from a filename.
+ */
 function componentToGroup(
   files: FileInfo[],
-): { key: string; label: string; files: FileInfo[] } {
+): { key: string; label: string; files: FileInfo[] } | null {
   const commonDir = commonDirectory(files);
-  const basename = commonDir.split("/").filter((s) => s.length > 0).pop() ?? "cluster";
+  if (commonDir === "." || commonDir === "") return null;
+
+  const basename = commonDir.split("/").filter((s) => s.length > 0).pop() ?? "";
+  if (!isValidLabelCandidate(basename)) return null;
+
   const label = toDisplayLabel(basename);
-  // Append a stable short hash of paths to avoid collisions with other buckets.
   const key = basename.toLowerCase() + "-cluster";
   return { key, label, files };
+}
+
+/**
+ * Reject directory/label candidates that would produce junk group IDs:
+ *   - leading dot (`.next`, `.turbo`, `.vite`) — build-output leaks.
+ *   - empty string.
+ *   - hash-like strings (≥12 consecutive lowercase-alnum chars with no
+ *     vowels or separators) — Next.js dev-cache hash dirs.
+ */
+function isValidLabelCandidate(name: string): boolean {
+  if (!name) return false;
+  if (name.startsWith(".")) return false;
+  const lower = name.toLowerCase();
+  if (/^[a-z0-9]{12,}$/.test(lower) && !/[aeiou]/.test(lower)) return false;
+  return true;
 }
 
 /**

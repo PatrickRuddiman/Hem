@@ -29,6 +29,19 @@ const DEFAULT_IGNORE_PATTERNS: readonly string[] = [
   "**/coverage/**",
   "**/.cache/**",
   "**/.tmp/**",
+  // Framework build output and on-disk caches. These produce noisy,
+  // non-source files that leaked into grouping when a project's own
+  // .gitignore wasn't picked up (e.g. monorepo inner packages).
+  "**/.next/**",
+  "**/.turbo/**",
+  "**/.vercel/**",
+  "**/.nuxt/**",
+  "**/.svelte-kit/**",
+  "**/.astro/**",
+  "**/.parcel-cache/**",
+  "**/.vite/**",
+  "**/out/**",
+  "**/storybook-static/**",
 ];
 
 /**

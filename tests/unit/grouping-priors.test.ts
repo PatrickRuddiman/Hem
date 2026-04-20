@@ -119,16 +119,19 @@ describe("groupFiles with priors", () => {
 });
 
 describe("groupFiles with src top-level promotion", () => {
-  it("promotes a top-level dir with ≥3 files, preserving nesting", () => {
+  it("promotes a top-level dir with ≥6 files, preserving nesting", () => {
     const files = [
       makeFile("auth/login.ts"),
+      makeFile("auth/logout.ts"),
+      makeFile("auth/register.ts"),
       makeFile("auth/oauth/token.ts"),
+      makeFile("auth/oauth/callback.ts"),
       makeFile("auth/jwt/verify.ts"),
     ];
     const groups = groupFiles(files);
     const authGroup = groups.find((g) => g.label === "Auth");
     expect(authGroup).toBeDefined();
-    expect(authGroup!.files).toHaveLength(3);
+    expect(authGroup!.files).toHaveLength(6);
     // Should NOT split into oauth/jwt separately.
     const oauth = groups.find((g) => g.label === "Oauth");
     const jwt = groups.find((g) => g.label === "Jwt");
@@ -136,11 +139,27 @@ describe("groupFiles with src top-level promotion", () => {
     expect(jwt).toBeUndefined();
   });
 
+  it("does not promote a top-level dir with fewer than 6 files", () => {
+    const files = [
+      makeFile("tiny/a.ts"),
+      makeFile("tiny/b.ts"),
+      makeFile("tiny/c.ts"),
+    ];
+    const groups = groupFiles(files);
+    // With only 3 files the top-level bar isn't met; they'll either flow
+    // to the legacy feature path (which also keeps them as `tiny`) or to
+    // Other. Either way, no junk 1-file-per-dir explosion.
+    expect(groups.length).toBeLessThanOrEqual(2);
+  });
+
   it("skips promotion when top-level dir is a known layer", () => {
     const files = [
       makeFile("controllers/a.ts"),
       makeFile("controllers/b.ts"),
       makeFile("controllers/c.ts"),
+      makeFile("controllers/d.ts"),
+      makeFile("controllers/e.ts"),
+      makeFile("controllers/f.ts"),
     ];
     const groups = groupFiles(files);
     const layerGroup = groups.find((g) => g.label === "Controllers");
@@ -150,22 +169,90 @@ describe("groupFiles with src top-level promotion", () => {
 
 describe("groupFiles with import-graph components", () => {
   it("clusters otherwise-orphan files via import components", () => {
+    // Files need a shared subdirectory so componentToGroup can derive a
+    // meaningful label (root-level components get rejected to avoid
+    // mangled group IDs from filenames like `favicon.ico`).
     const files = [
-      makeFile("a.ts"),
-      makeFile("b.ts"),
-      makeFile("c.ts"),
-      makeFile("lone.ts"),
+      makeFile("internals/a.ts"),
+      makeFile("internals/b.ts"),
+      makeFile("internals/c.ts"),
+      makeFile("other/lone.ts"),
     ];
     const localEdges = new Map<string, string[]>([
-      ["a.ts", ["b.ts"]],
-      ["b.ts", ["c.ts"]],
+      ["internals/a.ts", ["internals/b.ts"]],
+      ["internals/b.ts", ["internals/c.ts"]],
     ]);
     const groups = groupFiles(files, { localEdges });
-    // All three connected files should land in the same group.
-    const withA = groups.find((g) => g.files.some((f) => f.path === "a.ts"))!;
-    expect(withA.files.map((f) => f.path).sort()).toEqual(["a.ts", "b.ts", "c.ts"]);
-    // lone.ts should end up in Other.
+    const withA = groups.find((g) => g.files.some((f) => f.path === "internals/a.ts"))!;
+    expect(withA.files.map((f) => f.path).sort()).toEqual([
+      "internals/a.ts",
+      "internals/b.ts",
+      "internals/c.ts",
+    ]);
+    // The unrelated file ends up in Other.
     const other = groups.find((g) => g.id === "other");
-    expect(other?.files.map((f) => f.path)).toEqual(["lone.ts"]);
+    expect(other?.files.map((f) => f.path)).toEqual(["other/lone.ts"]);
+  });
+
+  it("drops root-level components to avoid mangled labels", () => {
+    const files = [
+      makeFile("favicon.ico"),
+      makeFile("readme.ts"),
+    ];
+    const localEdges = new Map<string, string[]>([
+      ["readme.ts", ["favicon.ico"]],
+    ]);
+    const groups = groupFiles(files, { localEdges });
+    // No group should have a dotted or mangled label.
+    for (const g of groups) {
+      expect(g.id.startsWith(".")).toBe(false);
+      expect(g.label.startsWith(".")).toBe(false);
+    }
+    // Both files land in "Other".
+    const other = groups.find((g) => g.id === "other");
+    expect(other?.files.map((f) => f.path).sort()).toEqual([
+      "favicon.ico",
+      "readme.ts",
+    ]);
+  });
+});
+
+describe("groupFiles consolidation cap", () => {
+  it("caps vertical groups at 20 by merging smallest into Other", () => {
+    // Build 25 feature directories each with enough files to promote.
+    const files: FileInfo[] = [];
+    for (let g = 0; g < 25; g++) {
+      const size = 6 + g; // dir0 has 6 files, dir24 has 30 files
+      for (let i = 0; i < size; i++) {
+        files.push(makeFile(`dir${g}/file${i}.ts`));
+      }
+    }
+    const groups = groupFiles(files);
+    const verticals = groups.filter((g) => g.type === "vertical");
+    // At most 20 verticals (including Other).
+    expect(verticals.length).toBeLessThanOrEqual(20);
+    // Other exists and holds the merged files from the smallest groups.
+    const other = verticals.find((g) => g.id === "other");
+    expect(other).toBeDefined();
+    expect(other!.files.length).toBeGreaterThan(0);
+  });
+
+  it("pinned docs-folder priors survive consolidation", () => {
+    const files: FileInfo[] = [];
+    // 22 large feature dirs + 1 tiny dir that matches a prior.
+    for (let g = 0; g < 22; g++) {
+      for (let i = 0; i < 6; i++) {
+        files.push(makeFile(`dir${g}/file${i}.ts`));
+      }
+    }
+    files.push(makeFile("special/only.ts"));
+    const priors = {
+      docFolders: [{ name: "special", key: "special" }],
+    };
+    const groups = groupFiles(files, { priors });
+    const specialGroup = groups.find((g) => g.label === "Special");
+    // Prior-pinned group survives the cap even though it's the smallest.
+    expect(specialGroup).toBeDefined();
+    expect(specialGroup!.files).toHaveLength(1);
   });
 });
