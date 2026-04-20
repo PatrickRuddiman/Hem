@@ -455,7 +455,7 @@ export class GroupingAgent extends BaseAgent {
 
     // System instructions
     parts.push(
-      `You are analyzing source files for the "${projectName}" project to create documentation groups.`,
+      `Analyze source files for the "${projectName}" project and group them for documentation.`,
       "",
     );
 
