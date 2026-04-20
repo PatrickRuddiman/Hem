@@ -60,7 +60,7 @@ import {
   ZenCatalogError,
   PROJECT_CONFIG_DIR,
 } from "./auth.js";
-import { createOpencode } from "@opencode-ai/sdk";
+import { createOpencode, type OpencodeClient } from "@opencode-ai/sdk";
 import { findFreePort, trackServer, untrackServer, startWithRetry } from "./server-utils.js";
 import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
@@ -440,11 +440,11 @@ export async function handleGenerate(
   try {
     // ── Step 5: Inject API key if provided ─────────────────────────────
     if (cliOptions.apiKey && cliOptions.model) {
-      await deps.injectApiKey(client as any, cliOptions.model, cliOptions.apiKey);
+      await deps.injectApiKey(client, cliOptions.model, cliOptions.apiKey);
     }
 
     // ── Step 6: Detect auth state ──────────────────────────────────────
-    authState = await deps.detectAuthState(client as any);
+    authState = await deps.detectAuthState(client);
 
     if (cliOptions.verbose) {
       const providers = authState.connectedProviders.length > 0
@@ -458,7 +458,7 @@ export async function handleGenerate(
 
     // ── T045: Edge case — stored model no longer available ─────────────
     if (modelFromPreferences && resolvedModel && preferences) {
-      const isValid = await deps.validateStoredModel(client as any, preferences);
+      const isValid = await deps.validateStoredModel(client, preferences);
       if (!isValid) {
         const warning = INVALID_MODEL_WARNING
           .replace("{providerID}", resolvedModel.providerID)
@@ -473,7 +473,7 @@ export async function handleGenerate(
         (modelFromPreferences && !resolvedModel)) {
       let firstRunResult: ModelSelection | null;
       try {
-        firstRunResult = await deps.handleFirstRun(client as any);
+        firstRunResult = await deps.handleFirstRun(client);
       } catch (firstRunError: unknown) {
         if (firstRunError instanceof ZenCatalogError) {
           process.stderr.write(firstRunError.message);
@@ -499,7 +499,7 @@ export async function handleGenerate(
     }
 
     // ── Resolve actual model/provider labels ────────────────────────────
-    const labels = await deps.resolveActualModel(client as any, resolvedModel);
+    const labels = await deps.resolveActualModel(client, resolvedModel);
     modelLabel = labels.modelLabel;
     providerLabel = labels.providerLabel;
   } finally {
@@ -995,8 +995,22 @@ export async function handleGenerate(
       // ── Step 10j: Remove empty directories left behind by agents ─────
       await deps.removeEmptyDirs(absoluteDestination);
     } finally {
-      await provider.cleanup();
-      searchIndex.close();
+      try {
+        await provider.cleanup();
+      } catch (cleanupErr) {
+        console.error(
+          "Provider cleanup failed:",
+          cleanupErr instanceof Error ? cleanupErr.message : String(cleanupErr),
+        );
+      }
+      try {
+        searchIndex.close();
+      } catch (closeErr) {
+        console.error(
+          "Search index close failed:",
+          closeErr instanceof Error ? closeErr.message : String(closeErr),
+        );
+      }
     }
 
     // ── Step 10k: Complete phase ──────────────────────────────────────
@@ -1160,13 +1174,13 @@ export async function handleAuth(
 
     switch (resolvedAction) {
       case "login":
-        await deps.handleAuthLogin(client as any);
+        await deps.handleAuthLogin(client);
         break;
       case "list":
-        await deps.handleAuthList(client as any);
+        await deps.handleAuthList(client);
         break;
       case "logout":
-        await deps.handleAuthLogout(client as any, cliOptions.authTarget);
+        await deps.handleAuthLogout(client, cliOptions.authTarget);
         break;
     }
   } finally {
@@ -1185,7 +1199,7 @@ export async function handleAuth(
  */
 async function selectProviderAndModel(
   deps: Dependencies,
-  client: any,
+  client: OpencodeClient,
   providers: AuthState["connectedProviders"],
 ): Promise<ModelSelection> {
   const providerOptions: ConfigOption[] = providers.map((p) => ({
@@ -1283,11 +1297,11 @@ export async function handleConfig(
 
   try {
     // Detect auth state to find connected providers.
-    const authState = await deps.detectAuthState(client as any);
+    const authState = await deps.detectAuthState(client);
 
     // If no providers are connected, run auth first.
     if (authState.connectedProviders.length === 0) {
-      const firstRunResult = await deps.handleFirstRun(client as any);
+      const firstRunResult = await deps.handleFirstRun(client);
       if (firstRunResult === null) {
         // User chose to exit.
         process.exitCode = 0;
@@ -1295,7 +1309,7 @@ export async function handleConfig(
       }
 
       // Re-detect auth state after first-run flow.
-      const updatedAuthState = await deps.detectAuthState(client as any);
+      const updatedAuthState = await deps.detectAuthState(client);
       if (updatedAuthState.connectedProviders.length === 0) {
         process.stderr.write(
           "No providers connected. Run `npx @pruddiman/hem auth login` to set up authentication.\n",
@@ -1446,7 +1460,13 @@ const isDirectRun =
 
 if (isDirectRun) {
   const prog = buildProgram();
-  prog.parseAsync(process.argv).then(() => {
-    process.exit(process.exitCode ?? 0);
-  });
+  prog
+    .parseAsync(process.argv)
+    .then(() => {
+      process.exit(process.exitCode ?? 0);
+    })
+    .catch((err) => {
+      console.error(err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
 }

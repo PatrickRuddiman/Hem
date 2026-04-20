@@ -116,14 +116,16 @@ const LAYER_DIRECTORIES: ReadonlyMap<string, string> = new Map([
  */
 export function commonDirectory(files: FileInfo[]): string {
   if (files.length === 0) return ".";
-  if (files.length === 1) return dirname(files[0].path);
+  const first = files[0];
+  if (files.length === 1) return dirname(first!.path);
 
   const dirs = files.map((f) => dirname(f.path).split("/"));
   const minLen = Math.min(...dirs.map((d) => d.length));
   const common: string[] = [];
+  const head = dirs[0]!;
 
   for (let i = 0; i < minLen; i++) {
-    const segment = dirs[0][i];
+    const segment = head[i]!;
     if (dirs.every((d) => d[i] === segment)) {
       common.push(segment);
     } else {
@@ -185,7 +187,9 @@ function detectLayerByDirectory(relativePath: string): string | undefined {
   const segments = dirname(relativePath).split("/");
   // Check from innermost to outermost directory
   for (let i = segments.length - 1; i >= 0; i--) {
-    const label = LAYER_DIRECTORIES.get(segments[i].toLowerCase());
+    const segment = segments[i];
+    if (!segment) continue;
+    const label = LAYER_DIRECTORIES.get(segment.toLowerCase());
     if (label) return label;
   }
   return undefined;
@@ -206,9 +210,10 @@ function extractFeatureName(relativePath: string): string | undefined {
   // Walk from deepest to shallowest, find first segment that is NOT
   // a known layer directory
   for (let i = segments.length - 1; i >= 0; i--) {
-    const seg = segments[i].toLowerCase();
-    if (!LAYER_DIRECTORIES.has(seg)) {
-      return segments[i]; // preserve original casing
+    const original = segments[i];
+    if (!original) continue;
+    if (!LAYER_DIRECTORIES.has(original.toLowerCase())) {
+      return original; // preserve original casing
     }
   }
 

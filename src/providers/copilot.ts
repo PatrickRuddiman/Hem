@@ -21,6 +21,7 @@
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { SessionEvent, SessionEventPayload } from "@github/copilot-sdk";
 import type { Provider, ProviderConfig, SseEvent } from "./types.js";
 
 // ── Read-only bash command allowlist ────────────────────────────────────
@@ -660,11 +661,11 @@ export class CopilotProvider implements Provider {
         resolve();
       });
 
-      const unsubErr = copilotSession.on("session.error", (event: unknown) => {
+      const unsubErr = copilotSession.on("session.error", (...args) => {
         unsubIdle();
         unsubErr();
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const msg = (event as any)?.data?.message ?? "unknown error";
+        const event = args[0] as SessionEventPayload<"session.error"> | undefined;
+        const msg = event?.data?.message ?? "unknown error";
         reject(new Error(`Copilot session error: ${msg}`));
       });
     });
@@ -674,12 +675,14 @@ export class CopilotProvider implements Provider {
     }
 
     // 3. Fetch messages and return the last assistant text
-    const events = await copilotSession.getMessages();
+    const events = (await copilotSession.getMessages()) as SessionEvent[];
     const last = [...events]
       .reverse()
-      .find((e) => e.type === "assistant.message");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return (last as any)?.data?.content ?? null;
+      .find(
+        (e): e is SessionEventPayload<"assistant.message"> =>
+          e.type === "assistant.message",
+      );
+    return last?.data?.content ?? null;
   }
 
   /**

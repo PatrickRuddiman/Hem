@@ -9,3 +9,8 @@ coverage/*
 .dispatch/*
 .dispatch/worktrees/
 .hem/worktree/
+.hem/search-index.db
+.hem/search-index.db-shm
+.hem/search-index.db-wal
+.hem/config.json
+.hem/grouping-cache.json

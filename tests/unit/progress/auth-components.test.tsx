@@ -54,6 +54,26 @@ afterEach(() => {
   cleanup();
 });
 
+// Polls `lastFrame()` until `predicate` returns true, or until the timeout
+// elapses. Preferred over a fixed setTimeout when asserting that Ink has
+// finished re-rendering after a stdin event, since React batching can push
+// the render past a hard-coded delay and cause flaky test runs.
+async function waitForFrame(
+  lastFrame: () => string | undefined,
+  predicate: (frame: string) => boolean,
+  { timeoutMs = 500, intervalMs = 10 }: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const frame = lastFrame();
+    if (frame && predicate(frame)) return;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error(
+    `waitForFrame timed out after ${timeoutMs}ms. Last frame:\n${lastFrame() ?? "<empty>"}`,
+  );
+}
+
 // ── AuthPrompt ─────────────────────────────────────────────────────────
 
 describe("progress — AuthPrompt", () => {
@@ -119,10 +139,10 @@ describe("progress — AuthPrompt", () => {
 
   it("navigates down and selects 'api-key' on second option", async () => {
     const onSelect = vi.fn();
-    const { stdin } = render(<AuthPrompt onSelect={onSelect} />);
+    const { stdin, lastFrame } = render(<AuthPrompt onSelect={onSelect} />);
 
     stdin.write(ARROW_DOWN);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForFrame(lastFrame, (f) => f.includes("\u276F Enter an API key"));
 
     stdin.write(ENTER);
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -132,11 +152,12 @@ describe("progress — AuthPrompt", () => {
 
   it("navigates to 'free' (third option) and selects it", async () => {
     const onSelect = vi.fn();
-    const { stdin } = render(<AuthPrompt onSelect={onSelect} />);
+    const { stdin, lastFrame } = render(<AuthPrompt onSelect={onSelect} />);
 
     stdin.write(ARROW_DOWN);
+    await waitForFrame(lastFrame, (f) => f.includes("\u276F Enter an API key"));
     stdin.write(ARROW_DOWN);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForFrame(lastFrame, (f) => f.includes("\u276F Use free models"));
 
     stdin.write(ENTER);
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -146,12 +167,14 @@ describe("progress — AuthPrompt", () => {
 
   it("navigates to 'exit' (fourth option) and selects it", async () => {
     const onSelect = vi.fn();
-    const { stdin } = render(<AuthPrompt onSelect={onSelect} />);
+    const { stdin, lastFrame } = render(<AuthPrompt onSelect={onSelect} />);
 
     stdin.write(ARROW_DOWN);
+    await waitForFrame(lastFrame, (f) => f.includes("\u276F Enter an API key"));
     stdin.write(ARROW_DOWN);
+    await waitForFrame(lastFrame, (f) => f.includes("\u276F Use free models"));
     stdin.write(ARROW_DOWN);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForFrame(lastFrame, (f) => f.includes("\u276F Exit"));
 
     stdin.write(ENTER);
     await new Promise((resolve) => setTimeout(resolve, 50));

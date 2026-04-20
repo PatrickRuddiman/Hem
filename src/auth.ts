@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import React from "react";
 import { render } from "ink";
+import type { OpencodeClient } from "@opencode-ai/sdk";
 import type {
   AuthState,
   ConnectedProvider,
@@ -392,7 +393,7 @@ export const INVALID_MODEL_WARNING =
  * Reference: spec.md line 123, contracts/cli-interface.md lines 208-209.
  */
 export async function validateStoredModel(
-  client: any,
+  client: OpencodeClient,
   prefs: UserPreferences,
 ): Promise<boolean> {
   // No model stored → nothing to validate.
@@ -459,12 +460,18 @@ export async function validateStoredModel(
  * Returns [] if the provider has no models map or the API call fails.
  */
 export async function listProviderModels(
-  client: any,
+  client: OpencodeClient,
   providerID: string,
 ): Promise<{ id: string; name: string; providerID?: string }[]> {
   try {
     const result = await client.config.providers();
-    const data = result.data ?? result;
+    // Tolerate either {data: {providers}} (typed SDK shape) or a bare
+    // {providers} object — older SDK versions and some test mocks return the
+    // latter, and the cost of supporting both is one small cast.
+    const data =
+      ((result as { data?: unknown }).data ?? (result as unknown)) as {
+        providers?: unknown[];
+      };
     const allProviders: any[] = data.providers ?? [];
 
     // For the "opencode" meta-provider, flatten models from all sub-providers
@@ -661,7 +668,7 @@ export class InvalidApiKeyError extends Error {
  * Reference: FR-022a, plan.md lines 146-148, spec.md scenario 7.
  */
 export async function injectApiKey(
-  client: any,
+  client: OpencodeClient,
   model: string,
   apiKey: string,
 ): Promise<void> {
@@ -727,7 +734,7 @@ function mapSourceToAuthMethod(
  * Reference: FR-020, plan.md lines 148-151.
  */
 export async function detectAuthState(
-  client: any,
+  client: OpencodeClient,
   configDir?: string,
 ): Promise<AuthState> {
   // Query the SDK for connected providers.
@@ -800,7 +807,7 @@ export async function detectAuthState(
  * @returns An object with `modelLabel` and `providerLabel` strings.
  */
 export async function resolveActualModel(
-  client: any,
+  client: OpencodeClient,
   model?: ModelSelection,
 ): Promise<{ modelLabel: string; providerLabel: string }> {
   // Fallback label builder (matches existing logic in index.ts).
@@ -822,7 +829,14 @@ export async function resolveActualModel(
 
   try {
     const result = await client.provider.list();
-    const data = result.data ?? result;
+    // Tolerate either {data: {...}} (typed SDK shape) or a bare object —
+    // older SDK versions and some test mocks return the latter.
+    const data =
+      ((result as { data?: unknown }).data ?? (result as unknown)) as {
+        all?: unknown[];
+        default?: Record<string, string>;
+        connected?: string[];
+      };
     const allProviders: any[] = data.all ?? [];
     const defaultMap: Record<string, string> = data.default ?? {};
 
@@ -842,8 +856,11 @@ export async function resolveActualModel(
             break;
           }
         }
-      } else if (defaultMap[providerID]) {
-        modelID = defaultMap[providerID];
+      } else {
+        const fallback = defaultMap[providerID];
+        if (fallback) {
+          modelID = fallback;
+        }
       }
     }
 
@@ -905,7 +922,7 @@ export function renderAndWait<T>(
  * @internal
  */
 export async function handleApiKeyFlow(
-  client: any,
+  client: OpencodeClient,
 ): Promise<ModelSelection> {
   // Get the list of available providers for the selection menu.
   const result = await client.config.providers();
@@ -961,7 +978,7 @@ export async function handleApiKeyFlow(
  * Reference: FR-018, plan.md lines 176-178.
  */
 export async function handleOAuthFlow(
-  client: any,
+  client: OpencodeClient,
 ): Promise<ModelSelection> {
   // Step 1: Get available providers from the SDK.
   const result = await client.config.providers();
@@ -1050,7 +1067,7 @@ export async function handleOAuthFlow(
  * Reference: FR-024, FR-025, plan.md lines 180-195.
  */
 export async function handleFreeModelSelection(
-  _client: any,
+  _client: OpencodeClient,
   models?: FreeModelInfo[],
 ): Promise<ModelSelection> {
   // Use provided models (for testing) or fetch dynamically from the Zen catalog.
@@ -1090,7 +1107,7 @@ export async function handleFreeModelSelection(
  * @internal
  */
 async function runAuthPrompt(
-  client: any,
+  client: OpencodeClient,
   configDir?: string,
 ): Promise<ModelSelection | null> {
   // Step 1: Show the auth prompt and get the user's choice.
@@ -1149,7 +1166,7 @@ async function runAuthPrompt(
  * Reference: FR-018, FR-020, plan.md lines 140-196.
  */
 export async function handleFirstRun(
-  client: any,
+  client: OpencodeClient,
   configDir?: string,
 ): Promise<ModelSelection | null> {
   return runAuthPrompt(client, configDir);
@@ -1170,7 +1187,7 @@ export async function handleFirstRun(
  * Reference: FR-021, contracts/cli-interface.md lines 14-19.
  */
 export async function handleAuthLogin(
-  client: any,
+  client: OpencodeClient,
   configDir?: string,
 ): Promise<void> {
   const result = await runAuthPrompt(client, configDir);
@@ -1226,7 +1243,7 @@ function formatAuthMethod(authMethod: ConnectedProvider["authMethod"]): string {
  * Reference: FR-021, contracts/cli-interface.md lines 132-143.
  */
 export async function handleAuthList(
-  client: any,
+  client: OpencodeClient,
   configDir?: string,
   writeFn: (msg: string) => void = (msg) => process.stdout.write(msg),
 ): Promise<void> {
@@ -1300,13 +1317,24 @@ export async function handleAuthList(
  * Reference: FR-021, contracts/cli-interface.md lines 14-19, 141-143.
  */
 export async function handleAuthLogout(
-  client: any,
+  client: OpencodeClient,
   target?: string,
   writeFn: (msg: string) => void = (msg) => process.stdout.write(msg),
 ): Promise<void> {
+  // The OpenCode SDK's typed `client.auth.remove` only handles MCP auth
+  // (URL `/mcp/{name}/auth`). There is no SDK method for removing
+  // provider credentials at `/auth/{id}` — only `set`. We call the
+  // server endpoint via the underlying HTTP client to keep the
+  // existing behavior; cast is necessary because the typed surface
+  // does not expose this. See SDK gen/sdk.gen.d.ts.
+  const removeProviderAuth = (id: string): Promise<unknown> =>
+    (client.auth as unknown as {
+      remove: (opts: { path: { id: string } }) => Promise<unknown>;
+    }).remove({ path: { id } });
+
   if (target) {
     // Remove credentials for a specific provider.
-    await client.auth.remove({ path: { id: target } });
+    await removeProviderAuth(target);
     writeFn(`\n  \u2713 Removed credentials for ${target}.\n\n`);
   } else {
     // Remove all credentials: query providers, then remove each one.
@@ -1325,7 +1353,7 @@ export async function handleAuthLogout(
     }
 
     for (const provider of connectedProviders) {
-      await client.auth.remove({ path: { id: provider.id } });
+      await removeProviderAuth(provider.id);
     }
 
     writeFn(`\n  \u2713 Removed all credentials (${connectedProviders.length} provider${connectedProviders.length === 1 ? "" : "s"}).\n\n`);

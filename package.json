@@ -15,12 +15,14 @@
     "build": "tsc",
     "start": "tsc && node ./dist/index.js",
     "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "@github/copilot-sdk": "^0.1.29",
+    "@github/copilot-sdk": "^0.2.2",
     "@modelcontextprotocol/sdk": "^1.26.0",
-    "@opencode-ai/sdk": "^1.2.6",
+    "@opencode-ai/sdk": "^1.14.19",
     "better-sqlite3": "^12.8.0",
     "commander": "^14.0.3",
     "fast-glob": "^3.3.3",

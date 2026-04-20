@@ -93,7 +93,12 @@ async function detectBinaryByContent(absolutePath: string): Promise<boolean> {
     // shows up in results (the caller can handle read errors later).
     return false;
   } finally {
-    await fh?.close();
+    try {
+      await fh?.close();
+    } catch {
+      // Best-effort close; ignore failure to avoid masking the main return value
+      // or (in the catch branch above) the original read error.
+    }
   }
 }
 

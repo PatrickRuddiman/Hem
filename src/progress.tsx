@@ -17,7 +17,7 @@
  *            contracts/cli-interface.md lines 93-127, 148-189.
  */
 
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useRef } from "react";
 import { render as inkRender, Box, Text, useInput, useStdout } from "ink";
 import Spinner from "ink-spinner";
 import type { FreeModelInfo, ModelSelection, ProgressState, GroupStatus } from "./types.js";
@@ -80,6 +80,10 @@ const AUTH_OPTIONS: AuthOption[] = [
  */
 export function AuthPrompt({ onSelect }: AuthPromptProps): React.ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  // Read through a ref inside useInput so a fast ENTER right after an
+  // arrow-key press sees the new index, not the closure's stale snapshot.
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
 
   useInput((input, key) => {
     if (key.upArrow) {
@@ -89,7 +93,7 @@ export function AuthPrompt({ onSelect }: AuthPromptProps): React.ReactElement {
         prev < AUTH_OPTIONS.length - 1 ? prev + 1 : prev,
       );
     } else if (key.return) {
-      onSelect(AUTH_OPTIONS[selectedIndex]!.value);
+      onSelect(AUTH_OPTIONS[selectedIndexRef.current]!.value);
     }
   });
 
@@ -154,6 +158,8 @@ export function ApiKeyInput({
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [selectedProvider, setSelectedProvider] = useState("");
   const [keyBuffer, setKeyBuffer] = useState("");
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
 
   useInput((input, key) => {
     if (phase === "select-provider") {
@@ -164,7 +170,7 @@ export function ApiKeyInput({
           prev < providers.length - 1 ? prev + 1 : prev,
         );
       } else if (key.return && providers.length > 0) {
-        setSelectedProvider(providers[selectedIndex]!);
+        setSelectedProvider(providers[selectedIndexRef.current]!);
         setPhase("enter-key");
       }
     } else if (phase === "enter-key") {
@@ -262,6 +268,8 @@ export function OAuthProviderSelect({
   onSelect,
 }: OAuthProviderSelectProps): React.ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
 
   useInput((input, key) => {
     if (key.upArrow) {
@@ -271,7 +279,7 @@ export function OAuthProviderSelect({
         prev < providers.length - 1 ? prev + 1 : prev,
       );
     } else if (key.return && providers.length > 0) {
-      onSelect(providers[selectedIndex]!);
+      onSelect(providers[selectedIndexRef.current]!);
     }
   });
 
@@ -387,6 +395,8 @@ export function FreeModelPicker({
   onSelect,
 }: FreeModelPickerProps): React.ReactElement {
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
 
   useInput((input, key) => {
     if (key.upArrow) {
@@ -396,7 +406,7 @@ export function FreeModelPicker({
         prev < models.length - 1 ? prev + 1 : prev,
       );
     } else if (key.return && models.length > 0) {
-      onSelect(models[selectedIndex]!);
+      onSelect(models[selectedIndexRef.current]!);
     }
   });
 
@@ -496,6 +506,10 @@ export function ConfigPrompt({
   const [navState, setNavState] = useState({ selectedIndex: 0, viewportStart: 0 });
   const { selectedIndex, viewportStart } = navState;
   const { stdout } = useStdout();
+  // Mirror selectedIndex into a ref so the ENTER branch below reads the latest
+  // value even when fired between an arrow-key press and the next render.
+  const selectedIndexRef = useRef(selectedIndex);
+  selectedIndexRef.current = selectedIndex;
 
   // Fixed overhead: header(2) + footer(2) + up-indicator(1) + down-indicator(1) = 6
   const terminalRows = stdout?.rows ?? 24;
@@ -518,7 +532,7 @@ export function ConfigPrompt({
         return { selectedIndex: next, viewportStart: newViewport };
       });
     } else if (key.return && options.length > 0) {
-      onSelect(options[selectedIndex]!.value);
+      onSelect(options[selectedIndexRef.current]!.value);
     }
   });
 

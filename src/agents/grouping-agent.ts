@@ -175,7 +175,9 @@ export class GroupingAgent extends BaseAgent {
         const parsed = GroupingAgent.parseResponse(response);
         if (!parsed) {
           if (verbose) {
-            verbose(`[grouping-agent] Failed to parse JSON from response`);
+            verbose(
+              `[grouping-agent] Failed to parse JSON from response. First 500 chars: ${response.slice(0, 500)}`,
+            );
           }
           return null;
         }
@@ -296,7 +298,7 @@ export class GroupingAgent extends BaseAgent {
           if (!results) {
             if (verbose) {
               verbose(
-                `[grouping-agent] ${chunkLabel} failed to parse JSON`,
+                `[grouping-agent] ${chunkLabel} failed to parse JSON. First 500 chars: ${response.slice(0, 500)}`,
               );
             }
             return [];

@@ -101,15 +101,18 @@ export class SearchIndex {
       return false;
     }
 
-    // Remove stale FTS entry (if any) before reinserting
-    this.db.prepare("DELETE FROM doc_fts WHERE path = ?").run(path);
-    this.db.prepare("INSERT INTO doc_fts(path, content) VALUES (?, ?)").run(path, content);
-    this.db
-      .prepare(
-        "INSERT INTO doc_meta(path, content_hash, indexed_at) VALUES (?, ?, ?) " +
-          "ON CONFLICT(path) DO UPDATE SET content_hash = excluded.content_hash, indexed_at = excluded.indexed_at",
-      )
-      .run(path, hash, Date.now());
+    const deleteFts = this.db.prepare("DELETE FROM doc_fts WHERE path = ?");
+    const insertFts = this.db.prepare("INSERT INTO doc_fts(path, content) VALUES (?, ?)");
+    const upsertMeta = this.db.prepare(
+      "INSERT INTO doc_meta(path, content_hash, indexed_at) VALUES (?, ?, ?) " +
+        "ON CONFLICT(path) DO UPDATE SET content_hash = excluded.content_hash, indexed_at = excluded.indexed_at",
+    );
+
+    this.db.transaction(() => {
+      deleteFts.run(path);
+      insertFts.run(path, content);
+      upsertMeta.run(path, hash, Date.now());
+    })();
 
     return true;
   }
@@ -173,16 +176,16 @@ export class SearchIndex {
    * Any previously recorded source paths for `docPath` are removed first.
    */
   setSourceMappings(docPath: string, sourcePaths: string[]): void {
-    this.db.prepare("DELETE FROM source_doc_map WHERE doc_path = ?").run(docPath);
+    const deleteExisting = this.db.prepare("DELETE FROM source_doc_map WHERE doc_path = ?");
     const insert = this.db.prepare(
       "INSERT OR IGNORE INTO source_doc_map(source_path, doc_path) VALUES (?, ?)",
     );
-    const insertAll = this.db.transaction((paths: string[]) => {
+    this.db.transaction((paths: string[]) => {
+      deleteExisting.run(docPath);
       for (const sp of paths) {
         insert.run(sp, docPath);
       }
-    });
-    insertAll(sourcePaths);
+    })(sourcePaths);
   }
 
   /**

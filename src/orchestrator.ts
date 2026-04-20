@@ -1021,10 +1021,12 @@ export async function generateDocumentation(
       gate.resolve = res;
       gate.reject = rej;
     });
-    // Suppress unhandled-rejection warnings: gate promises may be rejected
-    // before the doc agent starts awaiting (due to concurrency limits).
-    // The await at the doc agent still re-throws the rejection.
-    promise.catch(() => {});
+    // Attach a no-op catch so Node doesn't warn about unhandled rejection
+    // when a gate rejects before its doc agent starts awaiting. The consumer
+    // still awaits this promise and re-throws, so errors aren't lost.
+    promise.catch((err) => {
+      verbose?.(`[gate:${group.id}] rejected: ${err instanceof Error ? err.message : String(err)}`);
+    });
     groupGates.set(group.id, gate);
     groupGatePromises.set(group.id, promise);
   }
