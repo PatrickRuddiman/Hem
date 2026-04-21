@@ -54,13 +54,34 @@ export const READ_ONLY_BASH = {
 } as const;
 
 /**
+ * Bash permission set for writing agents (hem-doc, hem-arch, hem-index,
+ * hem-xref). Inherits read-only inspection commands and additionally
+ * allows the minimum set of filesystem-setup commands agents need to
+ * create per-group subfolders and scaffold empty files without resorting
+ * to writing throwaway scripts (e.g. a Python `make_dir.py`).
+ *
+ * Writing agents with only READ_ONLY_BASH got stuck in a loop trying to
+ * mkdir their output directory via the Copilot shell tool, being denied,
+ * and then fabricating Python to work around it.
+ */
+export const WRITING_AGENT_BASH = {
+  ...READ_ONLY_BASH,
+  "mkdir *": "allow",
+  "rmdir *": "allow",
+  "touch *": "allow",
+  "echo *": "allow",
+  "mv *": "allow",
+  "cp *": "allow",
+} as const;
+
+/**
  * Extended bash permission set for organization workers. Inherits all
- * read-only commands from {@link READ_ONLY_BASH} and additionally allows
- * `rm` so workers can delete files when executing arbiter DELETE decisions
- * instead of writing empty content as a deletion proxy.
+ * writing-agent commands from {@link WRITING_AGENT_BASH} and additionally
+ * allows `rm` so workers can delete files when executing arbiter DELETE
+ * decisions instead of writing empty content as a deletion proxy.
  */
 export const ORG_AGENT_BASH = {
-  ...READ_ONLY_BASH,
+  ...WRITING_AGENT_BASH,
   "rm *": "allow",
 } as const;
 
@@ -253,10 +274,11 @@ export class OpenCodeProvider implements Provider {
         // when the user picked an opencode sub-provider model via `hem config`. Use it as-is.
         : modelID.includes("/") ? modelID : `${providerID}/${modelID}`;
 
-    // Writing agents get scoped access to the destination directory.
+    // Writing agents get scoped access to the destination directory plus
+    // the filesystem-setup commands they need to create group subfolders.
     const writingAgentPermission = {
       edit: "allow" as const,
-      bash: READ_ONLY_BASH,
+      bash: WRITING_AGENT_BASH,
       webfetch: "allow" as const,
       external_directory: "allow" as const,
     };

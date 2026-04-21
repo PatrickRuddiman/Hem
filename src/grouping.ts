@@ -149,16 +149,6 @@ export function commonDirectory(files: FileInfo[]): string {
 }
 
 /**
- * Extracts the file stem (name without the final extension).
- * For multi-part suffixes like `user.controller.ts`, the stem is `user`.
- */
-function fileStem(relativePath: string): string {
-  const base = relativePath.split("/").pop() ?? "";
-  const dotIndex = base.indexOf(".");
-  return dotIndex === -1 ? base : base.substring(0, dotIndex);
-}
-
-/**
  * Returns the "name" portion of the file without known layer suffixes
  * and without the actual file extension.
  * E.g. `user.controller.ts` → the layer suffix is `.controller` → stem `user`.

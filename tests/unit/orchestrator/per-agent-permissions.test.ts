@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createOrchestrator } from "../../../src/orchestrator.js";
-import { READ_ONLY_BASH, ORG_AGENT_BASH } from "../../../src/providers/opencode.js";
+import { READ_ONLY_BASH, ORG_AGENT_BASH, WRITING_AGENT_BASH } from "../../../src/providers/opencode.js";
 import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helpers.js";
 
 /*
@@ -9,13 +9,14 @@ import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helper
  * Verifies that:
  *   - createOrchestrator configures per-agent permission overrides
  *   - The global baseline remains deny-all (edit, bash, webfetch)
- *   - Each of the 6 agents has the correct permission profile:
- *     hem-explore: edit deny,  bash READ_ONLY_BASH,  webfetch allow
- *     hem-doc:     edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
- *     hem-arch:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
- *     hem-org:     edit allow, bash ORG_AGENT_BASH,  webfetch allow,  external_directory allow
- *     hem-xref:    edit allow, bash READ_ONLY_BASH,  webfetch allow,  external_directory allow
- *     hem-group:   edit deny,  bash READ_ONLY_BASH,  webfetch deny
+ *   - Each agent has the correct permission profile:
+ *     hem-explore: edit deny,  bash READ_ONLY_BASH,     webfetch allow
+ *     hem-doc:     edit allow, bash WRITING_AGENT_BASH, webfetch allow, external_directory allow
+ *     hem-arch:    edit allow, bash WRITING_AGENT_BASH, webfetch allow, external_directory allow
+ *     hem-index:   edit allow, bash WRITING_AGENT_BASH, webfetch allow, external_directory allow
+ *     hem-org:     edit allow, bash ORG_AGENT_BASH,     webfetch allow, external_directory allow
+ *     hem-xref:    edit allow, bash WRITING_AGENT_BASH, webfetch allow, external_directory allow
+ *     hem-group:   edit deny,  bash READ_ONLY_BASH,     webfetch deny
  *   - Exactly 6 agent profiles are configured
  *
  * Reference: plan.md lines 172-251.
@@ -136,12 +137,12 @@ describe("orchestrator", () => {
       expect(config.agent["hem-doc"].permission.edit).toBe("allow");
     });
 
-    it("hem-doc: bash is READ_ONLY_BASH", async () => {
+    it("hem-doc: bash is WRITING_AGENT_BASH", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hem-doc"].permission.bash).toEqual(READ_ONLY_BASH);
+      expect(config.agent["hem-doc"].permission.bash).toEqual(WRITING_AGENT_BASH);
     });
 
     it("hem-doc: webfetch is allow", async () => {
@@ -170,12 +171,12 @@ describe("orchestrator", () => {
       expect(config.agent["hem-arch"].permission.edit).toBe("allow");
     });
 
-    it("hem-arch: bash is READ_ONLY_BASH", async () => {
+    it("hem-arch: bash is WRITING_AGENT_BASH", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      expect(config.agent["hem-arch"].permission.bash).toEqual(READ_ONLY_BASH);
+      expect(config.agent["hem-arch"].permission.bash).toEqual(WRITING_AGENT_BASH);
     });
 
     it("hem-arch: webfetch is allow", async () => {
@@ -325,16 +326,24 @@ describe("orchestrator", () => {
       ]);
     });
 
-    it("all agents except hem-org have READ_ONLY_BASH for bash", async () => {
+    it("each agent class has the right bash profile", async () => {
       const factory = makeMockFactory();
       await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
-      for (const [name, agentConfig] of Object.entries(config.agent)) {
-        if (name === "hem-org") continue;
-        const bash = (agentConfig as { permission: { bash: unknown } }).permission.bash;
+      // Read-only agents: hem-explore (read-only analysis) + hem-group (grouping).
+      for (const name of ["hem-explore", "hem-group"]) {
+        const bash = (config.agent[name] as { permission: { bash: unknown } }).permission.bash;
         expect(bash, `${name} should have READ_ONLY_BASH`).toEqual(READ_ONLY_BASH);
       }
+      // Writing agents: hem-doc / hem-arch / hem-index / hem-xref get
+      // WRITING_AGENT_BASH so they can mkdir their per-group subfolder.
+      for (const name of ["hem-doc", "hem-arch", "hem-index", "hem-xref"]) {
+        const bash = (config.agent[name] as { permission: { bash: unknown } }).permission.bash;
+        expect(bash, `${name} should have WRITING_AGENT_BASH`).toEqual(WRITING_AGENT_BASH);
+      }
+      // hem-org gets its own superset.
+      expect(config.agent["hem-org"].permission.bash).toEqual(ORG_AGENT_BASH);
     });
 
     it("hem-org has ORG_AGENT_BASH for bash (READ_ONLY_BASH + rm)", async () => {

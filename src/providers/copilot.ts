@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import type { SessionEvent, SessionEventPayload } from "@github/copilot-sdk";
 import type { Provider, ProviderConfig, SseEvent } from "./types.js";
 
-// ── Read-only bash command allowlist ────────────────────────────────────
+// ── Bash command allowlists ─────────────────────────────────────────────
 
 /**
  * Base commands allowed in read-only bash mode.
@@ -33,6 +33,17 @@ import type { Provider, ProviderConfig, SseEvent } from "./types.js";
 const READ_ONLY_CMDS = new Set([
   "cat", "head", "tail", "grep", "find", "ls",
   "wc", "file", "tree", "du",
+]);
+
+/**
+ * Filesystem-setup commands writing agents are allowed to run. Mirrors
+ * WRITING_AGENT_BASH in OpenCodeProvider. These are needed so agents can
+ * create their per-group output subfolder without falling back to writing
+ * throwaway scripts.
+ */
+const WRITING_AGENT_CMDS = new Set([
+  ...READ_ONLY_CMDS,
+  "mkdir", "rmdir", "touch", "echo", "mv", "cp",
 ]);
 
 /**
@@ -53,6 +64,29 @@ function isReadOnlyCommand(cmd: string): boolean {
   }
   return false;
 }
+
+/**
+ * Check whether a shell command is allowed for writing agents. Includes
+ * the read-only set plus filesystem-setup commands (mkdir, touch, etc.).
+ */
+function isWritingAgentCommand(cmd: string): boolean {
+  if (isReadOnlyCommand(cmd)) return true;
+  const base = cmd.trim().split(/\s+/)[0] ?? "";
+  return WRITING_AGENT_CMDS.has(base);
+}
+
+/**
+ * Writing agents that are allowed to mkdir / touch / mv / cp for
+ * scaffolding their per-group output subfolder. Matches the OpenCode
+ * `writingAgentPermission` / `orgAgentPermission` list.
+ */
+const WRITING_AGENTS: ReadonlySet<string> = new Set([
+  "hem-doc",
+  "hem-arch",
+  "hem-index",
+  "hem-org",
+  "hem-xref",
+]);
 
 // ── Copilot SDK Interfaces ──────────────────────────────────────────────
 
@@ -162,6 +196,9 @@ function agentAllowsEdit(agentName: string): boolean {
 function agentAllowsShell(agentName: string, command: string): boolean {
   // hem-group uses READ_ONLY_BASH too (bash is explicitly read-only, not "deny")
   if (isReadOnlyCommand(command)) return true;
+  // Writing agents (hem-doc / hem-arch / hem-index / hem-org / hem-xref)
+  // also need mkdir/touch/mv/cp/echo/rmdir to scaffold their output folder.
+  if (WRITING_AGENTS.has(agentName) && isWritingAgentCommand(command)) return true;
   // hem-org additionally allows rm (mirrors ORG_AGENT_BASH)
   if (agentName === "hem-org" && command.trim().split(/\s+/)[0] === "rm") return true;
   return false;

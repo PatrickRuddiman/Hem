@@ -166,7 +166,10 @@ export class DocumentationAgent extends BaseAgent {
     );
 
     // 2. Where to write files
-    const groupSubfolder = `${context.destinationPath}/${group.id}`;
+    // Sub-agents (IDs like `parent:sub-3`) share the parent group's folder —
+    // otherwise every chunk of a large group creates its own sibling dir.
+    const parentGroupId = group.id.split(":")[0] ?? group.id;
+    const groupSubfolder = `${context.destinationPath}/${parentGroupId}`;
     parts.push(
       "## Destination directory",
       "",
@@ -185,6 +188,14 @@ export class DocumentationAgent extends BaseAgent {
       `- **File structure**: Design each document's heading hierarchy and sections.`,
       "",
       `Use \`.md\` extension for all files.`,
+      "",
+      `### How to create the subfolder`,
+      "",
+      `Run \`mkdir -p ${groupSubfolder}\` once at the start using the bash tool, then`,
+      `use the edit tool to write each \`.md\` file into that folder. Do NOT write a`,
+      `shell script, Python script, or any other helper file to create directories —`,
+      `the bash tool is allowed to run \`mkdir\` directly, and the edit tool handles`,
+      `everything else.`,
       "",
     );
 
