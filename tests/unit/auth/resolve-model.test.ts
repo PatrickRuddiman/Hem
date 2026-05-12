@@ -162,9 +162,23 @@ describe("auth — resolveActualModel", () => {
         },
       };
       const model: ModelSelection = { providerID: "anthropic", modelID: "claude-sonnet-4" };
-      const result = await resolveActualModel(client, model);
+
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let warnCalls: unknown[][] = [];
+      let result: { modelLabel: string; providerLabel: string };
+      try {
+        result = await resolveActualModel(client, model);
+      } finally {
+        warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+        warnSpy.mockRestore();
+      }
+
       expect(result.modelLabel).toBe("anthropic/claude-sonnet-4");
       expect(result.providerLabel).toBe("Anthropic");
+      const warnings = warnCalls
+        .map((c) => String(c[0]))
+        .filter((s) => s.includes("resolveActualModel") && s.includes("connection failed"));
+      expect(warnings.length).toBeGreaterThan(0);
     });
 
     it("should return fallback when provider.list() throws for default model", async () => {

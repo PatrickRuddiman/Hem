@@ -516,7 +516,12 @@ export async function listProviderModels(
     return Object.entries(provider.models as Record<string, { name?: string }>)
       .map(([id, meta]) => ({ id, name: meta?.name ?? id }))
       .sort((a, b) => a.name.localeCompare(b.name));
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[auth] listProviderModels("${providerID}") failed; returning empty list. ` +
+        `(${msg})`,
+    );
     return [];
   }
 }
@@ -927,7 +932,12 @@ export async function resolveActualModel(
       ?? `${providerID}/${modelID}`;
 
     return { modelLabel, providerLabel };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(
+      `[auth] resolveActualModel("${model.providerID}/${model.modelID}") failed; ` +
+        `returning fallback labels. (${msg})`,
+    );
     return fallback();
   }
 }

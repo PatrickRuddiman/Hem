@@ -78,9 +78,21 @@ describe("auth — listProviderModels", () => {
       },
     };
 
-    const result = await listProviderModels(client, "anthropic");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let warnCalls: unknown[][] = [];
+    let result: unknown;
+    try {
+      result = await listProviderModels(client, "anthropic");
+    } finally {
+      warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+      warnSpy.mockRestore();
+    }
 
     expect(result).toEqual([]);
+    const warnings = warnCalls
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes("listProviderModels") && s.includes("network error"));
+    expect(warnings.length).toBeGreaterThan(0);
   });
 
   it("uses modelID as name fallback when name is missing", async () => {
