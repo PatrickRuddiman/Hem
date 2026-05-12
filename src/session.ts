@@ -184,18 +184,6 @@ export interface SessionTracker {
 }
 
 /**
- * Format elapsed time as a compact human-readable string.
- * @internal
- */
-function formatElapsedCompact(ms: number): string {
-  const totalSeconds = Math.round(ms / 1000);
-  if (totalSeconds < 60) return `${totalSeconds}s`;
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes}m ${seconds}s`;
-}
-
-/**
  * Creates a centralized session tracker with subagent awareness.
  *
  * The tracker subscribes to SSE `session.created` events to detect child
@@ -362,8 +350,11 @@ export function createSessionTracker(
     for (const [sessionId, entry] of tracked) {
       // Check timeout first
       if (now >= entry.deadline) {
-        const elapsed = formatElapsedCompact(now - entry.startedAt);
         if (verbose) {
+          const totalSeconds = Math.round((now - entry.startedAt) / 1000);
+          const elapsed = totalSeconds < 60
+            ? `${totalSeconds}s`
+            : `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
           const childCount = entry.children.size;
           const childSuffix = childCount > 0 ? `, ${childCount} subagent(s)` : "";
           verbose(
@@ -382,8 +373,11 @@ export function createSessionTracker(
       // Parent is done when it's absent from status map AND all children are too
       const parentDone = statusMap[sessionId] === undefined;
       if (parentDone && allChildrenDone(entry, statusMap)) {
-        const elapsed = formatElapsedCompact(now - entry.startedAt);
         if (verbose) {
+          const totalSeconds = Math.round((now - entry.startedAt) / 1000);
+          const elapsed = totalSeconds < 60
+            ? `${totalSeconds}s`
+            : `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
           const childCount = entry.children.size;
           const childSuffix = childCount > 0 ? ` (${childCount} subagent(s) completed)` : "";
           verbose(
