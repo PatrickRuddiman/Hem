@@ -47,8 +47,11 @@ export { READ_ONLY_BASH, ORG_AGENT_BASH } from "./providers/index.js";
 /**
  * Total file count threshold above which multi-agent exploration is activated.
  * Below this threshold, the existing 1-agent-per-group behavior is used.
+ * Single source of truth lives in resources.ts; re-exported here for
+ * orchestrator-local callers and tests that reference it through this module.
  */
-export const LARGE_PROJECT_THRESHOLD = 200;
+import { LARGE_PROJECT_THRESHOLD } from "./resources.js";
+export { LARGE_PROJECT_THRESHOLD };
 
 /**
  * Hard ceiling on exploration sub-agents per group.
