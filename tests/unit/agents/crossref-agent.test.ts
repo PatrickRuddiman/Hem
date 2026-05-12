@@ -996,6 +996,43 @@ describe("CrossRefAgent", () => {
       expect(calls.some((c) => c.includes("Splitting"))).toBe(true);
       expect(calls.some((c) => c.includes("completed"))).toBe(true);
     });
+
+    // ── killSession lifecycle (characterization for C19 extraction) ────
+
+    it("kills every worker session AND the arbiter session via abort + delete", async () => {
+      const files = makeParallelFiles(2);
+      const params = makeParams({ allDocFiles: files });
+      const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
+      const provider = buildParallelProvider({ numWorkers });
+
+      await new CrossRefAgent(provider).runParallel(params);
+
+      const abortCalls = (provider.session.abort as ReturnType<typeof vi.fn>).mock.calls;
+      const deleteCalls = (provider.session.delete as ReturnType<typeof vi.fn>).mock.calls;
+
+      expect(abortCalls.length).toBe(numWorkers + 1);
+      expect(deleteCalls.length).toBe(numWorkers + 1);
+
+      const abortedIds = abortCalls.map((c) => (c[0] as { path: { id: string } }).path.id).sort();
+      const expected = ["session-arbiter", ...Array.from({ length: numWorkers }, (_, i) => `session-w${i + 1}`)].sort();
+      expect(abortedIds).toEqual(expected);
+    });
+
+    it("treats session.abort failures as non-fatal (continues to delete)", async () => {
+      const files = makeParallelFiles(2);
+      const params = makeParams({ allDocFiles: files });
+      const numWorkers = Math.min(XREF_MAX_WORKERS, files.length);
+      const provider = buildParallelProvider({ numWorkers });
+
+      (provider.session.abort as ReturnType<typeof vi.fn>).mockRejectedValue(
+        new Error("session already idle"),
+      );
+
+      await new CrossRefAgent(provider).runParallel(params);
+
+      const deleteCalls = (provider.session.delete as ReturnType<typeof vi.fn>).mock.calls;
+      expect(deleteCalls.length).toBe(numWorkers + 1);
+    });
   });
 
   // ── Exported constants ────────────────────────────────────────────────
