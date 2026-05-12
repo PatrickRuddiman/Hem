@@ -10,7 +10,64 @@
  *     preventing zombie child processes.
  */
 
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:net";
+
+// ── CLI presence check ──────────────────────────────────────────────
+
+/** Injectable lookup function for {@link requireCli}; defaults to `execFileSync`. */
+export type CliLookup = (cmd: string, args: readonly string[]) => unknown;
+
+const defaultLookup: CliLookup = (cmd, args) =>
+  execFileSync(cmd, args, { stdio: ["ignore", "pipe", "ignore"] });
+
+/** Platform-appropriate `which`/`where` binary name for CLI lookup. */
+function pathFinder(): string {
+  return process.platform === "win32" ? "where" : "which";
+}
+
+/**
+ * Probe whether a CLI is reachable on `PATH` without throwing.
+ *
+ * The opencode and copilot SDKs both `spawn(name)` without first checking
+ * that the binary is reachable, so a missing install surfaces as the
+ * cryptic `spawn <name> ENOENT`. Callers use this to gate UI behaviour
+ * (e.g. mark a provider as "not installed") before invoking the SDK.
+ *
+ * @param name   - Bare CLI name (no path components).
+ * @param lookup - Override for testing (defaults to `execFileSync`).
+ */
+export function isCliAvailable(
+  name: string,
+  lookup: CliLookup = defaultLookup,
+): boolean {
+  try {
+    lookup(pathFinder(), [name]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Like {@link isCliAvailable} but throws an actionable error when the CLI
+ * is missing. Use at the boundary where a CLI MUST be present (e.g. just
+ * before spawning it) to surface a clean message instead of `spawn ENOENT`.
+ *
+ * @param name   - Bare CLI name (no path components).
+ * @param hint   - Optional install instruction appended to the message.
+ * @param lookup - Override for testing (defaults to `execFileSync`).
+ * @throws Error with a descriptive message when the CLI is not found.
+ */
+export function requireCli(
+  name: string,
+  hint?: string,
+  lookup: CliLookup = defaultLookup,
+): void {
+  if (isCliAvailable(name, lookup)) return;
+  const suffix = hint ? `\n${hint}` : "";
+  throw new Error(`Required CLI "${name}" was not found on PATH.${suffix}`);
+}
 
 // ── Free port discovery ─────────────────────────────────────────────
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { createServer } from "node:net";
-import { findFreePort, trackServer, untrackServer, startWithRetry } from "../../src/server-utils.js";
+import { findFreePort, isCliAvailable, requireCli, trackServer, untrackServer, startWithRetry } from "../../src/server-utils.js";
 
 /*
  * Tests for src/server-utils.ts
@@ -311,5 +311,50 @@ describe("startWithRetry", () => {
 
     await expect(startWithRetry(factory, 1)).rejects.toThrow("EADDRINUSE");
     expect(factory).toHaveBeenCalledOnce();
+  });
+});
+
+// ── isCliAvailable ──────────────────────────────────────────────────────
+
+describe("isCliAvailable", () => {
+  it("returns true when the lookup succeeds", () => {
+    const lookup = vi.fn().mockReturnValue("/usr/bin/opencode\n");
+    expect(isCliAvailable("opencode", lookup)).toBe(true);
+    const expectedFinder = process.platform === "win32" ? "where" : "which";
+    expect(lookup).toHaveBeenCalledWith(expectedFinder, ["opencode"]);
+  });
+
+  it("returns false when the lookup throws", () => {
+    const lookup = vi.fn(() => {
+      throw new Error("not found");
+    });
+    expect(isCliAvailable("opencode", lookup)).toBe(false);
+  });
+});
+
+// ── requireCli ──────────────────────────────────────────────────────────
+
+describe("requireCli", () => {
+  it("returns silently when the lookup succeeds", () => {
+    const lookup = vi.fn().mockReturnValue("/usr/bin/opencode\n");
+    expect(() => requireCli("opencode", undefined, lookup)).not.toThrow();
+  });
+
+  it("throws an actionable error when the lookup fails", () => {
+    const lookup = vi.fn(() => {
+      throw new Error("Command failed: which opencode");
+    });
+    expect(() => requireCli("opencode", undefined, lookup)).toThrow(
+      /Required CLI "opencode" was not found on PATH\./,
+    );
+  });
+
+  it("appends the install hint to the error message when provided", () => {
+    const lookup = vi.fn(() => {
+      throw new Error("not found");
+    });
+    expect(() =>
+      requireCli("opencode", "Install with: npm i -g opencode-ai", lookup),
+    ).toThrow(/Install with: npm i -g opencode-ai/);
   });
 });

@@ -25,8 +25,11 @@ vi.mock("../../../src/providers/copilot.js", () => ({
 import { OpenCodeProvider } from "../../../src/providers/opencode.js";
 import { CopilotProvider } from "../../../src/providers/copilot.js";
 import {
+  BACKBONES,
   PROVIDER_REGISTRY,
+  backboneForProviderID,
   createProviderFromConfig,
+  getBackboneAvailability,
 } from "../../../src/providers/index.js";
 import type { ProviderConfig } from "../../../src/providers/types.js";
 
@@ -77,5 +80,42 @@ describe("providers/index — provider registry", () => {
 
   it("PROVIDER_REGISTRY includes both copilot aliases", () => {
     expect(Object.keys(PROVIDER_REGISTRY).sort()).toEqual(["copilot", "github-copilot"]);
+  });
+});
+
+describe("providers/index — backbone availability", () => {
+  it("BACKBONES exposes the opencode and copilot CLI names", () => {
+    expect(BACKBONES.opencode.cli).toBe("opencode");
+    expect(BACKBONES.copilot.cli).toBe("copilot");
+    expect(BACKBONES.opencode.installHint).toMatch(/opencode-ai/);
+    expect(BACKBONES.copilot.installHint).toMatch(/@github\/copilot/);
+  });
+
+  it("getBackboneAvailability reports both true when both CLIs are present", () => {
+    const check = vi.fn().mockReturnValue(true);
+    expect(getBackboneAvailability(check)).toEqual({ opencode: true, copilot: true });
+    expect(check).toHaveBeenCalledWith("opencode");
+    expect(check).toHaveBeenCalledWith("copilot");
+  });
+
+  it("getBackboneAvailability reports both false when no CLIs are present", () => {
+    const check = vi.fn().mockReturnValue(false);
+    expect(getBackboneAvailability(check)).toEqual({ opencode: false, copilot: false });
+  });
+
+  it("getBackboneAvailability tracks each backbone independently", () => {
+    const check = vi.fn((name: string) => name === "copilot");
+    expect(getBackboneAvailability(check)).toEqual({ opencode: false, copilot: true });
+  });
+
+  it("backboneForProviderID routes copilot aliases to the copilot backbone", () => {
+    expect(backboneForProviderID("github-copilot")).toBe("copilot");
+    expect(backboneForProviderID("copilot")).toBe("copilot");
+  });
+
+  it("backboneForProviderID routes everything else to the opencode backbone", () => {
+    expect(backboneForProviderID("anthropic")).toBe("opencode");
+    expect(backboneForProviderID("openai")).toBe("opencode");
+    expect(backboneForProviderID("opencode")).toBe("opencode");
   });
 });
