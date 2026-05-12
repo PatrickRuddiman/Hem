@@ -1278,13 +1278,6 @@ async function selectProviderAndModel(
   );
 }
 
-/** Print the confirmation message after saving config. @internal */
-function printConfigSaved(model: ModelSelection): void {
-  console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
-  console.log(`    Provider: ${model.providerID}`);
-  console.log(`    Model:    ${model.modelID}\n`);
-}
-
 /**
  * Handle the `config` subcommand.
  *
@@ -1318,7 +1311,7 @@ export async function handleConfig(
 
   try {
     // Detect auth state to find connected providers.
-    const authState = await deps.detectAuthState(client);
+    let authState = await deps.detectAuthState(client);
 
     // If no providers are connected, run auth first.
     if (authState.connectedProviders.length === 0) {
@@ -1330,24 +1323,14 @@ export async function handleConfig(
       }
 
       // Re-detect auth state after first-run flow.
-      const updatedAuthState = await deps.detectAuthState(client);
-      if (updatedAuthState.connectedProviders.length === 0) {
+      authState = await deps.detectAuthState(client);
+      if (authState.connectedProviders.length === 0) {
         process.stderr.write(
           "No providers connected. Run `npx @pruddiman/hem auth login` to set up authentication.\n",
         );
         process.exitCode = 2;
         return null;
       }
-
-      // Present config prompt with updated providers.
-      const updatedModel = await selectProviderAndModel(
-        deps,
-        client,
-        updatedAuthState.connectedProviders,
-      );
-      await deps.saveProjectConfig({ model: updatedModel });
-      printConfigSaved(updatedModel);
-      return cliOptions;
     }
 
     // Present config prompt with connected providers.
@@ -1357,7 +1340,9 @@ export async function handleConfig(
       authState.connectedProviders,
     );
     await deps.saveProjectConfig({ model });
-    printConfigSaved(model);
+    console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
+    console.log(`    Provider: ${model.providerID}`);
+    console.log(`    Model:    ${model.modelID}\n`);
     return cliOptions;
   } finally {
     server.close();
