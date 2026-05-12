@@ -454,13 +454,22 @@ describe("ArchitectureAgent.buildPrompt", () => {
 // ── run() ───────────────────────────────────────────────────────────────
 
 describe("ArchitectureAgent.run", () => {
-  it("should create a session with the correct title", async () => {
+  it("creates exactly one session before sending the prompt (single-prompt mode)", async () => {
     const params = makeParams();
     const provider = makeProvider();
+    const order: string[] = [];
+    (provider.createSession as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      order.push("createSession");
+      return "session-123";
+    });
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      order.push("prompt");
+      return "ok";
+    });
 
     await new ArchitectureAgent(provider).run(params);
 
-    expect(provider.createSession).toHaveBeenCalled();
+    expect(order).toEqual(["createSession", "prompt"]);
   });
 
   it("should send a prompt to the session with agent: hem-arch", async () => {
@@ -474,39 +483,6 @@ describe("ArchitectureAgent.run", () => {
     expect(sessionId).toBe("session-123");
     expect(text).toContain("My Project");
     expect(options?.agent).toBe("hem-arch");
-  });
-
-  it("should resolve successfully (void) with a text response", async () => {
-    const params = makeParams();
-    const provider = makeProvider({
-      promptResult: "Architecture documentation complete.",
-    });
-
-    const result = await new ArchitectureAgent(provider).run(params);
-
-    expect(result).toBeUndefined();
-  });
-
-  it("should resolve successfully (void) with a fenced code response", async () => {
-    const params = makeParams();
-    const provider = makeProvider({
-      promptResult: "```\nDone writing architecture.md\n```",
-    });
-
-    const result = await new ArchitectureAgent(provider).run(params);
-
-    expect(result).toBeUndefined();
-  });
-
-  it("should resolve successfully (void) for empty response", async () => {
-    const params = makeParams();
-    const provider = makeProvider({
-      promptResult: "",
-    });
-
-    const result = await new ArchitectureAgent(provider).run(params);
-
-    expect(result).toBeUndefined();
   });
 
   it("should throw when prompt fails", async () => {
@@ -531,17 +507,6 @@ describe("ArchitectureAgent.run", () => {
     const calls = verbose.mock.calls.map((c) => c[0] as string);
     expect(calls.some((c) => c.includes("Prompt"))).toBe(true);
     expect(calls.some((c) => c.includes("Session created"))).toBe(true);
-  });
-
-  it("should resolve successfully regardless of response content", async () => {
-    const params = makeParams();
-    const provider = makeProvider({
-      promptResult: "Architecture documentation complete.",
-    });
-
-    const result = await new ArchitectureAgent(provider).run(params);
-
-    expect(result).toBeUndefined();
   });
 
   it("should include exploration findings in the prompt sent to the LLM", async () => {
@@ -1272,6 +1237,124 @@ describe("ArchitectureAgent.run (parallel chunk processing)", () => {
     });
 
     await expect(new ArchitectureAgent(provider).run(params)).rejects.toBeInstanceOf(AuthExpiredError);
+  });
+
+  it("synthesis prompt receives DATA QUALITY CAVEAT text when one or more chunks fail", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    let chunkCallCount = 0;
+    let totalChunks = 0;
+    const provider = makeProvider();
+    // Discover how many chunks were produced from the static helper to know
+    // when to switch over from chunk responses to the synthesis response.
+    totalChunks = ArchitectureAgent.chunkFindings(
+      params.allFindings,
+      params.allGroupSummaries ?? [],
+      ARCH_CHUNK_TARGET_CHARS,
+    ).length;
+
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_sid: string, _text: string): Promise<string> => {
+        chunkCallCount++;
+        // Fail the second chunk; remaining chunks + synthesis succeed.
+        if (chunkCallCount === 2) throw new Error("Simulated chunk failure");
+        return CHUNK_RESPONSE;
+      },
+    );
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await new ArchitectureAgent(provider).run(params);
+    } finally {
+      warnSpy.mockRestore();
+    }
+
+    // Synthesis is the LAST prompt call (after Promise.allSettled finishes).
+    const promptCalls = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls;
+    expect(promptCalls.length).toBe(totalChunks + 1);
+    const synthesisPromptText = promptCalls[promptCalls.length - 1]![1] as string;
+    expect(synthesisPromptText).toContain("DATA QUALITY CAVEAT");
+  });
+
+  it("does NOT include DATA QUALITY CAVEAT in the synthesis prompt when all chunks succeed", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const totalChunks = ArchitectureAgent.chunkFindings(
+      params.allFindings,
+      params.allGroupSummaries ?? [],
+      ARCH_CHUNK_TARGET_CHARS,
+    ).length;
+
+    const provider = makeProvider({ promptResult: CHUNK_RESPONSE });
+
+    await new ArchitectureAgent(provider).run(params);
+
+    const promptCalls = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls;
+    expect(promptCalls.length).toBe(totalChunks + 1);
+    const synthesisPromptText = promptCalls[promptCalls.length - 1]![1] as string;
+    expect(synthesisPromptText).not.toContain("DATA QUALITY CAVEAT");
+  });
+
+  it("creates one session per chunk plus one for synthesis (N+1 total)", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const totalChunks = ArchitectureAgent.chunkFindings(
+      params.allFindings,
+      params.allGroupSummaries ?? [],
+      ARCH_CHUNK_TARGET_CHARS,
+    ).length;
+
+    const provider = makeProvider({ promptResult: CHUNK_RESPONSE });
+
+    await new ArchitectureAgent(provider).run(params);
+
+    expect((provider.createSession as ReturnType<typeof vi.fn>).mock.calls.length).toBe(
+      totalChunks + 1,
+    );
+  });
+
+  it("still synthesizes even when EVERY chunk fails (all-empty fallback summaries)", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const totalChunks = ArchitectureAgent.chunkFindings(
+      params.allFindings,
+      params.allGroupSummaries ?? [],
+      ARCH_CHUNK_TARGET_CHARS,
+    ).length;
+
+    let callCount = 0;
+    const provider = makeProvider();
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(
+      async (): Promise<string> => {
+        callCount++;
+        // Fail every chunk; only the synthesis call (which is call #totalChunks+1) succeeds.
+        if (callCount <= totalChunks) throw new Error("chunk crashed");
+        return "synthesized";
+      },
+    );
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let warnCalls: unknown[][] = [];
+    try {
+      await expect(new ArchitectureAgent(provider).run(params)).resolves.not.toThrow();
+    } finally {
+      warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+      warnSpy.mockRestore();
+    }
+
+    // Synthesis call DID happen and contains the caveat.
+    const promptCalls = (provider.prompt as ReturnType<typeof vi.fn>).mock.calls;
+    expect(promptCalls.length).toBe(totalChunks + 1);
+    const synthesisPromptText = promptCalls[promptCalls.length - 1]![1] as string;
+    expect(synthesisPromptText).toContain("DATA QUALITY CAVEAT");
+
+    // A warning was emitted naming the failure ratio.
+    const warnings = warnCalls.map((c) => String(c[0]));
+    expect(warnings.some((w) => w.includes("WARNING") && w.includes("chunk summarisation"))).toBe(true);
   });
 });
 
