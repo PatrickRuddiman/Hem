@@ -243,8 +243,7 @@ export class CopilotProvider implements Provider {
   private _factory: CreateCopilotClientFn;
   private _sessions: Map<string, CopilotSessionLike> = new Map();
   private _sessionMeta: Map<string, { agentContext: AgentContext }> = new Map();
-  private _modelValue: string | undefined;
-  private _modelDetected = false;
+
 
   // ── Central SSE event emitter ──────────────────────────────────────
   private _eventHandlers: Set<(event: SseEvent) => void> = new Set();
@@ -376,8 +375,17 @@ export class CopilotProvider implements Provider {
   // ── Identity ───────────────────────────────────────────────────────
 
   get name(): string { return "copilot"; }
+  /**
+   * The full model identifier in `github-copilot/{modelID}` form, derived
+   * directly from the provider configuration. Returns `undefined` when the
+   * user selected `"default"` because in that case the actual model is
+   * chosen by the GitHub Copilot service at request time and is not
+   * statically known here.
+   */
   get model(): string | undefined {
-    return this._modelValue ? `github-copilot/${this._modelValue}` : undefined;
+    const modelID = this._config.model.modelID;
+    if (modelID === "default") return undefined;
+    return `github-copilot/${modelID}`;
   }
   get config(): ProviderConfig { return this._config; }
 
@@ -601,20 +609,6 @@ export class CopilotProvider implements Provider {
     const sid = copilotSession.sessionId;
     this._sessions.set(sid, copilotSession);
     this._sessionMeta.set(sid, { agentContext });
-
-    // Detect the actual default model from the first session (best-effort).
-    if (!this._modelDetected) {
-      this._modelDetected = true;
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const result = await (copilotSession as any).rpc?.model.getCurrent();
-        if (result?.modelId) {
-          this._modelValue = result.modelId;
-        }
-      } catch {
-        // Best-effort — not fatal if model detection fails.
-      }
-    }
 
     // Emit session lifecycle events into the central SSE stream so agents
     // that monitor the event stream (via event.subscribe()) can track completion.

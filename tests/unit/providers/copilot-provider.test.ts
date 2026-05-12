@@ -232,12 +232,12 @@ describe("CopilotProvider", () => {
   });
 
   describe("model format", () => {
-    it("returns undefined for model before any session is created", async () => {
+    it("returns github-copilot/{modelID} derived from config (no probing)", async () => {
       process.env.COPILOT_GITHUB_TOKEN = "ghp_test_token";
       const factory = makeMockFactory();
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
-      expect(provider.model).toBeUndefined();
+      expect(provider.model).toBe("github-copilot/gpt-4o");
     });
   });
 

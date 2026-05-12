@@ -507,14 +507,8 @@ describe("CopilotProvider integration", () => {
   });
 
   describe("model format", () => {
-    it("returns github-copilot/{modelId} format after model is detected", async () => {
+    it("returns github-copilot/{modelId} format derived from configured model", async () => {
       const mockSession = makeMockCopilotSession({ sessionId: "model-session-1" });
-      // Simulate rpc.model.getCurrent() returning a modelId
-      (mockSession as any).rpc = {
-        model: {
-          getCurrent: vi.fn().mockResolvedValue({ modelId: "gpt-4o-detected" }),
-        },
-      };
       const mockClient = makeMockCopilotClient({ sessions: [mockSession] });
       const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
         client: mockClient,
@@ -523,28 +517,25 @@ describe("CopilotProvider integration", () => {
 
       const provider = new CopilotProvider(makeConfig(), factory);
       await provider.initialize();
-      await provider.createSession();
 
-      // Allow model detection microtask to complete
-      await new Promise<void>((r) => setImmediate(r));
-
-      expect(provider.model).toBe("github-copilot/gpt-4o-detected");
+      // No probing — the configured model is the source of truth.
+      expect(provider.model).toBe("github-copilot/gpt-4o");
 
       await provider.cleanup();
     });
 
-    it("returns undefined model when rpc is not available", async () => {
+    it("returns undefined when modelID is 'default' (server-chosen)", async () => {
       const mockClient = makeMockCopilotClient();
       const factory: CreateCopilotClientFn = vi.fn().mockResolvedValue({
         client: mockClient,
         stop: vi.fn().mockResolvedValue(undefined),
       }) as unknown as CreateCopilotClientFn;
 
-      const provider = new CopilotProvider(makeConfig(), factory);
+      const provider = new CopilotProvider(
+        makeConfig({ model: { providerID: "github-copilot", modelID: "default" } }),
+        factory,
+      );
       await provider.initialize();
-      await provider.createSession();
-
-      await new Promise<void>((r) => setImmediate(r));
 
       expect(provider.model).toBeUndefined();
 
