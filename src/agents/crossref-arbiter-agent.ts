@@ -12,26 +12,20 @@
  *   2. `wrapUp()` — called after all workers complete.  Sends a final
  *                    prompt so the arbiter can issue any remaining
  *                    DECISION messages.  Non-fatal on failure.
+ *
+ * Lifecycle methods are inherited from {@link BaseArbiter}; this class
+ * supplies only the configuration values and the prompt body.
  */
 
-import type { Provider } from "../providers/types.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
-import { BaseAgent } from "./base-agent.js";
-import type { WorkerAssignment } from "./organization-agent.js";
+import {
+  BaseArbiter,
+  type BaseArbiterPromptParams,
+} from "./base-arbiter.js";
 
 // ── Types ───────────────────────────────────────────────────────────────
 
 /** Parameters for the cross-ref arbiter prompt. */
-export interface CrossRefArbiterPromptParams {
-  /** Project name. */
-  projectName: string;
-  /** Absolute path to the destination directory. */
-  destinationPath: string;
-  /** ALL documentation files (for full awareness). */
-  allDocFiles: string[];
-  /** Worker assignments mapping each worker label to its owned files. */
-  workerAssignments: WorkerAssignment[];
-}
+export type CrossRefArbiterPromptParams = BaseArbiterPromptParams;
 
 // ── Agent ───────────────────────────────────────────────────────────────
 
@@ -41,99 +35,13 @@ export interface CrossRefArbiterPromptParams {
  *
  * Does NOT edit files — directs workers to make all changes.
  */
-export class CrossRefArbiterAgent extends BaseAgent {
-  constructor(provider: Provider) {
-    super(provider);
-  }
+export class CrossRefArbiterAgent extends BaseArbiter<CrossRefArbiterPromptParams> {
+  protected readonly tag = "xref-arbiter";
+  protected readonly sessionTitle = "Hem: xref-arbiter";
+  protected readonly agentField = "hem-xref";
 
-  /**
-   * Create the arbiter session and send the initial prompt.
-   *
-   * The initial prompt is sent via `promptAsync` (fire-and-forget) because
-   * the arbiter sits idle until it receives broadcasts from workers.
-   *
-   * @returns The session ID so the caller can register it in the SSE
-   *          relay map and later call `wrapUp()`.
-   * @throws {AuthExpiredError} If session creation or the initial prompt
-   *         fails due to authentication expiry.
-   */
-  async run(
-    params: CrossRefArbiterPromptParams,
-    verbose?: (msg: string) => void,
-  ): Promise<{ sessionId: string }> {
-    const tag = "xref-arbiter";
-
-    // 1. Build prompt
-    const prompt = CrossRefArbiterAgent.buildPrompt(params);
-    if (verbose) {
-      verbose(`[${tag}] prompt ${prompt.length.toLocaleString()} chars`);
-    }
-
-    // 2. Create session
-    const sessionId = await this.createSession("Hem: xref-arbiter");
-    if (verbose) {
-      verbose(`[${tag}] session ${sessionId}`);
-    }
-
-    // 3. Fire the initial prompt (fire-and-forget — arbiter waits for broadcasts)
-    try {
-      await this.provider.session.promptAsync({
-        path: { id: sessionId },
-        body: {
-          parts: [{ type: "text" as const, text: prompt }],
-          agent: "hem-xref",
-        },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
-
-    if (verbose) {
-      verbose(`[${tag}] initial prompt sent (listening for broadcasts)`);
-    }
-
-    return { sessionId };
-  }
-
-  /**
-   * Send the wrap-up prompt after all workers have completed.
-   *
-   * Asks the arbiter to issue any remaining DECISION messages and then
-   * output its final `{ "status": "complete" }` response.
-   *
-   * This is intentionally **non-fatal** — if the arbiter fails, workers
-   * have already made their edits and the pipeline can continue.
-   */
-  async wrapUp(
-    sessionId: string,
-    verbose?: (msg: string) => void,
-  ): Promise<void> {
-    const tag = "xref-arbiter";
-
-    if (verbose) {
-      verbose(`[${tag}] all workers done, sending wrap-up prompt`);
-    }
-
-    try {
-      const wrapUpResponse = await this.provider.prompt(
-        sessionId,
-        "All workers have completed their tasks. If you have any remaining " +
-          "DECISION messages to issue, broadcast them now. Otherwise, output your " +
-          'final `{ "status": "complete" }` response.',
-        { agent: "hem-xref" },
-      );
-      if (verbose) {
-        verbose(`[${tag}] wrap-up response (${(wrapUpResponse ?? "").length} chars)`);
-      }
-    } catch (err: unknown) {
-      // Arbiter failure is not fatal — workers already made their edits
-      if (verbose) {
-        verbose(`[${tag}] ⚠ wrap-up failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
+  protected makePrompt(params: CrossRefArbiterPromptParams): string {
+    return CrossRefArbiterAgent.buildPrompt(params);
   }
 
   /**
