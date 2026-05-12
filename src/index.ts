@@ -121,8 +121,12 @@ const { version } = require("../package.json") as { version: string };
 // ── Dependencies (overridable for testing) ─────────────────────────────
 
 /**
- * Dependencies injected into `handleGenerate` and `handleAuth` for testability.
+ * Full dependency bag injected into `handleGenerate` for testability.
  * Production code uses the real implementations; tests can substitute mocks.
+ *
+ * `handleAuth` and `handleConfig` accept narrower subtypes
+ * ({@link AuthDeps}, {@link ConfigDeps}) so test mocks can omit fields
+ * unrelated to the path under test.
  */
 export interface Dependencies {
   createOpencode: typeof createOpencode;
@@ -161,6 +165,37 @@ export interface Dependencies {
   writeChangelogEntry: typeof writeChangelogEntry;
   scopeToChangedFiles: typeof scopeToChangedFiles;
 }
+
+/**
+ * Subset of {@link Dependencies} actually needed by `handleAuth`.
+ * Narrower types document what each entry-point actually depends on
+ * and let test mocks omit unrelated fields without TypeScript errors.
+ */
+export type AuthDeps = Pick<
+  Dependencies,
+  | "startWithRetry"
+  | "findFreePort"
+  | "createOpencode"
+  | "handleAuthLogin"
+  | "handleAuthList"
+  | "handleAuthLogout"
+>;
+
+/** Subset of {@link Dependencies} actually needed by `handleConfig`. */
+export type ConfigDeps = Pick<
+  Dependencies,
+  | "startWithRetry"
+  | "findFreePort"
+  | "createOpencode"
+  | "detectAuthState"
+  | "handleFirstRun"
+  | "saveProjectConfig"
+  | "renderAndWait"
+  | "listProviderModels"
+>;
+
+/** Subset of {@link Dependencies} needed by the internal selectProviderAndModel. */
+type SelectProviderDeps = Pick<Dependencies, "renderAndWait" | "listProviderModels">;
 
 /** Default (production) dependency bag. */
 export const defaultDeps: Dependencies = {
@@ -1157,7 +1192,7 @@ export async function handleGenerate(
 export async function handleAuth(
   action: string | undefined,
   target: string | undefined,
-  deps: Dependencies = defaultDeps,
+  deps: AuthDeps = defaultDeps,
 ): Promise<CLIOptions | null> {
   const validActions = ["login", "list", "logout"];
   if (action && !validActions.includes(action)) {
@@ -1219,7 +1254,7 @@ export async function handleAuth(
  * @internal
  */
 async function selectProviderAndModel(
-  deps: Dependencies,
+  deps: SelectProviderDeps,
   client: OpencodeClient,
   providers: AuthState["connectedProviders"],
 ): Promise<ModelSelection> {
@@ -1285,7 +1320,7 @@ async function selectProviderAndModel(
  * the configuration to `{cwd}/.hem/config.json`.
  */
 export async function handleConfig(
-  deps: Dependencies = defaultDeps,
+  deps: ConfigDeps = defaultDeps,
 ): Promise<CLIOptions | null> {
   const cliOptions: CLIOptions = {
     source: "./src",
