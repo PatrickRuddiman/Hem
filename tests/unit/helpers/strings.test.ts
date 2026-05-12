@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toKebabCase, toSlug, dirToHeading, fileToTitle } from "../../../src/helpers/strings.js";
+import { toKebabCase, dirToHeading, fileToTitle } from "../../../src/helpers/strings.js";
 
 describe("helpers/strings", () => {
   describe("toKebabCase", () => {
@@ -65,36 +65,6 @@ describe("helpers/strings", () => {
 
     it("should handle names with numbers", () => {
       expect(toKebabCase("Redis 6 Cluster")).toBe("redis-6-cluster");
-    });
-  });
-
-  describe("toSlug", () => {
-    it("converts 'Related Files' to 'related-files'", () => {
-      expect(toSlug("Related Files")).toBe("related-files");
-    });
-
-    it("converts 'Hello World' to 'hello-world'", () => {
-      expect(toSlug("Hello World")).toBe("hello-world");
-    });
-
-    it("handles special characters", () => {
-      expect(toSlug("Hello (World)!")).toBe("hello-world");
-    });
-
-    it("handles empty string", () => {
-      expect(toSlug("")).toBe("");
-    });
-
-    it("handles multiple spaces as single hyphens", () => {
-      expect(toSlug("hello   world")).toBe("hello-world");
-    });
-
-    it("collapses multiple hyphens", () => {
-      expect(toSlug("hello---world")).toBe("hello-world");
-    });
-
-    it("strips leading and trailing hyphens", () => {
-      expect(toSlug("-hello-world-")).toBe("hello-world");
     });
   });
 

@@ -24,21 +24,6 @@ export function toKebabCase(input: string): string {
 }
 
 /**
- * Converts a heading string to a URL-friendly slug.
- *
- * @param heading - The heading text.
- * @returns A kebab-case slug (e.g., "Related Files" → "related-files").
- */
-export function toSlug(heading: string): string {
-  return heading
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, "")
-    .replace(/\s+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "");
-}
-
-/**
  * Converts a directory name to a section heading.
  *
  * Converts kebab-case directory names to Title Case:
