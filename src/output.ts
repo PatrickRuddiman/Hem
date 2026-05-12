@@ -66,7 +66,6 @@ export async function scanDocFiles(
       dot: false,
     });
 
-    // Sort for deterministic output
     return files.sort();
   } catch {
     return [];
@@ -93,11 +92,9 @@ export function generateTableOfContents(
 ): string {
   const lines: string[] = [];
 
-  // H1 title
   lines.push(`# ${projectName} Documentation`);
   lines.push("");
 
-  // Intro paragraph
   const pageCount = docFiles.filter(
     (f) => f !== "index.md",
   ).length;
@@ -106,7 +103,6 @@ export function generateTableOfContents(
   );
   lines.push("");
 
-  // Append the navigable link list
   lines.push(generateTocLinkList(projectName, docFiles));
 
   return lines.join("\n");
@@ -134,7 +130,6 @@ export function generateTocLinkList(
 ): string {
   const lines: string[] = [];
 
-  // Navigation links
   const hasArch = docFiles.includes("architecture.md");
   if (hasArch) {
     lines.push("## Quick navigation");
@@ -145,7 +140,7 @@ export function generateTocLinkList(
     lines.push("");
   }
 
-  // Bucket files by top-level directory (or "" for root-level files)
+  // Bucket files by top-level directory; "" represents root-level files.
   const buckets = new Map<string, string[]>();
   const reserved = new Set(["index.md", "architecture.md"]);
 
@@ -161,18 +156,16 @@ export function generateTocLinkList(
     buckets.get(bucket)!.push(file);
   }
 
-  // Sort each bucket's files
   for (const files of buckets.values()) {
     files.sort();
   }
 
-  // Render subdirectories alphabetically, then top-level files last.
+  // Subdirectories rendered alphabetically; top-level "Overview" goes last.
   const topLevel = buckets.get("") ?? [];
   const otherDirs = [...buckets.keys()]
     .filter((k) => k !== "")
     .sort();
 
-  // Subdirectory sections (alphabetical)
   for (const dir of otherDirs) {
     const files = buckets.get(dir)!;
     lines.push(`## ${dirToHeading(dir)}`);
@@ -184,7 +177,6 @@ export function generateTocLinkList(
     lines.push("");
   }
 
-  // Top-level files
   if (topLevel.length > 0) {
     lines.push("## Overview");
     lines.push("");
@@ -280,15 +272,15 @@ export async function removeEmptyDirs(
       return;
     }
 
-    // Recurse into subdirectories first (bottom-up)
+    // Recurse into subdirectories first so we can remove this dir from
+    // the bottom up after its children have been pruned.
     for (const entry of entries) {
       if (entry.isDirectory()) {
         await walk(join(dir, entry.name));
       }
     }
 
-    // After recursing, try to remove this dir if it's now empty
-    // (but never the root destination itself)
+    // Never remove the root destination itself.
     if (dir !== root) {
       try {
         await rmdir(dir); // throws ENOTEMPTY if not empty

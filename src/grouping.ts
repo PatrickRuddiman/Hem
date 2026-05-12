@@ -158,14 +158,11 @@ function scoreMatch(
   key: string,
 ): number {
   if (key.length === 0) return 0;
-  // 3: directory segment
   for (let i = 0; i < segments.length - 1; i++) {
     if (segments[i] === key) return 3 + key.length / 100;
   }
-  // 2: word-boundary in stem
   const tokens = splitWordBoundaries(fileStem);
   if (tokens.includes(key)) return 2 + key.length / 100;
-  // 1: substring with hyphen/underscore boundary
   const paddedStem = "-" + fileStem + "-";
   const paddedKey = "-" + key + "-";
   if (paddedStem.includes(paddedKey)) return 1 + key.length / 100;
@@ -311,7 +308,6 @@ export function commonDirectory(files: FileInfo[]): string {
  */
 function fileNameWithoutExtension(relativePath: string): string {
   const base = relativePath.split("/").pop() ?? "";
-  // Remove the last extension (.ts, .js, etc.)
   const lastDot = base.lastIndexOf(".");
   return lastDot === -1 ? base : base.substring(0, lastDot);
 }
