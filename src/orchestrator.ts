@@ -560,11 +560,19 @@ export async function runExploration(
           });
 
           try {
-            const findings = await explorationAgent.run(
-              group,
-              sourceRoot,
-              allGroups,
-              verbose,
+            const findings = await runWithRetry(
+              () => explorationAgent.run(group, sourceRoot, allGroups, verbose),
+              {
+                label: "Exploration",
+                targetId: group.id,
+                verbose,
+                onRetry: () => {
+                  explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
+                  onProgress({
+                    explorationStatuses: [...explorationStatuses],
+                  });
+                },
+              },
             );
 
             explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
@@ -575,64 +583,22 @@ export async function runExploration(
             onGroupComplete?.(group.id, findings);
 
             return findings;
-          } catch (firstError: unknown) {
-            if (firstError instanceof AuthExpiredError) {
-              throw firstError;
-            }
+          } catch (err: unknown) {
+            if (err instanceof AuthExpiredError) throw err;
 
-            const firstMessage =
-              firstError instanceof Error ? firstError.message : String(firstError);
+            const errorMessage =
+              err instanceof Error ? err.message : String(err);
 
-            if (verbose) {
-              verbose(`[orchestrator] Exploration failed for "${group.id}": ${firstMessage}`);
-              verbose(`[orchestrator] Retrying exploration for "${group.id}" (attempt 2)...`);
-            }
-
-            // First attempt failed — retry once
-            explorationStatuses[i] = { ...explorationStatuses[i]!, status: "generating" };
+            explorationStatuses[i] = {
+              ...explorationStatuses[i]!,
+              status: "failed",
+              error: errorMessage,
+            };
             onProgress({
               explorationStatuses: [...explorationStatuses],
             });
 
-            try {
-              const findings = await explorationAgent.run(
-                group,
-                sourceRoot,
-                allGroups,
-                verbose,
-              );
-
-              explorationStatuses[i] = { ...explorationStatuses[i]!, status: "completed" };
-              onProgress({
-                explorationStatuses: [...explorationStatuses],
-              });
-
-              onGroupComplete?.(group.id, findings);
-
-              return findings;
-            } catch (retryError: unknown) {
-              if (retryError instanceof AuthExpiredError) {
-                throw retryError;
-              }
-
-              const retryMessage =
-                retryError instanceof Error ? retryError.message : String(retryError);
-
-              if (verbose) {
-                verbose(`[orchestrator] Exploration retry failed for "${group.id}": ${retryMessage}`);
-              }
-
-              explorationStatuses[i] = {
-                ...explorationStatuses[i]!,
-                status: "failed",
-                error: retryMessage,
-              };
-              onProgress({
-                explorationStatuses: [...explorationStatuses],
-              });
-
-              throw retryError;
-            }
+            throw err;
           }
         }),
       ),
@@ -725,33 +691,15 @@ export async function runExploration(
          * Run a single sub-agent with retry logic.
          * Returns the findings on success, or throws on double failure.
          */
-        const runSubAgent = async (subGroup: FileGroup): Promise<ExplorationFindings> => {
-          try {
-            return await explorationAgent.run(subGroup, sourceRoot, allGroups, verbose);
-          } catch (firstError: unknown) {
-            if (firstError instanceof AuthExpiredError) throw firstError;
-
-            const firstMessage =
-              firstError instanceof Error ? firstError.message : String(firstError);
-            if (verbose) {
-              verbose(`[orchestrator] Sub-agent failed for "${subGroup.id}": ${firstMessage}`);
-              verbose(`[orchestrator] Retrying sub-agent "${subGroup.id}" (attempt 2)...`);
-            }
-
-            try {
-              return await explorationAgent.run(subGroup, sourceRoot, allGroups, verbose);
-            } catch (retryError: unknown) {
-              if (retryError instanceof AuthExpiredError) throw retryError;
-
-              const retryMessage =
-                retryError instanceof Error ? retryError.message : String(retryError);
-              if (verbose) {
-                verbose(`[orchestrator] Sub-agent retry failed for "${subGroup.id}": ${retryMessage}`);
-              }
-              throw retryError;
-            }
-          }
-        };
+        const runSubAgent = async (subGroup: FileGroup): Promise<ExplorationFindings> =>
+          runWithRetry(
+            () => explorationAgent.run(subGroup, sourceRoot, allGroups, verbose),
+            {
+              label: "Sub-agent",
+              targetId: subGroup.id,
+              verbose,
+            },
+          );
 
         const subResults = await Promise.allSettled(
           subGroups.map((subGroup) =>
@@ -887,6 +835,75 @@ export async function runExploration(
 }
 
 // ── Documentation Generation Phase ────────────────────────────────────
+
+/**
+ * Runs an agent operation with one automatic retry, mirroring the
+ * "first attempt → log → retry → log → propagate" pattern used by
+ * exploration and documentation pipelines.
+ *
+ * Behavior:
+ *   - {@link AuthExpiredError} thrown by either attempt propagates
+ *     immediately and is NOT retried (auth doesn't fix itself).
+ *   - Any other error from the first attempt triggers exactly one
+ *     retry; the second attempt's error (auth or otherwise) is rethrown.
+ *   - `onRetry` is invoked between attempts so callers can update
+ *     progress/status state to reflect the in-flight retry.
+ *   - `verbose` (when provided) emits "<label> failed for <id>: <msg>"
+ *     and "Retrying <label> for <id> (attempt 2)" before the second
+ *     attempt, plus "<label> retry failed for <id>: <msg>" after a
+ *     final failure.
+ *
+ * Exported for unit testing; production callers live inside this file.
+ */
+export async function runWithRetry<T>(
+  attempt: () => Promise<T>,
+  options: {
+    /** Human-readable name for log prefixes, e.g. "Exploration", "Doc agent". */
+    label: string;
+    /** Identifier of the group/sub-group being processed. */
+    targetId: string;
+    /** Optional verbose logger; receives stderr-style messages. */
+    verbose?: (msg: string) => void;
+    /** Optional hook called between failed-attempt-1 and attempt-2. */
+    onRetry?: () => void;
+  },
+): Promise<T> {
+  try {
+    return await attempt();
+  } catch (firstError: unknown) {
+    if (firstError instanceof AuthExpiredError) throw firstError;
+
+    const firstMessage =
+      firstError instanceof Error ? firstError.message : String(firstError);
+    if (options.verbose) {
+      const lower = options.label.toLowerCase();
+      options.verbose(
+        `[orchestrator] ${options.label} failed for "${options.targetId}": ${firstMessage}`,
+      );
+      options.verbose(
+        `[orchestrator] Retrying ${lower} for "${options.targetId}" (attempt 2)...`,
+      );
+    }
+
+    options.onRetry?.();
+
+    try {
+      return await attempt();
+    } catch (retryError: unknown) {
+      if (retryError instanceof AuthExpiredError) throw retryError;
+
+      const retryMessage =
+        retryError instanceof Error ? retryError.message : String(retryError);
+      if (options.verbose) {
+        options.verbose(
+          `[orchestrator] ${options.label} retry failed for "${options.targetId}": ${retryMessage}`,
+        );
+      }
+
+      throw retryError;
+    }
+  }
+}
 
 /**
  * Runs the doc agent for a single file group.
@@ -1160,6 +1177,12 @@ export async function generateDocumentation(
             groupFindings,
           };
 
+          // NOTE: This path's retry semantics differ from the other three
+          // retry sites: AuthExpiredError on the *retry* attempt is swallowed
+          // into a failed GenerationResult (test T046 pins this), whereas
+          // exploration / sub-agent / doc-sub-agent paths re-throw it. The
+          // inconsistency is intentionally preserved — the other 3 sites use
+          // `runWithRetry`; this one keeps the manual loop.
           try {
             const result = await runDocAgent(
               agent,
@@ -1307,31 +1330,15 @@ export async function generateDocumentation(
          * Run a single doc sub-agent with retry logic.
          * Returns the result on success, or throws on double failure.
          */
-        const runSubDocAgent = async (subGroup: FileGroup): Promise<GenerationResult> => {
-          try {
-            return await runDocAgent(agent, subGroup, groupContext, verbose);
-          } catch (firstError: unknown) {
-            if (firstError instanceof AuthExpiredError) throw firstError;
-
-            if (verbose) {
-              const msg = firstError instanceof Error ? firstError.message : String(firstError);
-              verbose(`[orchestrator] Doc sub-agent failed for "${subGroup.id}": ${msg}`);
-              verbose(`[orchestrator] Retrying doc sub-agent "${subGroup.id}" (attempt 2)...`);
-            }
-
-            try {
-              return await runDocAgent(agent, subGroup, groupContext, verbose);
-            } catch (retryError: unknown) {
-              if (retryError instanceof AuthExpiredError) throw retryError;
-
-              if (verbose) {
-                const msg = retryError instanceof Error ? retryError.message : String(retryError);
-                verbose(`[orchestrator] Doc sub-agent retry failed for "${subGroup.id}": ${msg}`);
-              }
-              throw retryError;
-            }
-          }
-        };
+        const runSubDocAgent = async (subGroup: FileGroup): Promise<GenerationResult> =>
+          runWithRetry(
+            () => runDocAgent(agent, subGroup, groupContext, verbose),
+            {
+              label: "Doc sub-agent",
+              targetId: subGroup.id,
+              verbose,
+            },
+          );
 
         const subResults = await Promise.allSettled(
           subGroups.map((subGroup) =>
