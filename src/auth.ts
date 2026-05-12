@@ -386,15 +386,27 @@ export const INVALID_MODEL_WARNING =
  *      present in it — unless the modelID is `"default"`, which is always
  *      valid (it defers to the provider's default model).
  *
- * @param client — OpenCode SDK client instance.
- * @param prefs  — User preferences containing the stored model selection.
- * @returns `true` if the stored model is valid, `false` otherwise.
+ * When a provider exists but does not expose a `models` map, validation
+ * is "open" — the function returns `true` because the provider could be
+ * a custom backend whose model surface isn't enumerable. To keep that
+ * fallback observable, `onUnverified` is invoked with a human-readable
+ * message describing which selection was accepted without verification.
+ *
+ * @param client       — OpenCode SDK client instance.
+ * @param prefs        — User preferences containing the stored model selection.
+ * @param onUnverified — Optional sink for the open-fallback warning. Defaults
+ *                       to `process.stderr.write`.
+ * @returns `true` if the stored model is valid (or unverifiable but accepted),
+ *          `false` if a definitive mismatch was observed.
  *
  * Reference: spec.md line 123, contracts/cli-interface.md lines 208-209.
  */
 export async function validateStoredModel(
   client: OpencodeClient,
   prefs: UserPreferences,
+  onUnverified: (msg: string) => void = (msg) => {
+    process.stderr.write(msg);
+  },
 ): Promise<boolean> {
   // No model stored → nothing to validate.
   if (!prefs.model) {
@@ -424,6 +436,10 @@ export async function validateStoredModel(
     ) {
       return subModelID in subProvider.models;
     }
+    onUnverified(
+      `[auth] Sub-provider "${subProviderID}" exposes no models map; ` +
+        `accepting "${modelID}" without verification.\n`,
+    );
     return true;
   }
 
@@ -439,8 +455,6 @@ export async function validateStoredModel(
   }
 
   // If the provider has a models map, check if the model is in it.
-  // If there's no models map (or it's empty), we assume the provider
-  // supports any model and validation passes.
   if (
     provider.models &&
     typeof provider.models === "object" &&
@@ -449,7 +463,13 @@ export async function validateStoredModel(
     return modelID in provider.models;
   }
 
-  // No models map → assume valid (can't verify further).
+  // No models map → cannot verify further. Accept for backward compatibility
+  // with custom providers that don't enumerate their model surface, but emit
+  // a warning so the user knows validation was skipped.
+  onUnverified(
+    `[auth] Provider "${providerID}" exposes no models map; ` +
+      `accepting "${providerID}/${modelID}" without verification.\n`,
+  );
   return true;
 }
 

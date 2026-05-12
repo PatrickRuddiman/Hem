@@ -363,6 +363,92 @@ describe("auth — validateStoredModel", () => {
     });
   });
 
+  // ── Open-fallback observability ────────────────────────────────────
+
+  describe("onUnverified observability", () => {
+    it("invokes onUnverified when a top-level provider has no models map", async () => {
+      const onUnverified = vi.fn();
+      const client = createMockClient([
+        { id: "custom", name: "Custom", key: "k" },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "custom", modelID: "any-model" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs, onUnverified);
+
+      expect(result).toBe(true);
+      expect(onUnverified).toHaveBeenCalledTimes(1);
+      const msg = onUnverified.mock.calls[0]![0] as string;
+      expect(msg).toContain("custom");
+      expect(msg).toContain("any-model");
+      expect(msg).toContain("without verification");
+    });
+
+    it("invokes onUnverified when a sub-provider has no models map", async () => {
+      const onUnverified = vi.fn();
+      const client = createMockClient([
+        { id: "github-copilot", name: "GitHub Copilot" },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "opencode", modelID: "github-copilot/opus-4.6" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs, onUnverified);
+
+      expect(result).toBe(true);
+      expect(onUnverified).toHaveBeenCalledTimes(1);
+      expect(onUnverified.mock.calls[0]![0]).toContain("github-copilot");
+    });
+
+    it("does NOT invoke onUnverified when the model is found in the models map", async () => {
+      const onUnverified = vi.fn();
+      const client = createMockClient([
+        {
+          id: "anthropic",
+          name: "Anthropic",
+          key: "k",
+          models: { "claude-sonnet-4": { name: "Claude Sonnet 4" } },
+        },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs, onUnverified);
+
+      expect(result).toBe(true);
+      expect(onUnverified).not.toHaveBeenCalled();
+    });
+
+    it("does NOT invoke onUnverified when the provider is not found", async () => {
+      const onUnverified = vi.fn();
+      const client = createMockClient([
+        { id: "openai", name: "OpenAI" },
+      ]);
+
+      const prefs: UserPreferences = {
+        model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        agreedToFreeModelTerms: false,
+        lastUsedAt: undefined,
+      };
+
+      const result = await validateStoredModel(client, prefs, onUnverified);
+
+      expect(result).toBe(false);
+      expect(onUnverified).not.toHaveBeenCalled();
+    });
+  });
+
   // ── Edge cases ─────────────────────────────────────────────────────
 
   describe("edge cases", () => {
