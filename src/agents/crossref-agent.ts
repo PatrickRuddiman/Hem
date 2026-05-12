@@ -22,6 +22,7 @@ import { BaseAgent } from "./base-agent.js";
 import { computeMaxConcurrency } from "../resources.js";
 import { CrossRefArbiterAgent } from "./crossref-arbiter-agent.js";
 import { BROADCAST_TOOL_NAME } from "./organization-agent.js";
+import { buildRecallPrompt, killSession } from "./parallel-coordinator.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
@@ -442,7 +443,7 @@ export class CrossRefAgent extends BaseAgent {
         // and delete the session.
         completedSessions.add(sessionId);
         allSessions.delete(sessionId);
-        await this.killSession(sessionId, assignment.label, verbose);
+        await killSession(this.provider, sessionId, assignment.label, "xref-parallel", verbose);
       });
 
       // 6. Wait for all workers to complete
@@ -472,7 +473,7 @@ export class CrossRefAgent extends BaseAgent {
       // 10. Kill the arbiter session
       completedSessions.add(arbiterSessionId);
       allSessions.delete(arbiterSessionId);
-      await this.killSession(arbiterSessionId, "xref-arbiter", verbose);
+      await killSession(this.provider, arbiterSessionId, "xref-arbiter", "xref-parallel", verbose);
 
       // 11. Log any worker failures (the pipeline discovers files via disk scan)
       for (let i = 0; i < results.length; i++) {
@@ -503,32 +504,6 @@ export class CrossRefAgent extends BaseAgent {
   }
 
   /**
-   * Kill a session: abort any running work, then delete the session.
-   * Best-effort — failures are logged but not thrown.
-   */
-  private async killSession(
-    sessionId: string,
-    label: string,
-    verbose?: (msg: string) => void,
-  ): Promise<void> {
-    try {
-      await this.provider.session.abort({ path: { id: sessionId } });
-    } catch {
-      // Session may already be idle — abort failing is fine
-    }
-    try {
-      await this.provider.session.delete({ path: { id: sessionId } });
-      if (verbose) {
-        verbose(`[xref-parallel] 🗑 Killed session ${label} (${sessionId.slice(0, 8)}…)`);
-      }
-    } catch (err: unknown) {
-      if (verbose) {
-        verbose(`[xref-parallel] ⚠ Failed to delete session ${label}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
-
-  /**
    * Spawn a recalled worker session to apply specific fixes.
    *
    * Called when the arbiter broadcasts `RECALL: @xref-worker-N <instructions>`.
@@ -547,29 +522,22 @@ export class CrossRefAgent extends BaseAgent {
   ): Promise<void> {
     const tag = `recall-${assignment.label}`;
 
-    const prompt = [
-      `Worker **${assignment.label}** (recalled). Previously added cross-reference`,
-      `links for **${projectName}** and the arbiter found link consistency issues.`,
-      "",
-      "## Destination directory",
-      "",
-      `All documentation files are in: \`${destinationPath}\``,
-      "",
-      "## Your assigned files",
-      "",
-      ...assignment.files.map((f) => `- \`${destinationPath}/${f}\``),
-      "",
-      "## Fix instructions from the arbiter",
-      "",
+    const prompt = buildRecallPrompt({
+      destinationPath,
+      assignmentLabel: assignment.label,
+      assignmentFiles: assignment.files,
       instructions,
-      "",
-      "## Rules",
-      "",
-      "- Use the edit tool to make the requested fixes directly.",
-      "- Only modify files in your assigned list unless the arbiter specifically",
-      "  instructed otherwise.",
-      "- When you have completed all fixes, stop.",
-    ].join("\n");
+      intro: [
+        `Worker **${assignment.label}** (recalled). Previously added cross-reference`,
+        `links for **${projectName}** and the arbiter found link consistency issues.`,
+      ],
+      rules: [
+        "- Use the edit tool to make the requested fixes directly.",
+        "- Only modify files in your assigned list unless the arbiter specifically",
+        "  instructed otherwise.",
+        "- When you have completed all fixes, stop.",
+      ],
+    });
 
     if (verbose) {
       verbose(`[${tag}] Recall prompt: ${prompt.length.toLocaleString()} chars`);
@@ -588,7 +556,7 @@ export class CrossRefAgent extends BaseAgent {
       }
     } finally {
       // Always kill the recall session
-      await this.killSession(sessionId, tag, verbose);
+      await killSession(this.provider, sessionId, tag, "xref-parallel", verbose);
     }
   }
 

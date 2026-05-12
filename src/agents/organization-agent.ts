@@ -24,6 +24,7 @@ import {
   DecisionQueue,
   parseDecision,
 } from "../decision-queue.js";
+import { buildRecallPrompt, killSession } from "./parallel-coordinator.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
@@ -492,7 +493,7 @@ export class OrganizationAgent extends BaseAgent {
         completedSessions.add(sessionId);
         allSessions.delete(sessionId);
         decisionQueue.releaseForWorker(assignment.label);
-        await this.killSession(sessionId, assignment.label, verbose);
+        await killSession(this.provider, sessionId, assignment.label, "org-parallel", verbose);
       });
 
       // 6. Wait for all workers to complete
@@ -522,7 +523,7 @@ export class OrganizationAgent extends BaseAgent {
       // 10. Kill the arbiter session
       completedSessions.add(arbiterSessionId);
       allSessions.delete(arbiterSessionId);
-      await this.killSession(arbiterSessionId, "arbiter", verbose);
+      await killSession(this.provider, arbiterSessionId, "arbiter", "org-parallel", verbose);
 
       // 11. Log any worker failures (the pipeline discovers files via disk scan)
       for (let i = 0; i < results.length; i++) {
@@ -556,32 +557,6 @@ export class OrganizationAgent extends BaseAgent {
   }
 
   /**
-   * Kill a session: abort any running work, then delete the session.
-   * Best-effort — failures are logged but not thrown.
-   */
-  private async killSession(
-    sessionId: string,
-    label: string,
-    verbose?: (msg: string) => void,
-  ): Promise<void> {
-    try {
-      await this.provider.session.abort({ path: { id: sessionId } });
-    } catch {
-      // Session may already be idle — abort failing is fine
-    }
-    try {
-      await this.provider.session.delete({ path: { id: sessionId } });
-      if (verbose) {
-        verbose(`[org-parallel] 🗑 Killed session ${label} (${sessionId.slice(0, 8)}…)`);
-      }
-    } catch (err: unknown) {
-      if (verbose) {
-        verbose(`[org-parallel] ⚠ Failed to delete session ${label}: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
-
-  /**
    * Spawn a recalled worker session to apply specific fixes.
    *
    * Called when the arbiter broadcasts `RECALL: @org-worker-N <instructions>`.
@@ -593,36 +568,29 @@ export class OrganizationAgent extends BaseAgent {
     projectName: string,
     destinationPath: string,
     assignment: WorkerAssignment,
-    allDocFiles: string[],
-    totalWorkers: number,
+    _allDocFiles: string[],
+    _totalWorkers: number,
     instructions: string,
     verbose?: (msg: string) => void,
   ): Promise<void> {
     const tag = `recall-${assignment.label}`;
 
-    const prompt = [
-      `Worker **${assignment.label}** (recalled). Previously organized documentation`,
-      `files for **${projectName}**; the arbiter found issues that need fixing.`,
-      "",
-      "## Destination directory",
-      "",
-      `All documentation files are in: \`${destinationPath}\``,
-      "",
-      "## Your assigned files",
-      "",
-      ...assignment.files.map((f) => `- \`${destinationPath}/${f}\``),
-      "",
-      "## Fix instructions from the arbiter",
-      "",
+    const prompt = buildRecallPrompt({
+      destinationPath,
+      assignmentLabel: assignment.label,
+      assignmentFiles: assignment.files,
       instructions,
-      "",
-      "## Rules",
-      "",
-      "- Use the edit tool to make the requested fixes directly.",
-      "- Only modify files in the assigned list unless the arbiter specifically",
-      "  instructed otherwise.",
-      "- When all fixes are complete, stop.",
-    ].join("\n");
+      intro: [
+        `Worker **${assignment.label}** (recalled). Previously organized documentation`,
+        `files for **${projectName}**; the arbiter found issues that need fixing.`,
+      ],
+      rules: [
+        "- Use the edit tool to make the requested fixes directly.",
+        "- Only modify files in the assigned list unless the arbiter specifically",
+        "  instructed otherwise.",
+        "- When all fixes are complete, stop.",
+      ],
+    });
 
     if (verbose) {
       verbose(`[${tag}] Recall prompt: ${prompt.length.toLocaleString()} chars`);
@@ -641,7 +609,7 @@ export class OrganizationAgent extends BaseAgent {
       }
     } finally {
       // Always kill the recall session
-      await this.killSession(sessionId, tag, verbose);
+      await killSession(this.provider, sessionId, tag, "org-parallel", verbose);
     }
   }
 
