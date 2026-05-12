@@ -1304,10 +1304,17 @@ function formatAuthMethod(authMethod: ConnectedProvider["authMethod"]): string {
  *
  * Reference: FR-021, contracts/cli-interface.md lines 132-143.
  */
+/** Per-backbone availability map injected into {@link handleAuthList}. */
+export interface AuthListBackboneAvailability {
+  opencode: boolean;
+  copilot: boolean;
+}
+
 export async function handleAuthList(
   client: OpencodeClient,
   configDir?: string,
   writeFn: (msg: string) => void = (msg) => process.stdout.write(msg),
+  availability?: AuthListBackboneAvailability,
 ): Promise<void> {
   // Query the SDK for connected providers.
   const result = await client.config.providers();
@@ -1347,7 +1354,19 @@ export async function handleAuthList(
     for (const provider of connectedProviders) {
       const padding = " ".repeat(Math.max(1, maxIdLen - provider.id.length + 4));
       const method = formatAuthMethod(provider.authMethod);
-      writeFn(`    \u2713 ${provider.id}${padding}${provider.name} ${method}\n`);
+      // Annotate copilot-backed providers as ✗ when the copilot CLI is
+      // missing so the user knows the credential alone won't get them
+      // through generation. Opencode-backed providers are always reachable
+      // here because handleAuthList only runs when opencode is present.
+      const isCopilot = provider.id === "github-copilot" || provider.id === "copilot";
+      const reachable = !isCopilot || availability?.copilot !== false;
+      const icon = reachable ? "\u2713" : "\u2717";
+      const suffix = reachable
+        ? ""
+        : "  (copilot CLI not installed — npm install -g @github/copilot)";
+      writeFn(
+        `    ${icon} ${provider.id}${padding}${provider.name} ${method}${suffix}\n`,
+      );
     }
   }
 

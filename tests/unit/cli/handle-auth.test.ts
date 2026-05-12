@@ -141,12 +141,17 @@ describe("CLI entry point — handleAuth", () => {
       expect(deps.handleAuthLogin).toHaveBeenCalledWith(client);
     });
 
-    it("should pass the SDK client to handleAuthList", async () => {
+    it("should pass the SDK client and availability to handleAuthList", async () => {
       const deps = createMockDeps();
       await handleAuth("list", undefined, deps);
 
       const { client } = await (deps.createOpencode as ReturnType<typeof vi.fn>).mock.results[0]!.value;
-      expect(deps.handleAuthList).toHaveBeenCalledWith(client);
+      expect(deps.handleAuthList).toHaveBeenCalledWith(
+        client,
+        undefined,
+        undefined,
+        { opencode: true, copilot: true },
+      );
     });
 
     it("should pass the SDK client and target to handleAuthLogout", async () => {

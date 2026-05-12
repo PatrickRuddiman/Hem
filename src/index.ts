@@ -467,6 +467,27 @@ export async function handleGenerate(
     modelFromPreferences = true;
   }
 
+  // ── Step 3.5: Backbone pre-flight ──────────────────────────────────
+  //
+  // Before starting the opencode server (which spawns the `opencode`
+  // binary), make sure the backbone for the resolved model is reachable.
+  // If the user explicitly picked a model whose CLI is missing, surface
+  // a clean error with an install hint instead of `spawn ENOENT`.
+  const availability = deps.getBackboneAvailability();
+  const requiredBackbone = resolvedModel
+    ? backboneForProviderID(resolvedModel.providerID)
+    : "opencode";
+  if (!availability[requiredBackbone]) {
+    process.stderr.write(
+      `\n  \u2717 The ${requiredBackbone} CLI is required for the configured ` +
+        `model (${resolvedModel?.providerID ?? "default"}/` +
+        `${resolvedModel?.modelID ?? "default"}) but was not found on PATH.\n` +
+        `    Install: ${BACKBONES[requiredBackbone].installHint}\n\n`,
+    );
+    process.exitCode = 2;
+    return null;
+  }
+
   // ── Step 4: Start OpenCode server ──────────────────────────────────
   const { client, server } = await deps.startWithRetry(async () => {
     const port = await deps.findFreePort();
@@ -1249,7 +1270,7 @@ export async function handleAuth(
         await deps.handleAuthLogin(client);
         break;
       case "list":
-        await deps.handleAuthList(client);
+        await deps.handleAuthList(client, undefined, undefined, availability);
         break;
       case "logout":
         await deps.handleAuthLogout(client, cliOptions.authTarget);

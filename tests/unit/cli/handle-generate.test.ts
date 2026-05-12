@@ -1118,4 +1118,66 @@ describe("CLI entry point — handleGenerate", () => {
       );
     });
   });
+
+  // ── Backbone availability ─────────────────────────────────────────
+
+  describe("backbone availability pre-flight", () => {
+    it("errors with install hint and skips opencode startup when opencode CLI is missing for an opencode model", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: true }),
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        }),
+      });
+
+      const result = await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(2);
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+      const msg = stderrSpy.mock.calls.map((c) => c[0]).join("");
+      expect(msg).toContain("opencode CLI is required");
+      expect(msg).toContain("opencode-ai");
+    });
+
+    it("errors with install hint and skips opencode startup when copilot CLI is missing for a copilot model", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "github-copilot", modelID: "default" },
+        }),
+      });
+
+      const result = await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(2);
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+      const msg = stderrSpy.mock.calls.map((c) => c[0]).join("");
+      expect(msg).toContain("copilot CLI is required");
+      expect(msg).toContain("@github/copilot");
+    });
+
+    it("proceeds normally when the configured model's backbone CLI is available", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
+        loadProjectConfig: vi.fn().mockResolvedValue({
+          model: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        }),
+      });
+
+      await handleGenerate(
+        { source: "./src", destination: "./docs", files: "**/*", concurrency: 5 },
+        deps,
+      );
+
+      expect(deps.createOpencode).toHaveBeenCalledTimes(1);
+    });
+  });
 });

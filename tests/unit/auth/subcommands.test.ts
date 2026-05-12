@@ -547,6 +547,76 @@ describe("auth — handleAuthList", () => {
       expect(cap.output).toContain("Default model: anthropic/claude-sonnet-4");
     });
   });
+
+  describe("backbone availability annotation", () => {
+    it("marks github-copilot with \u2717 and an install hint when the copilot CLI is missing", async () => {
+      const client = {
+        config: {
+          providers: async () => ({ data: {
+            providers: [
+              { id: "github-copilot", name: "GitHub Copilot", source: "api", key: "ghu-xxx" },
+              { id: "anthropic", name: "Anthropic", source: "api", key: "sk-ant" },
+            ],
+          } }),
+        },
+      };
+
+      const cap = captureOutput();
+      await handleAuthList(client, tempDir, cap.writeFn, {
+        opencode: true,
+        copilot: false,
+      });
+
+      const lines = cap.output.split("\n");
+      const copilotLine = lines.find((l) => l.includes("github-copilot"));
+      const anthropicLine = lines.find((l) => l.includes("anthropic"));
+
+      expect(copilotLine).toContain("\u2717");
+      expect(copilotLine).toContain("copilot CLI not installed");
+      expect(copilotLine).toContain("@github/copilot");
+      expect(anthropicLine).toContain("\u2713");
+      expect(anthropicLine).not.toContain("\u2717");
+    });
+
+    it("uses \u2713 for github-copilot when the copilot CLI is available", async () => {
+      const client = {
+        config: {
+          providers: async () => ({ data: {
+            providers: [
+              { id: "github-copilot", name: "GitHub Copilot", source: "api", key: "ghu-xxx" },
+            ],
+          } }),
+        },
+      };
+
+      const cap = captureOutput();
+      await handleAuthList(client, tempDir, cap.writeFn, {
+        opencode: true,
+        copilot: true,
+      });
+
+      expect(cap.output).toContain("\u2713 github-copilot");
+      expect(cap.output).not.toContain("\u2717");
+    });
+
+    it("treats omitted availability as backwards-compatible (\u2713 for all)", async () => {
+      const client = {
+        config: {
+          providers: async () => ({ data: {
+            providers: [
+              { id: "github-copilot", name: "GitHub Copilot", source: "api", key: "ghu-xxx" },
+            ],
+          } }),
+        },
+      };
+
+      const cap = captureOutput();
+      await handleAuthList(client, tempDir, cap.writeFn);
+
+      expect(cap.output).toContain("\u2713 github-copilot");
+      expect(cap.output).not.toContain("\u2717");
+    });
+  });
 });
 
 /*
