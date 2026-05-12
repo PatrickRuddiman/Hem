@@ -39,9 +39,6 @@ import { AuthExpiredError } from "./auth.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
 import type { SearchIndex } from "./search-index.js";
 
-// Re-export permission constants from provider module for backward compatibility.
-export { READ_ONLY_BASH, ORG_AGENT_BASH } from "./providers/index.js";
-
 // ── Multi-Agent Exploration Constants ────────────────────────────────
 
 /**
