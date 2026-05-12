@@ -23,7 +23,7 @@
 import { resolve, join } from "node:path";
 import { mkdir, writeFile, readdir, rmdir } from "node:fs/promises";
 import fg from "fast-glob";
-import { resolveOutputPath, validateDestinationPath } from "./helpers/paths.js";
+import { resolveOutputPath } from "./helpers/paths.js";
 import { dirToHeading, fileToTitle } from "./helpers/strings.js";
 
 // ── Path Utilities ──────────────────────────────────────────────────────
