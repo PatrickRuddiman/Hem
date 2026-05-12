@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -244,6 +244,36 @@ describe("auth — detectAuthState", () => {
       const state = await detectAuthState(client, tempDir);
 
       expect(state.connectedProviders[0]!.authMethod).toBe("env-var");
+    });
+
+    it("should default to 'env-var' AND warn when source is an unrecognized value", async () => {
+      const client = createMockClient([
+        {
+          id: "weird",
+          name: "Weird",
+          source: "future-source-value",
+          key: "sk-xxx",
+          env: [],
+          options: {},
+          models: {},
+        },
+      ]);
+
+      const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+      let warnCalls: unknown[][] = [];
+      try {
+        const state = await detectAuthState(client, tempDir);
+        expect(state.connectedProviders[0]!.authMethod).toBe("env-var");
+      } finally {
+        warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+        warnSpy.mockRestore();
+      }
+
+      const warnings = warnCalls
+        .map((c) => String(c[0]))
+        .filter((s) => s.includes("Unknown SDK provider source"));
+      expect(warnings.length).toBeGreaterThan(0);
+      expect(warnings[0]).toContain("future-source-value");
     });
   });
 

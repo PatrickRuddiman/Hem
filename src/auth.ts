@@ -711,19 +711,49 @@ export async function injectApiKey(
 // ── Auth Detection ─────────────────────────────────────────────────────
 
 /**
+ * The set of `source` values the OpenCode SDK is documented to return for
+ * a provider entry. See {@link mapSourceToAuthMethod}.
+ */
+type ProviderSource = "env" | "config" | "custom" | "api";
+
+const KNOWN_PROVIDER_SOURCES = new Set<ProviderSource>([
+  "env",
+  "config",
+  "custom",
+  "api",
+]);
+
+/**
+ * Coerce an arbitrary `source` string returned by the SDK into the
+ * documented {@link ProviderSource} union. Unknown values are logged
+ * once to stderr and bucketed into "env" (the conservative default).
+ */
+function normalizeProviderSource(source: string | undefined): ProviderSource {
+  const value = source ?? "env";
+  if (KNOWN_PROVIDER_SOURCES.has(value as ProviderSource)) {
+    return value as ProviderSource;
+  }
+  console.warn(
+    `[auth] Unknown SDK provider source "${value}"; treating as "env".`,
+  );
+  return "env";
+}
+
+/**
  * Map an OpenCode SDK provider `source` field to a `ConnectedProvider.authMethod`.
  *
- * SDK sources: "env" | "config" | "custom" | "api"
+ * SDK sources (see {@link ProviderSource}):
  *   - "env"    → user exported an env var (e.g., ANTHROPIC_API_KEY)
  *   - "api"    → credentials injected via `client.auth.set()` (API key or OAuth)
  *   - "config" → set in opencode.json config file
  *   - "custom" → custom provider configuration
  *
- * We conservatively map "api" → "api-key" and everything else → "env-var",
- * except "config" which also maps to "api-key" (explicit user configuration).
+ * The mapping is exhaustive over the union; unknown SDK values are
+ * normalized to "env" before reaching this function (see
+ * {@link normalizeProviderSource}).
  */
 function mapSourceToAuthMethod(
-  source: string,
+  source: ProviderSource,
 ): ConnectedProvider["authMethod"] {
   switch (source) {
     case "api":
@@ -733,8 +763,10 @@ function mapSourceToAuthMethod(
       return "env-var";
     case "custom":
       return "oauth";
-    default:
-      return "env-var";
+    default: {
+      const _exhaustive: never = source;
+      throw new Error(`Unhandled ProviderSource: ${String(_exhaustive)}`);
+    }
   }
 }
 
@@ -773,7 +805,7 @@ export async function detectAuthState(
     .map((p: any) => ({
       id: p.id as string,
       name: p.name as string,
-      authMethod: mapSourceToAuthMethod(p.source ?? "env"),
+      authMethod: mapSourceToAuthMethod(normalizeProviderSource(p.source)),
     }));
 
   // Detect GitHub Copilot credentials from environment variables.
@@ -1281,7 +1313,7 @@ export async function handleAuthList(
     .map((p: any) => ({
       id: p.id as string,
       name: p.name as string,
-      authMethod: mapSourceToAuthMethod(p.source ?? "env"),
+      authMethod: mapSourceToAuthMethod(normalizeProviderSource(p.source)),
     }));
 
   // Load user preferences for the default model.
