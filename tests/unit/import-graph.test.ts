@@ -4,7 +4,6 @@ import { join, resolve } from "node:path";
 import {
   buildImportGraph,
   connectedComponents,
-  computeDegrees,
   extractImports,
   resolveRelative,
 } from "../../src/import-graph.js";
@@ -187,19 +186,6 @@ describe("connectedComponents", () => {
     ]);
     const components = connectedComponents(["a.ts"], edges);
     expect(components).toEqual([["a.ts"]]);
-  });
-});
-
-describe("computeDegrees", () => {
-  it("computes fan-in and fan-out", () => {
-    const edges = new Map<string, string[]>([
-      ["a.ts", ["b.ts", "c.ts"]],
-      ["b.ts", ["c.ts"]],
-    ]);
-    const degrees = computeDegrees(["a.ts", "b.ts", "c.ts"], edges);
-    expect(degrees.get("a.ts")).toEqual({ fanIn: 0, fanOut: 2 });
-    expect(degrees.get("b.ts")).toEqual({ fanIn: 1, fanOut: 1 });
-    expect(degrees.get("c.ts")).toEqual({ fanIn: 2, fanOut: 0 });
   });
 });
 

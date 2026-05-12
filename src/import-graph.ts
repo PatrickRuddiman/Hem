@@ -179,29 +179,6 @@ export function connectedComponents(
   );
 }
 
-/**
- * Compute fan-in (how many files import this file) and fan-out (how many
- * files this file imports) for every node in `universe`.
- */
-export function computeDegrees(
-  universe: readonly string[],
-  localEdges: Map<string, string[]>,
-): Map<string, { fanIn: number; fanOut: number }> {
-  const degrees = new Map<string, { fanIn: number; fanOut: number }>();
-  for (const node of universe) {
-    degrees.set(node, { fanIn: 0, fanOut: 0 });
-  }
-  for (const [from, tos] of localEdges) {
-    const d = degrees.get(from);
-    if (!d) continue;
-    d.fanOut = tos.length;
-    for (const to of tos) {
-      const td = degrees.get(to);
-      if (td) td.fanIn += 1;
-    }
-  }
-  return degrees;
-}
 
 // ── Internal helpers ────────────────────────────────────────────────────
 
