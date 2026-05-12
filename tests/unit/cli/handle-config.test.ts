@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { handleConfig } from "../../../src/index.js";
 import { createMockDeps } from "./_helpers.js";
 import type { AuthState, ModelSelection } from "./_helpers.js";
-import { computeMaxConcurrency } from "../../../src/resources.js";
 
 /*
  * Tests for src/index.ts — handleConfig
@@ -338,21 +337,6 @@ describe("CLI entry point — handleConfig", () => {
       const result = await handleConfig(deps);
 
       expect(result!.command).toBe("config");
-    });
-
-    it("should use default values for non-config options", async () => {
-      const deps = createMockDeps({
-        detectAuthState: vi.fn().mockResolvedValue(connectedState),
-      });
-
-      const result = await handleConfig(deps);
-
-      expect(result!.source).toBe("./src");
-      expect(result!.destination).toBe("./docs");
-      expect(result!.files).toBe("**/*");
-      expect(result!.concurrency).toBe(computeMaxConcurrency());
-      expect(result!.model).toBeUndefined();
-      expect(result!.apiKey).toBeUndefined();
     });
   });
 });

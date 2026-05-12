@@ -24,7 +24,7 @@ import pLimit, { type LimitFunction } from "p-limit";
 import fg from "fast-glob";
 import type {
   ModelSelection,
-  CLIOptions,
+  GenerateCLIOptions,
   FileGroup,
   GenerationContext,
   GenerationResult,
@@ -494,7 +494,7 @@ async function resolveRelevantDocs(
 export async function runExploration(
   explorationAgent: ExplorationAgent,
   groups: FileGroup[],
-  options: CLIOptions,
+  options: GenerateCLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
   onGroupComplete?: (groupId: string, findings: ExplorationFindings) => void,
   sharedLimit?: LimitFunction,
@@ -960,7 +960,7 @@ export async function runDocAgent(
 export async function generateDocumentation(
   agent: DocumentationAgent,
   groups: FileGroup[],
-  options: CLIOptions,
+  options: GenerateCLIOptions,
   onProgress: (state: Partial<ProgressState>) => void,
   explorationAgent?: ExplorationAgent,
   searchIndex?: SearchIndex,

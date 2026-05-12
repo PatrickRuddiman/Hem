@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { handleAuth } from "../../../src/index.js";
 import { createMockDeps } from "./_helpers.js";
-import { computeMaxConcurrency } from "../../../src/resources.js";
 
 /*
  * Tests for src/index.ts — handleAuth (T017)
@@ -190,17 +189,6 @@ describe("CLI entry point — handleAuth", () => {
       const deps = createMockDeps();
       const result = await handleAuth("login", undefined, deps);
       expect(result!.command).toBe("auth");
-    });
-
-    it("should use default values for non-auth options", async () => {
-      const deps = createMockDeps();
-      const result = await handleAuth("list", undefined, deps);
-      expect(result!.source).toBe("./src");
-      expect(result!.destination).toBe("./docs");
-      expect(result!.files).toBe("**/*");
-      expect(result!.concurrency).toBe(computeMaxConcurrency());
-      expect(result!.model).toBeUndefined();
-      expect(result!.apiKey).toBeUndefined();
     });
   });
 });

@@ -236,8 +236,24 @@ export interface GroupStatus {
 
 // ── CLI ─────────────────────────────────────────────────────────────────
 
-/** Parsed command-line arguments. */
-export interface CLIOptions {
+/**
+ * Fields shared by every parsed CLI invocation regardless of subcommand.
+ */
+export interface BaseCLIOptions {
+  /** Which subcommand was invoked. */
+  command: "generate" | "auth" | "config";
+  /** Enable verbose logging to stderr. */
+  verbose: boolean;
+}
+
+/**
+ * Parsed `hem generate` (default subcommand) options.
+ *
+ * Carries everything the documentation pipeline needs: source/destination
+ * paths, file glob, model overrides, project metadata, and feature flags.
+ */
+export interface GenerateCLIOptions extends BaseCLIOptions {
+  command: "generate";
   /** Source directory path. Default: `"./src"`. */
   source: string;
   /** Destination directory path. Default: `"./docs"`. */
@@ -255,14 +271,6 @@ export interface CLIOptions {
    * When set, skips auto-detection from manifest files.
    */
   name: string | undefined;
-  /** Which subcommand was invoked. Default: `"generate"`. */
-  command: "generate" | "auth" | "config";
-  /** Auth subcommand action. */
-  authAction: "login" | "list" | "logout" | undefined;
-  /** Provider ID for `auth logout <id>`. */
-  authTarget: string | undefined;
-  /** Enable verbose logging to stderr. */
-  verbose: boolean;
   /**
    * Force full re-generation even when a changelog exists.
    * Bypasses diff-scoping and re-documents all source files.
@@ -276,6 +284,26 @@ export interface CLIOptions {
    */
   worktree: boolean;
 }
+
+/** Parsed `hem auth [action] [target]` options. */
+export interface AuthCLIOptions extends BaseCLIOptions {
+  command: "auth";
+  /** Auth subcommand action.  When omitted, defaults to `"login"`. */
+  authAction: "login" | "list" | "logout" | undefined;
+  /** Provider ID for `auth logout <id>`. */
+  authTarget: string | undefined;
+}
+
+/** Parsed `hem config` options. */
+export interface ConfigCLIOptions extends BaseCLIOptions {
+  command: "config";
+}
+
+/**
+ * Discriminated union over the three subcommands.  Use the `command` field
+ * to narrow before accessing subcommand-specific fields.
+ */
+export type CLIOptions = GenerateCLIOptions | AuthCLIOptions | ConfigCLIOptions;
 
 // ── Exploration ────────────────────────────────────────────────────────
 

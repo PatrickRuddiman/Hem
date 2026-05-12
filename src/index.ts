@@ -33,6 +33,9 @@ import { fileURLToPath } from "node:url";
 import type {
   AuthState,
   CLIOptions,
+  GenerateCLIOptions,
+  AuthCLIOptions,
+  ConfigCLIOptions,
   ModelSelection,
   ProjectConfig,
   GenerationResult,
@@ -379,7 +382,7 @@ function buildSourceDocMappings(
  *
  * @param opts - Parsed CLI flags from Commander.
  * @param deps - Injectable dependencies.
- * @returns The resolved `CLIOptions`, or `null` if the user exited early.
+ * @returns The resolved `GenerateCLIOptions`, or `null` if the user exited early.
  */
 export async function handleGenerate(
   opts: {
@@ -395,7 +398,7 @@ export async function handleGenerate(
     worktree?: boolean;
   },
   deps: Dependencies = defaultDeps,
-): Promise<CLIOptions | null> {
+): Promise<GenerateCLIOptions | null> {
   // ── Step 1: Validate --api-key requires --model ────────────────────
   if (opts.apiKey && !opts.model) {
     process.stderr.write(
@@ -406,7 +409,8 @@ export async function handleGenerate(
     return null;
   }
 
-  const cliOptions: CLIOptions = {
+  const cliOptions: GenerateCLIOptions = {
+    command: "generate",
     source: opts.source,
     destination: opts.destination,
     files: opts.files,
@@ -417,9 +421,6 @@ export async function handleGenerate(
     verbose: opts.verbose ?? false,
     full: opts.full ?? false,
     worktree: opts.worktree ?? false,
-    command: "generate",
-    authAction: undefined,
-    authTarget: undefined,
   };
 
   // ── Step 1b: Exit if project not configured ────────────────────────
@@ -1186,7 +1187,7 @@ export async function handleAuth(
   action: string | undefined,
   target: string | undefined,
   deps: AuthDeps = defaultDeps,
-): Promise<CLIOptions | null> {
+): Promise<AuthCLIOptions | null> {
   const validActions = ["login", "list", "logout"];
   if (action && !validActions.includes(action)) {
     process.stderr.write(
@@ -1196,19 +1197,10 @@ export async function handleAuth(
     return null;
   }
 
-  const cliOptions: CLIOptions = {
-    source: "./src",
-    destination: "./docs",
-    files: "**/*",
-    concurrency: computeMaxConcurrency(),
-    model: undefined,
-    apiKey: undefined,
-    name: undefined,
-    verbose: false,
-    full: false,
-    worktree: false,
+  const cliOptions: AuthCLIOptions = {
     command: "auth",
-    authAction: (action as CLIOptions["authAction"]) ?? undefined,
+    verbose: false,
+    authAction: (action as AuthCLIOptions["authAction"]) ?? undefined,
     authTarget: target,
   };
 
@@ -1314,21 +1306,10 @@ async function selectProviderAndModel(
  */
 export async function handleConfig(
   deps: ConfigDeps = defaultDeps,
-): Promise<CLIOptions | null> {
-  const cliOptions: CLIOptions = {
-    source: "./src",
-    destination: "./docs",
-    files: "**/*",
-    concurrency: computeMaxConcurrency(),
-    model: undefined,
-    apiKey: undefined,
-    name: undefined,
-    verbose: false,
-    full: false,
-    worktree: false,
+): Promise<ConfigCLIOptions | null> {
+  const cliOptions: ConfigCLIOptions = {
     command: "config",
-    authAction: undefined,
-    authTarget: undefined,
+    verbose: false,
   };
 
   const { client, server } = await deps.startWithRetry(async () => {
