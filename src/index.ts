@@ -73,8 +73,7 @@ import { OrganizationAgent } from "./agents/organization-agent.js";
 import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import type { Provider } from "./providers/types.js";
-import { OpenCodeProvider } from "./providers/opencode.js";
-import { CopilotProvider } from "./providers/copilot.js";
+import { createProviderFromConfig } from "./providers/index.js";
 import { generateDocumentation, getExitCode } from "./orchestrator.js";
 import { SearchIndex } from "./search-index.js";
 import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD, computeAgentsPerGroup } from "./resources.js";
@@ -219,13 +218,7 @@ export const defaultDeps: Dependencies = {
   discoverFiles,
   detectProjectName,
   groupFiles,
-  createProvider: async (config) => {
-    const pid = config.model.providerID;
-    if (pid === "github-copilot" || pid === "copilot") {
-      return CopilotProvider.create(config);
-    }
-    return OpenCodeProvider.create(config);
-  },
+  createProvider: createProviderFromConfig,
   generateDocumentation,
   renderDashboard,
   generateTableOfContents,
