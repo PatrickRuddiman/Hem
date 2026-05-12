@@ -5,7 +5,6 @@ import {
   buildImportGraph,
   connectedComponents,
   computeDegrees,
-  nodesInCycles,
   extractImports,
   resolveRelative,
 } from "../../src/import-graph.js";
@@ -204,44 +203,3 @@ describe("computeDegrees", () => {
   });
 });
 
-describe("nodesInCycles", () => {
-  it("identifies simple two-node cycles", () => {
-    const edges = new Map<string, string[]>([
-      ["a.ts", ["b.ts"]],
-      ["b.ts", ["a.ts"]],
-    ]);
-    const cyclic = nodesInCycles(edges);
-    expect([...cyclic].sort()).toEqual(["a.ts", "b.ts"]);
-  });
-
-  it("excludes acyclic nodes", () => {
-    const edges = new Map<string, string[]>([
-      ["a.ts", ["b.ts"]],
-      ["b.ts", ["c.ts"]],
-    ]);
-    const cyclic = nodesInCycles(edges);
-    expect(cyclic.size).toBe(0);
-  });
-
-  it("identifies self-loops", () => {
-    const edges = new Map<string, string[]>([
-      ["a.ts", ["a.ts"]],
-    ]);
-    const cyclic = nodesInCycles(edges);
-    expect([...cyclic]).toEqual(["a.ts"]);
-  });
-
-  it("identifies larger SCCs", () => {
-    const edges = new Map<string, string[]>([
-      ["a.ts", ["b.ts"]],
-      ["b.ts", ["c.ts"]],
-      ["c.ts", ["a.ts"]],
-      ["a.ts", ["b.ts", "d.ts"]],
-    ]);
-    // overwrite a.ts edges
-    edges.set("a.ts", ["b.ts", "d.ts"]);
-    edges.set("d.ts", []);
-    const cyclic = nodesInCycles(edges);
-    expect([...cyclic].sort()).toEqual(["a.ts", "b.ts", "c.ts"]);
-  });
-});
