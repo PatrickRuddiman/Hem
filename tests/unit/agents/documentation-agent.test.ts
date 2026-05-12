@@ -21,9 +21,8 @@ import type {
  *
  * Covers:
  *   - buildPrompt: prompt construction from FileGroup and GenerationContext
- *   - formatFindings: exploration findings formatting
- *   - summarizeCrossGroupFindings: cross-group context summarization
  *   - run(): full pipeline with mock provider (returns void)
+ *   - truncateForPrompt: pure-function size cap with tail note
  */
 
 // ── Helpers ──────────────────────────────────────────────────────────────
@@ -106,94 +105,6 @@ function makeProvider(overrides?: {
     },
   } as unknown as Provider;
 }
-
-// ── formatFindings ──────────────────────────────────────────────────────
-
-describe("DocumentationAgent.formatFindings", () => {
-  it("should return the findings text verbatim", () => {
-    const findings = makeFindings({ text: "Manages user authentication flows." });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toBe("Manages user authentication flows.");
-  });
-
-  it("should return the full exploration report text unchanged", () => {
-    const text = "### Summary\nHandles JWT auth.\n\n### Integrations Discovered\nRedis for sessions.";
-    const findings = makeFindings({ text });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toBe(text);
-  });
-
-  it("should return empty string when text is empty", () => {
-    const findings = makeFindings({ text: "" });
-
-    const result = DocumentationAgent.formatFindings(findings);
-
-    expect(result).toBe("");
-  });
-});
-
-// ── summarizeCrossGroupFindings ─────────────────────────────────────────
-
-describe("DocumentationAgent.summarizeCrossGroupFindings", () => {
-  it("should return message when no other groups exist", () => {
-    const result = DocumentationAgent.summarizeCrossGroupFindings([], "test-group");
-
-    expect(result).toBe("No other groups explored.");
-  });
-
-  it("should exclude the current group from the summary", () => {
-    const findings = [
-      makeFindings({ groupId: "test-group", text: "Current group text" }),
-      makeFindings({ groupId: "other-group", text: "Other group report" }),
-    ];
-
-    const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
-
-    expect(result).not.toContain("Current group text");
-    expect(result).toContain("other-group");
-    expect(result).toContain("Other group report");
-  });
-
-  it("should format each other group as a heading + text", () => {
-    const findings = [
-      makeFindings({ groupId: "db-group", text: "Database layer report." }),
-    ];
-
-    const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
-
-    expect(result).toContain("### db-group");
-    expect(result).toContain("Database layer report.");
-  });
-
-  it("should handle multiple other groups", () => {
-    const findings = [
-      makeFindings({ groupId: "test-group", text: "Skip me" }),
-      makeFindings({ groupId: "group-a", text: "Group A does X" }),
-      makeFindings({ groupId: "group-b", text: "Group B does Y" }),
-    ];
-
-    const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
-
-    expect(result).toContain("### group-a");
-    expect(result).toContain("Group A does X");
-    expect(result).toContain("### group-b");
-    expect(result).toContain("Group B does Y");
-  });
-
-  it("should return no-groups message when only the current group exists", () => {
-    const findings = [
-      makeFindings({ groupId: "test-group", text: "Only me" }),
-    ];
-
-    const result = DocumentationAgent.summarizeCrossGroupFindings(findings, "test-group");
-
-    expect(result).toBe("No other groups explored.");
-  });
-});
 
 // ── buildPrompt ─────────────────────────────────────────────────────────
 

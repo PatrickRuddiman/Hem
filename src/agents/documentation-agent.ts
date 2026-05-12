@@ -16,7 +16,6 @@ import type { Provider } from "../providers/types.js";
 import type {
   FileGroup,
   GenerationContext,
-  ExplorationFindings,
 } from "../types.js";
 import { BaseAgent } from "./base-agent.js";
 
@@ -113,25 +112,6 @@ export class DocumentationAgent extends BaseAgent {
   }
 
   // ── Static helpers (pure functions, easy to unit test) ───────────────
-
-  /**
-   * Returns the exploration findings text for inclusion in the prompt.
-   */
-  static formatFindings(findings: ExplorationFindings): string {
-    return findings.text;
-  }
-
-  /**
-   * Summarizes all findings for cross-group context (excludes the current group).
-   */
-  static summarizeCrossGroupFindings(
-    allFindings: ExplorationFindings[],
-    currentGroupId: string,
-  ): string {
-    const others = allFindings.filter((f) => f.groupId !== currentGroupId);
-    if (others.length === 0) return "No other groups explored.";
-    return others.map((f) => `### ${f.groupId}\n${f.text}`).join("\n\n");
-  }
 
   /**
    * Builds the documentation generation prompt.
@@ -273,7 +253,7 @@ export class DocumentationAgent extends BaseAgent {
       );
       parts.push(
         truncateForPrompt(
-          DocumentationAgent.formatFindings(groupFindings),
+          groupFindings.text,
           MAX_FINDINGS_CHARS,
           "re-run hem exploration or inspect the source files directly",
         ),
@@ -292,16 +272,20 @@ export class DocumentationAgent extends BaseAgent {
       "your group:",
       "",
     );
-    parts.push(
-      truncateForPrompt(
-        DocumentationAgent.summarizeCrossGroupFindings(
-          allFindings,
-          group.id,
+    {
+      const others = allFindings.filter((f) => f.groupId !== group.id);
+      const crossGroupSummary =
+        others.length === 0
+          ? "No other groups explored."
+          : others.map((f) => `### ${f.groupId}\n${f.text}`).join("\n\n");
+      parts.push(
+        truncateForPrompt(
+          crossGroupSummary,
+          MAX_CROSS_GROUP_CHARS,
+          "inspect sibling group docs directly with `cat`",
         ),
-        MAX_CROSS_GROUP_CHARS,
-        "inspect sibling group docs directly with `cat`",
-      ),
-    );
+      );
+    }
     parts.push("");
 
     // 7. Existing docs — search-before-write with skip/update/create decisions
