@@ -16,7 +16,7 @@
  * extracted into dedicated agent classes under `src/agents/`.
  */
 
-import { isAuthExpired, AuthExpiredError } from "./auth.js";
+import { isAuthExpired, AuthExpiredError, wrapAuthError } from "./auth.js";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
@@ -539,15 +539,9 @@ async function readSessionMessages(
   client: SessionClient,
   sessionId: string,
 ): Promise<Array<{ info: { role: string }; parts: Array<MessagePart> }>> {
-  let result: Awaited<ReturnType<typeof client.session.messages>>;
-  try {
-    result = await client.session.messages({ path: { id: sessionId } });
-  } catch (err: unknown) {
-    if (isAuthExpired(err)) {
-      throw new AuthExpiredError("the configured provider", err);
-    }
-    throw err;
-  }
+  const result = await wrapAuthError(() =>
+    client.session.messages({ path: { id: sessionId } }),
+  );
 
   if (result.error) {
     if (isAuthExpired(result.error)) {
