@@ -14,12 +14,18 @@
  * need direct session control (OrganizationAgent, CrossRefAgent, etc.).
  */
 
-import type { SseEvent } from "../session.js";
 import type { ModelSelection, AgentPermissionConfig } from "../types.js";
 
-// ── Re-exports ───────────────────────────────────────────────────────
+// ── SSE Event Types ──────────────────────────────────────────────────
 
-export type { SseEvent };
+/**
+ * Minimal SSE event type for broadcast interception.
+ * We only need to match `message.part.updated` and `session.created` events.
+ */
+export interface SseEvent {
+  type: string;
+  properties: Record<string, unknown>;
+}
 
 // ── Configuration ────────────────────────────────────────────────────
 

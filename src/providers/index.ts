@@ -9,9 +9,6 @@
  * functions.  Adding a new provider only requires registering it here —
  * call sites use {@link createProviderFromConfig} and never branch on
  * provider IDs.
- *
- * Note: SessionClient, SessionTracker, CopilotSessionAdapter are no longer
- * exported — they are internal implementation details of the providers.
  */
 
 import type { Provider, ProviderConfig } from "./types.js";
