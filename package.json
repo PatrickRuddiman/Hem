@@ -31,7 +31,6 @@
     "ink-spinner": "^5.0.0",
     "p-limit": "^7.3.0",
     "react": "^19.2.4",
-    "vectra": "^0.12.3",
     "zod": "^4.3.6"
   },
   "devDependencies": {

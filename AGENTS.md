@@ -3,10 +3,8 @@
 Auto-generated from all feature plans. Last updated: 2026-02-16
 
 ## Active Technologies
-- TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control) (002-doc-quality-standards)
-- Local filesystem (documentation output) + Vectra folder-based vector index (ephemeral per run) + `~/.config/hem/preferences.json` (user preferences) (002-doc-quality-standards)
-
-- TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (server runtime, bundled), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI — interactive prompts, real-time multi-line dashboard), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control) (001-hem-cli)
+- TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI), `better-sqlite3` (local search index via FTS5), `fast-glob` (file discovery), `p-limit` (concurrency control), `zod` (MCP server schema validation)
+- Local filesystem (documentation output) + SQLite FTS5 search index (`.hem/index.sqlite`, ephemeral per run) + `~/.config/hem/preferences.json` (user preferences) + `.hem/config.json` (per-project model selection)
 
 ## Project Structure
 
@@ -44,10 +42,8 @@ TypeScript 5.x, compiled to ESM, targeting Node.js 20+: Follow standard conventi
 - User preferences persisted in `~/.config/hem/preferences.json`
 
 ## Recent Changes
-- 002-doc-quality-standards: Added TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `ink` + `ink-spinner` + `react` (terminal UI), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control)
-
-- 001-hem-cli: Added TypeScript 5.x, compiled to ESM, targeting Node.js 20+ + `@opencode-ai/sdk` (AI backbone), `opencode` (bundled runtime), `commander` (CLI), `vectra` (local vector store), `fast-glob` (file discovery), `p-limit` (concurrency control), `ink` + `ink-spinner` + `react` (terminal UI)
-- 001-hem-cli: Updated spec/plan with auth architecture: first-run prompt, `hem auth` subcommands, dynamic free model discovery, `--model` flag, preferences persistence
+- Replaced the planned Vectra embedding store with a SQLite FTS5 search index (`src/search-index.ts`); removed the `vectra` dependency.
+- 001-hem-cli: Auth architecture — first-run prompt, `hem auth` subcommands, dynamic free model discovery, `--model` flag, preferences persistence.
 
 <!-- MANUAL ADDITIONS START -->
 <!-- MANUAL ADDITIONS END -->
