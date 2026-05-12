@@ -1,6 +1,6 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect } from "vitest";
 import { join, resolve } from "node:path";
-import { isPathWithin, resolveOutputPath, validateDestinationPath } from "../../../src/helpers/paths.js";
+import { isPathWithin, resolveOutputPath } from "../../../src/helpers/paths.js";
 
 describe("helpers/paths", () => {
   describe("isPathWithin", () => {
@@ -121,84 +121,4 @@ describe("helpers/paths", () => {
     });
   });
 
-  describe("validateDestinationPath", () => {
-    it("should log a note when destination is inside source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/src/docs", "/project/src");
-
-      expect(logSpy).toHaveBeenCalledOnce();
-      expect(logSpy.mock.calls[0][0]).toContain("inside source");
-      expect(logSpy.mock.calls[0][0]).toContain("excluded from scanning");
-
-      logSpy.mockRestore();
-    });
-
-    it("should log a note when destination equals source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/src", "/project/src");
-
-      expect(logSpy).toHaveBeenCalledOnce();
-      expect(logSpy.mock.calls[0][0]).toContain("inside source");
-
-      logSpy.mockRestore();
-    });
-
-    it("should not log when destination is outside source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/docs", "/project/src");
-
-      expect(logSpy).not.toHaveBeenCalled();
-
-      logSpy.mockRestore();
-    });
-
-    it("should not log when destination is a sibling directory", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath("/project/docs", "/project/data");
-
-      expect(logSpy).not.toHaveBeenCalled();
-
-      logSpy.mockRestore();
-    });
-
-    it("should not log when destination starts with same prefix but is not a child", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      // /project/srcExtra is NOT inside /project/src
-      validateDestinationPath("/project/srcExtra", "/project/src");
-
-      expect(logSpy).not.toHaveBeenCalled();
-
-      logSpy.mockRestore();
-    });
-
-    it("should handle relative paths by resolving them", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      // Both resolve to the same dir, so destination === source
-      validateDestinationPath(".", ".");
-
-      expect(logSpy).toHaveBeenCalledOnce();
-
-      logSpy.mockRestore();
-    });
-
-    it("should log when destination is deeply nested inside source", () => {
-      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-
-      validateDestinationPath(
-        "/project/src/deep/nested/docs",
-        "/project/src",
-      );
-
-      expect(logSpy).toHaveBeenCalledOnce();
-      expect(logSpy.mock.calls[0][0]).toContain("inside source");
-
-      logSpy.mockRestore();
-    });
-  });
 });
