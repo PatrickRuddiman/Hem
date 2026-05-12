@@ -136,7 +136,14 @@ export class IndexAgent extends BaseAgent {
               keyConcepts: Array.isArray(parsed.keyConcepts) ? parsed.keyConcepts : [],
               readingGuideEntries: Array.isArray(parsed.readingGuideEntries) ? parsed.readingGuideEntries : [],
             };
-          } catch {
+          } catch (parseErr) {
+            // Always surface JSON parse failures — chunk produced something the
+            // synthesis step can't reliably interpret.
+            const msg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+            console.warn(
+              `[${tag}] WARNING: chunk ${i + 1}/${chunks.length} returned non-JSON ` +
+                `response; falling back to truncated text. (${msg})`,
+            );
             if (verbose) {
               verbose(`[${tag}] Chunk ${i + 1} response was not valid JSON, using fallback`);
             }
@@ -153,6 +160,7 @@ export class IndexAgent extends BaseAgent {
     // Collect results; use empty fallback for failed chunks so synthesis still runs.
     // Re-throw AuthExpiredError immediately.
     const chunkSummaries: IndexChunkSummary[] = [];
+    let failedChunks = 0;
     for (let i = 0; i < settled.length; i++) {
       const result = settled[i]!;
       if (result.status === "fulfilled") {
@@ -161,17 +169,27 @@ export class IndexAgent extends BaseAgent {
         if (result.reason instanceof AuthExpiredError) {
           throw result.reason;
         }
+        failedChunks++;
+        const msg =
+          result.reason instanceof Error ? result.reason.message : String(result.reason);
         if (verbose) {
-          const msg =
-            result.reason instanceof Error ? result.reason.message : String(result.reason);
           verbose(`[${tag}] chunk ${i + 1}/${chunks.length} failed: ${msg}`);
         }
         chunkSummaries.push({ narrative: "", keyConcepts: [], readingGuideEntries: [] });
       }
     }
 
+    // Always surface chunk failures to stderr so users running without --verbose
+    // know the index page was synthesized from incomplete data.
+    if (failedChunks > 0) {
+      console.warn(
+        `[${tag}] WARNING: ${failedChunks}/${chunks.length} chunk summarisation(s) failed; ` +
+          `index page will be synthesized from incomplete data.`,
+      );
+    }
+
     // 4. Synthesis session — combine chunk summaries into the final index.md
-    const synthesisPrompt = IndexAgent.buildSynthesisPrompt(params, chunkSummaries);
+    const synthesisPrompt = IndexAgent.buildSynthesisPrompt(params, chunkSummaries, failedChunks);
     if (verbose) {
       verbose(`[${tag}] Synthesis prompt: ${synthesisPrompt.length.toLocaleString()} chars`);
     }
@@ -533,6 +551,7 @@ export class IndexAgent extends BaseAgent {
   static buildSynthesisPrompt(
     params: IndexPromptParams,
     chunkSummaries: IndexChunkSummary[],
+    failedChunks = 0,
   ): string {
     const { projectName, destinationPath, allDocFiles } = params;
     const parts: string[] = [];
@@ -549,6 +568,16 @@ export class IndexAgent extends BaseAgent {
       `in the destination directory. When you are done, stop.`,
       "",
     );
+
+    if (failedChunks > 0) {
+      parts.push(
+        `**DATA QUALITY CAVEAT**: ${failedChunks} of ${chunkSummaries.length} chunk`,
+        `summarisation pass(es) failed and were replaced with empty placeholders.`,
+        `Acknowledge this gap explicitly in the index narrative rather than`,
+        `inventing details about the missing chunks.`,
+        "",
+      );
+    }
 
     // 2. Where to write
     parts.push(

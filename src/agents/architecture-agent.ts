@@ -214,6 +214,7 @@ export class ArchitectureAgent extends BaseAgent {
     // Collect results; use empty fallback for failed chunks so synthesis still runs.
     // Re-throw AuthExpiredError immediately.
     const chunkSummaries: ArchChunkSummary[] = [];
+    let failedChunks = 0;
     for (let i = 0; i < settled.length; i++) {
       const result = settled[i]!;
       if (result.status === "fulfilled") {
@@ -222,14 +223,24 @@ export class ArchitectureAgent extends BaseAgent {
         if (result.reason instanceof AuthExpiredError) {
           throw result.reason;
         }
+        failedChunks++;
+        const msg =
+          result.reason instanceof Error ? result.reason.message : String(result.reason);
         if (verbose) {
-          const msg =
-            result.reason instanceof Error ? result.reason.message : String(result.reason);
           verbose(`[${tag}] chunk-${i + 1}/${chunks.length} failed: ${msg}`);
         }
         // Push an empty fallback so the synthesis index is not skewed
         chunkSummaries.push(ArchitectureAgent.parseChunkSummary("", i));
       }
+    }
+
+    // Always surface chunk failures to stderr so users running without --verbose
+    // know the architecture overview was synthesized from incomplete data.
+    if (failedChunks > 0) {
+      console.warn(
+        `[${tag}] WARNING: ${failedChunks}/${chunks.length} chunk summarisation(s) failed; ` +
+          `architecture overview will be synthesized from incomplete data.`,
+      );
     }
 
     // 3. Final synthesis — combine chunk summaries into architecture.md
@@ -242,6 +253,7 @@ export class ArchitectureAgent extends BaseAgent {
     const synthesisPrompt = ArchitectureAgent.buildSynthesisPrompt(
       params,
       chunkSummaries,
+      failedChunks,
     );
     if (verbose) {
       verbose(
@@ -657,6 +669,7 @@ export class ArchitectureAgent extends BaseAgent {
   static buildSynthesisPrompt(
     params: ArchPromptParams,
     chunkSummaries: ArchChunkSummary[],
+    failedChunks = 0,
   ): string {
     const { projectName, sourceRoot, destinationPath, allDocFiles } = params;
 
@@ -676,6 +689,17 @@ export class ArchitectureAgent extends BaseAgent {
       `Synthesize them into a unified architecture overview.`,
       "",
     );
+
+    if (failedChunks > 0) {
+      parts.push(
+        `**DATA QUALITY CAVEAT**: ${failedChunks} of ${chunkSummaries.length} chunk`,
+        `summarisation pass(es) failed and were replaced with empty placeholders.`,
+        `Some areas of the codebase therefore have no findings in this synthesis.`,
+        `Acknowledge this gap explicitly in the architecture overview rather than`,
+        `inventing details about the missing chunks.`,
+        "",
+      );
+    }
 
     // 2. Where to write
     parts.push(

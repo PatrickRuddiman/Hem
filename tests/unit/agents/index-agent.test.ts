@@ -450,6 +450,23 @@ describe("IndexAgent.buildSynthesisPrompt", () => {
     expect(prompt).toContain("## Quality standards");
     expect(prompt).toContain("Google Markdown style guide");
   });
+
+  it("includes a DATA QUALITY CAVEAT when failedChunks > 0", () => {
+    const params = makeParams();
+    const summaries = [
+      { narrative: "a", keyConcepts: [], readingGuideEntries: [] },
+      { narrative: "b", keyConcepts: [], readingGuideEntries: [] },
+    ];
+    const prompt = IndexAgent.buildSynthesisPrompt(params, summaries, 1);
+    expect(prompt).toContain("DATA QUALITY CAVEAT");
+    expect(prompt).toContain("1 of 2");
+  });
+
+  it("omits the DATA QUALITY CAVEAT when failedChunks is 0 (default)", () => {
+    const params = makeParams();
+    const prompt = IndexAgent.buildSynthesisPrompt(params, []);
+    expect(prompt).not.toContain("DATA QUALITY CAVEAT");
+  });
 });
 
 // ── run() ───────────────────────────────────────────────────────────────
@@ -694,6 +711,56 @@ describe("IndexAgent.run (parallel chunk processing)", () => {
     });
 
     await expect(new IndexAgent(provider).run(params)).resolves.not.toThrow();
+  });
+
+  it("writes a stderr WARNING when one or more chunks fail", async () => {
+    const params = makeLargeParams();
+    const provider = makeProvider();
+    let callCount = 0;
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      callCount++;
+      if (callCount === 2) throw new Error("Simulated chunk failure");
+      return CHUNK_RESPONSE;
+    });
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let warnCalls: unknown[][] = [];
+    try {
+      await new IndexAgent(provider).run(params);
+    } finally {
+      warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+      warnSpy.mockRestore();
+    }
+
+    const warnings = warnCalls
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes("WARNING") && s.includes("chunk summarisation"));
+    expect(warnings.length).toBeGreaterThan(0);
+  });
+
+  it("writes a stderr WARNING when a chunk returns non-JSON content", async () => {
+    const params = makeLargeParams();
+    const provider = makeProvider();
+    let callCount = 0;
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      callCount++;
+      if (callCount === 1) return "this is not JSON at all";
+      return CHUNK_RESPONSE;
+    });
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let warnCalls: unknown[][] = [];
+    try {
+      await new IndexAgent(provider).run(params);
+    } finally {
+      warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+      warnSpy.mockRestore();
+    }
+
+    const warnings = warnCalls
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes("WARNING") && s.includes("non-JSON"));
+    expect(warnings.length).toBeGreaterThan(0);
   });
 
   it("re-throws AuthExpiredError from within a chunk", async () => {

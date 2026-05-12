@@ -1043,6 +1043,23 @@ describe("ArchitectureAgent.buildSynthesisPrompt", () => {
     expect(prompt).toContain("**Summary**:");
     expect(prompt).toContain("Only a summary.");
   });
+
+  it("includes a DATA QUALITY CAVEAT when failedChunks > 0", () => {
+    const params = makeParams();
+    const summaries = [makeChunkSummary(), makeChunkSummary({ chunkIndex: 1 })];
+
+    const prompt = ArchitectureAgent.buildSynthesisPrompt(params, summaries, 1);
+    expect(prompt).toContain("DATA QUALITY CAVEAT");
+    expect(prompt).toContain("1 of 2");
+  });
+
+  it("omits the DATA QUALITY CAVEAT when failedChunks is 0 (default)", () => {
+    const params = makeParams();
+    const summaries = [makeChunkSummary()];
+
+    const prompt = ArchitectureAgent.buildSynthesisPrompt(params, summaries);
+    expect(prompt).not.toContain("DATA QUALITY CAVEAT");
+  });
 });
 
 // ── run() chunked mode ──────────────────────────────────────────────────
@@ -1184,6 +1201,62 @@ describe("ArchitectureAgent.run (parallel chunk processing)", () => {
 
     // Should not throw — failed chunks get empty fallback
     await expect(new ArchitectureAgent(provider).run(params)).resolves.not.toThrow();
+  });
+
+  it("writes a stderr WARNING when one or more chunks fail", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const provider = makeProvider();
+    let callCount = 0;
+    (provider.prompt as ReturnType<typeof vi.fn>).mockImplementation(
+      async (_sid: string, _text: string, opts?: { agent?: string }) => {
+        callCount++;
+        if (opts?.agent === "hem-arch" && callCount === 2) {
+          throw new Error("Simulated chunk failure");
+        }
+        return CHUNK_RESPONSE;
+      },
+    );
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let runErr: unknown;
+    let warnCalls: unknown[][] = [];
+    try {
+      await new ArchitectureAgent(provider).run(params);
+    } catch (e) {
+      runErr = e;
+    } finally {
+      warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+      warnSpy.mockRestore();
+    }
+
+    if (runErr) throw runErr;
+    const warnings = warnCalls
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes("WARNING"));
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(warnings.some((s) => s.includes("chunk summarisation"))).toBe(true);
+  });
+
+  it("does NOT write a stderr WARNING when all chunks succeed", async () => {
+    const params = makeLargeParams();
+    if (ArchitectureAgent.buildPrompt(params).length <= ARCH_PROMPT_CHAR_LIMIT) return;
+
+    const provider = makeProvider({ promptResult: CHUNK_RESPONSE });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    let warnCalls: unknown[][] = [];
+    try {
+      await new ArchitectureAgent(provider).run(params);
+    } finally {
+      warnCalls = warnSpy.mock.calls.map((c) => [...c]);
+      warnSpy.mockRestore();
+    }
+
+    const warnings = warnCalls
+      .map((c) => String(c[0]))
+      .filter((s) => s.includes("chunk summarisation"));
+    expect(warnings.length).toBe(0);
   });
 
   it("re-throws AuthExpiredError from within a chunk", async () => {
