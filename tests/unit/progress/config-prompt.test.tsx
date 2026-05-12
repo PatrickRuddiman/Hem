@@ -256,6 +256,84 @@ describe("progress — ConfigPrompt", () => {
 
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  // ── Disabled (uninstalled-backbone) options ─────────────────────────
+
+  it("starts the cursor on the first non-disabled option", async () => {
+    const onSelect = vi.fn();
+    const opts: ConfigOption[] = [
+      {
+        value: { providerID: "opencode", modelID: "default" },
+        label: "\u2717 OpenCode (opencode)",
+        description: "not installed",
+        disabled: true,
+      },
+      {
+        value: { providerID: "github-copilot", modelID: "default" },
+        label: "\u2713 GitHub Copilot (copilot)",
+        description: "installed",
+        disabled: false,
+      },
+    ];
+    const { stdin } = render(<ConfigPrompt options={opts} onSelect={onSelect} />);
+
+    // Press Enter immediately — should select the second (selectable) option,
+    // not the first (disabled) one.
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(opts[1]!.value);
+  });
+
+  it("skips disabled options during arrow-key navigation", async () => {
+    const onSelect = vi.fn();
+    const opts: ConfigOption[] = [
+      {
+        value: { providerID: "a", modelID: "x" },
+        label: "Selectable A",
+      },
+      {
+        value: { providerID: "b", modelID: "x" },
+        label: "\u2717 Disabled B",
+        disabled: true,
+      },
+      {
+        value: { providerID: "c", modelID: "x" },
+        label: "Selectable C",
+      },
+    ];
+    const { stdin } = render(<ConfigPrompt options={opts} onSelect={onSelect} />);
+
+    // Cursor starts at A. One ARROW_DOWN should land on C, skipping B.
+    stdin.write(ARROW_DOWN);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).toHaveBeenCalledWith(opts[2]!.value);
+  });
+
+  it("does not call onSelect when Enter is pressed and every option is disabled", async () => {
+    const onSelect = vi.fn();
+    const opts: ConfigOption[] = [
+      {
+        value: { providerID: "a", modelID: "x" },
+        label: "\u2717 Disabled A",
+        disabled: true,
+      },
+      {
+        value: { providerID: "b", modelID: "x" },
+        label: "\u2717 Disabled B",
+        disabled: true,
+      },
+    ];
+    const { stdin } = render(<ConfigPrompt options={opts} onSelect={onSelect} />);
+
+    stdin.write(ENTER);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(onSelect).not.toHaveBeenCalled();
+  });
 });
 
 // ── Viewport scrolling ────────────────────────────────────────────────

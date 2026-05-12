@@ -253,7 +253,7 @@ describe("CLI entry point — handleConfig", () => {
       );
     });
 
-    it("calls renderAndWait twice when provider has models", async () => {
+    it("calls renderAndWait three times when provider has models (backbone + provider + model pickers)", async () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue(connectedState),
         listProviderModels: vi.fn().mockResolvedValue([
@@ -261,13 +261,17 @@ describe("CLI entry point — handleConfig", () => {
           { id: "claude-sonnet-4", name: "Claude Sonnet 4" },
         ]),
         renderAndWait: vi.fn()
+          // 1: backbone picker → opencode
+          .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" })
+          // 2: provider picker → anthropic
           .mockResolvedValueOnce({ providerID: "anthropic", modelID: "default" })
+          // 3: model picker → claude-opus-4-6
           .mockResolvedValueOnce({ providerID: "anthropic", modelID: "claude-opus-4-6" }),
       });
 
       await handleConfig(deps);
 
-      expect(deps.renderAndWait).toHaveBeenCalledTimes(2);
+      expect(deps.renderAndWait).toHaveBeenCalledTimes(3);
       expect(deps.saveProjectConfig).toHaveBeenCalledWith({
         model: { providerID: "anthropic", modelID: "claude-opus-4-6" },
       });
@@ -288,9 +292,11 @@ describe("CLI entry point — handleConfig", () => {
         listProviderModels: vi.fn().mockResolvedValue([
           { id: "opus-4.6", name: "GitHub Copilot \u2014 opus-4.6", providerID: "github-copilot" },
         ]),
-        // First call: provider selection → opencode
-        // Second call: model selection → call the factory to extract the generated option values
+        // 1: backbone picker → opencode
+        // 2: provider picker → opencode
+        // 3: model picker → call the factory to extract the generated option values
         renderAndWait: vi.fn()
+          .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" } satisfies ModelSelection)
           .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" } satisfies ModelSelection)
           .mockImplementationOnce(async (factory: (resolve: (v: ModelSelection) => void) => any) => {
             // Call the factory to inspect the option values it generates
@@ -314,12 +320,18 @@ describe("CLI entry point — handleConfig", () => {
       const deps = createMockDeps({
         detectAuthState: vi.fn().mockResolvedValue(connectedState),
         listProviderModels: vi.fn().mockResolvedValue([]),
-        renderAndWait: vi.fn().mockResolvedValue({ providerID: "anthropic", modelID: "default" }),
+        renderAndWait: vi.fn()
+          // 1: backbone picker → opencode
+          .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" })
+          // 2: provider picker → anthropic
+          .mockResolvedValueOnce({ providerID: "anthropic", modelID: "default" }),
       });
 
       await handleConfig(deps);
 
-      expect(deps.renderAndWait).toHaveBeenCalledTimes(1);
+      // Backbone picker + provider picker — no model picker because there are
+      // no models to choose from.
+      expect(deps.renderAndWait).toHaveBeenCalledTimes(2);
       expect(deps.saveProjectConfig).toHaveBeenCalledWith({
         model: { providerID: "anthropic", modelID: "default" },
       });
@@ -359,15 +371,21 @@ describe("CLI entry point — handleConfig", () => {
       expect(msg).toContain("copilot");
     });
 
-    it("saves a copilot-only config when only copilot is available", async () => {
+    it("saves a copilot config when the user picks copilot in the backbone picker", async () => {
       const deps = createMockDeps({
         getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: true }),
+        // User picks the copilot row in the backbone picker.
+        renderAndWait: vi.fn().mockResolvedValueOnce({
+          providerID: "github-copilot",
+          modelID: "default",
+        } satisfies ModelSelection),
       });
 
       const result = await handleConfig(deps);
 
       expect(result).not.toBeNull();
       expect(result!.command).toBe("config");
+      // Copilot path skips the opencode server entirely.
       expect(deps.createOpencode).not.toHaveBeenCalled();
       expect(deps.detectAuthState).not.toHaveBeenCalled();
       expect(deps.saveProjectConfig).toHaveBeenCalledTimes(1);
@@ -380,6 +398,11 @@ describe("CLI entry point — handleConfig", () => {
       const deps = createMockDeps({
         getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
         detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        renderAndWait: vi.fn()
+          // 1: backbone picker → opencode
+          .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" })
+          // 2: provider picker → anthropic
+          .mockResolvedValueOnce({ providerID: "anthropic", modelID: "default" }),
       });
 
       await handleConfig(deps);
@@ -388,7 +411,48 @@ describe("CLI entry point — handleConfig", () => {
       expect(deps.detectAuthState).toHaveBeenCalled();
     });
 
-    it("annotates the picker with red \u2717 'not installed' for unreachable backbones", async () => {
+    it("renders the backbone picker with green \u2713 / red \u2717 indicators for every supported backbone", async () => {
+      let capturedOptions: Array<{ label: string; description: string; disabled?: boolean }> = [];
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+        renderAndWait: vi.fn()
+          // 1: backbone picker — capture options, then pick opencode so the
+          // rest of the flow proceeds without crashing.
+          .mockImplementationOnce(async (factory: any) => {
+            const element = factory(() => {});
+            capturedOptions = element.props.options.map((o: any) => ({
+              label: o.label,
+              description: o.description,
+              disabled: o.disabled,
+            }));
+            return { providerID: "opencode", modelID: "default" };
+          })
+          // 2: provider picker → anthropic
+          .mockResolvedValueOnce({ providerID: "anthropic", modelID: "default" }),
+      });
+
+      await handleConfig(deps);
+
+      expect(capturedOptions.length).toBe(2);
+      const opencodeOpt = capturedOptions.find((o) => o.label.includes("OpenCode"));
+      const copilotOpt = capturedOptions.find((o) => o.label.includes("GitHub Copilot"));
+
+      // OpenCode is installed → green check, selectable, "installed" description.
+      expect(opencodeOpt).toBeDefined();
+      expect(opencodeOpt!.label).toContain("\u2713");
+      expect(opencodeOpt!.label).not.toContain("\u2717");
+      expect(opencodeOpt!.disabled).toBe(false);
+      expect(opencodeOpt!.description).toBe("installed");
+
+      // Copilot is missing → red ✗, disabled, install hint in description.
+      expect(copilotOpt).toBeDefined();
+      expect(copilotOpt!.label).toContain("\u2717");
+      expect(copilotOpt!.disabled).toBe(true);
+      expect(copilotOpt!.description).toContain("@github/copilot");
+    });
+
+    it("annotates the connected-providers picker with red \u2717 'not installed' for unreachable backbones", async () => {
       const copilotState = {
         hasCredentials: true,
         connectedProviders: [
@@ -402,14 +466,18 @@ describe("CLI entry point — handleConfig", () => {
       const deps = createMockDeps({
         getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
         detectAuthState: vi.fn().mockResolvedValue(copilotState),
-        renderAndWait: vi.fn().mockImplementationOnce(async (factory: any) => {
-          const element = factory(() => {});
-          capturedOptions = element.props.options.map((o: any) => ({
-            label: o.label,
-            description: o.description,
-          }));
-          return { providerID: "anthropic", modelID: "default" };
-        }),
+        renderAndWait: vi.fn()
+          // 1: backbone picker → opencode (we're testing the *next* picker)
+          .mockResolvedValueOnce({ providerID: "opencode", modelID: "default" })
+          // 2: connected-providers picker — capture options
+          .mockImplementationOnce(async (factory: any) => {
+            const element = factory(() => {});
+            capturedOptions = element.props.options.map((o: any) => ({
+              label: o.label,
+              description: o.description,
+            }));
+            return { providerID: "anthropic", modelID: "default" };
+          }),
       });
 
       await handleConfig(deps);

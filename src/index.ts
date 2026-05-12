@@ -1410,15 +1410,60 @@ function printBackboneStatus(
 }
 
 /**
+ * Build the top-level backbone picker shown by `hem config`.
+ *
+ * Always lists every supported backbone with a green \u2713 / red \u2717
+ * indicator so the user sees the full set of options and which ones are
+ * installed. Disabled (uninstalled) entries are not selectable — Enter
+ * skips them — and the description carries the install hint.
+ *
+ * Each option's `value.providerID` is the canonical opencode-side
+ * identifier the rest of hem expects (e.g. `github-copilot`, not the
+ * backbone slug `copilot`).
+ */
+function buildBackbonePickerOptions(
+  availability: BackboneAvailability,
+): ConfigOption[] {
+  const PROVIDER_FOR_BACKBONE: Record<keyof BackboneAvailability, string> = {
+    opencode: "opencode",
+    copilot: "github-copilot",
+  };
+  const LABEL_FOR_BACKBONE: Record<keyof BackboneAvailability, string> = {
+    opencode: "OpenCode",
+    copilot: "GitHub Copilot",
+  };
+  return (Object.keys(BACKBONES) as Array<keyof BackboneAvailability>).map((id) => {
+    const meta = BACKBONES[id];
+    const installed = availability[id];
+    const icon = installed ? "\u2713" : "\u2717";
+    const label = `${icon} ${LABEL_FOR_BACKBONE[id]} (${id})`;
+    const description = installed
+      ? "installed"
+      : `not installed — install with: ${meta.installHint}`;
+    return {
+      value: { providerID: PROVIDER_FOR_BACKBONE[id], modelID: "default" },
+      label,
+      description,
+      disabled: !installed,
+    };
+  });
+}
+
+/**
  * Handle the `config` subcommand.
  *
- * Interactively prompts the user to select a provider/model and saves
- * the configuration to `{cwd}/.hem/config.json`.
+ * Always opens with a backbone picker that lists every supported
+ * provider backbone (currently opencode and copilot) with a green \u2713
+ * "installed" or red \u2717 "not installed" indicator alongside an
+ * install hint. The user picks an installed backbone; uninstalled ones
+ * are visible but not selectable.
  *
- * Gracefully degrades when the opencode CLI is missing: if copilot is
- * available, saves a copilot-only config without spinning up the opencode
- * server; if neither backbone is available, prints install hints for both
- * and exits non-zero.
+ *   - Pick `opencode` → start the opencode server, run the existing
+ *     auth-detect + sub-provider/model selection flow.
+ *   - Pick `copilot`  → save `{providerID: "github-copilot", modelID: "default"}`
+ *     directly (no opencode server needed).
+ *   - No backbones installed → print install hints for all of them and
+ *     exit non-zero.
  */
 export async function handleConfig(
   deps: ConfigDeps = defaultDeps,
@@ -1436,19 +1481,28 @@ export async function handleConfig(
     return null;
   }
 
-  // Copilot-only path — opencode isn't installed, so skip server startup
-  // entirely and save a static copilot config. The user can still bring up
-  // opencode later by installing it and re-running `hem config`.
-  if (!availability.opencode) {
-    process.stderr.write(formatOpencodeMissing("`hem config`"));
-    const model = { providerID: "github-copilot", modelID: "default" };
-    await deps.saveProjectConfig({ model });
-    console.log(`  \u2713 Configuration saved to .hem/config.json\n`);
-    console.log(`    Provider: ${model.providerID}`);
-    console.log(`    Model:    ${model.modelID} (copilot picks a default)\n`);
+  // Step 1 — top-level backbone picker. Always shows every supported
+  // backbone with an availability indicator so the user can see what's
+  // installed without having to inspect their PATH.
+  const backboneSelection = await deps.renderAndWait<ModelSelection>((resolve) =>
+    React.createElement(ConfigPrompt, {
+      options: buildBackbonePickerOptions(availability),
+      onSelect: resolve,
+      title: "Select a provider backbone:",
+    }),
+  );
+
+  // Copilot path — no opencode server needed.
+  if (backboneSelection.providerID === "github-copilot") {
+    await deps.saveProjectConfig({ model: backboneSelection });
+    console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);
+    console.log(`    Provider: ${backboneSelection.providerID}`);
+    console.log(`    Model:    ${backboneSelection.modelID} (copilot picks a default)\n`);
     return cliOptions;
   }
 
+  // Opencode path — start the server and continue with the existing
+  // auth-detect + sub-provider/model selection flow.
   const { client, server } = await deps.startWithRetry(async () => {
     const port = await deps.findFreePort();
     return deps.createOpencode({ port });

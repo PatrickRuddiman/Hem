@@ -477,6 +477,15 @@ export interface ConfigOption {
   label: string;
   /** Optional description shown below the label. */
   description?: string;
+  /**
+   * When true, the option is rendered in red (with a leading red marker
+   * supplied by the label) and is **not selectable** — arrow-key
+   * navigation skips over it and Enter does nothing while it is the
+   * "logical" selection. Used for backbones whose CLI is not installed
+   * so the user sees what's missing without being able to pick a broken
+   * choice.
+   */
+  disabled?: boolean;
 }
 
 /** Props for the ConfigPrompt component. */
@@ -503,7 +512,15 @@ export function ConfigPrompt({
   title,
   maxVisible,
 }: ConfigPromptProps): React.ReactElement {
-  const [navState, setNavState] = useState({ selectedIndex: 0, viewportStart: 0 });
+  // Find the first selectable (non-disabled) option to use as the initial
+  // cursor position. If every option is disabled, fall back to 0 so the
+  // picker renders without crashing — Enter will simply be a no-op.
+  const firstSelectable = options.findIndex((o) => !o.disabled);
+  const initialIndex = firstSelectable === -1 ? 0 : firstSelectable;
+  const [navState, setNavState] = useState({
+    selectedIndex: initialIndex,
+    viewportStart: 0,
+  });
   const { selectedIndex, viewportStart } = navState;
   const { stdout } = useStdout();
   // Mirror selectedIndex into a ref so the ENTER branch below reads the latest
@@ -515,24 +532,38 @@ export function ConfigPrompt({
   const terminalRows = stdout?.rows ?? 24;
   const maxVis = maxVisible ?? Math.max(3, Math.floor((terminalRows - 6) / 2));
 
+  // Skip disabled entries while navigating with arrow keys so the cursor
+  // never lands on an unselectable option.
+  const nextSelectable = (from: number, dir: 1 | -1): number | null => {
+    let i = from + dir;
+    while (i >= 0 && i < options.length) {
+      if (!options[i]!.disabled) return i;
+      i += dir;
+    }
+    return null;
+  };
+
   // Use functional updater form so rapid key presses don't read stale state.
   useInput((input, key) => {
     if (key.upArrow) {
       setNavState((prev) => {
-        if (prev.selectedIndex <= 0) return prev;
-        const next = prev.selectedIndex - 1;
+        const next = nextSelectable(prev.selectedIndex, -1);
+        if (next === null) return prev;
         const newViewport = next < prev.viewportStart ? next : prev.viewportStart;
         return { selectedIndex: next, viewportStart: newViewport };
       });
     } else if (key.downArrow) {
       setNavState((prev) => {
-        if (prev.selectedIndex >= options.length - 1) return prev;
-        const next = prev.selectedIndex + 1;
+        const next = nextSelectable(prev.selectedIndex, 1);
+        if (next === null) return prev;
         const newViewport = next >= prev.viewportStart + maxVis ? next - maxVis + 1 : prev.viewportStart;
         return { selectedIndex: next, viewportStart: newViewport };
       });
     } else if (key.return && options.length > 0) {
-      onSelect(options[selectedIndexRef.current]!.value);
+      const current = options[selectedIndexRef.current];
+      if (current && !current.disabled) {
+        onSelect(current.value);
+      }
     }
   });
 
@@ -558,17 +589,24 @@ export function ConfigPrompt({
         const index = viewportStart + i;
         const isSelected = index === selectedIndex;
         const pointer = isSelected ? "\u276F" : " ";
+        // Disabled options always render dim red regardless of cursor
+        // position so they read as "informational, not selectable".
+        const labelColor = option.disabled
+          ? "red"
+          : isSelected
+            ? "cyan"
+            : undefined;
 
         return (
           <Box key={`${option.value.providerID}/${option.value.modelID}`} flexDirection="column" marginLeft={2}>
             <Text>
-              <Text color={isSelected ? "cyan" : undefined} bold={isSelected}>
+              <Text color={labelColor} bold={isSelected && !option.disabled} dimColor={option.disabled}>
                 {pointer} {option.label}
               </Text>
             </Text>
             {option.description && (
               <Text>
-                <Text dimColor>
+                <Text dimColor color={option.disabled ? "red" : undefined}>
                   {"      "}
                   {option.description}
                 </Text>
