@@ -5,8 +5,8 @@ import {
   loadGroupingPriors,
   matchDocFolder,
   normalizeFolderKey,
-} from "../../src/grouping-priors.js";
-import { groupFiles } from "../../src/grouping.js";
+  groupFiles,
+} from "../../src/grouping.js";
 import type { FileInfo } from "../../src/types.js";
 
 const FIXTURES_ROOT = resolve("tests/fixtures/grouping-priors");

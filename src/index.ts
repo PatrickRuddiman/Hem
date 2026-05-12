@@ -65,7 +65,7 @@ import { findFreePort, trackServer, untrackServer, startWithRetry } from "./serv
 import { discoverFiles, detectProjectName } from "./discovery.js";
 import { groupFiles } from "./grouping.js";
 import { buildImportGraph, type ImportAnalysis } from "./import-graph.js";
-import { loadGroupingPriors } from "./grouping-priors.js";
+import { loadGroupingPriors } from "./grouping.js";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ArchitectureAgent } from "./agents/architecture-agent.js";
 import { IndexAgent } from "./agents/index-agent.js";
