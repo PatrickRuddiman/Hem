@@ -207,6 +207,15 @@ describe("multi-agent exploration", () => {
       const result = mergeExplorationFindings("group", [f1, f2]);
       expect(result.text).toBe("Part A handles auth.\n\nPart B handles data.");
     });
+
+    it("trims each text and skips whitespace-only entries", () => {
+      const f1: ExplorationFindings = { groupId: "sub-1", text: "  First.  " };
+      const f2: ExplorationFindings = { groupId: "sub-2", text: "  \n  " };
+      const f3: ExplorationFindings = { groupId: "sub-3", text: "  Second.  " };
+
+      const result = mergeExplorationFindings("group", [f1, f2, f3]);
+      expect(result.text).toBe("First.\n\nSecond.");
+    });
   });
 
   // ── runExploration — multi-agent path ──────────────────────────────
