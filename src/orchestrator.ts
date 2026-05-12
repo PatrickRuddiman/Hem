@@ -55,7 +55,7 @@ export { LARGE_PROJECT_THRESHOLD };
 
 /**
  * Hard ceiling on exploration sub-agents per group.
- * Actual count is computed by `computeAgentsPerGroup()`.
+ * Actual count is computed by `computeExplorationAgentsPerGroup()`.
  */
 export const MAX_EXPLORATION_AGENTS_PER_GROUP = 8;
 
@@ -70,8 +70,13 @@ const MIN_FILES_PER_AGENT = 3;
  * total file count. Returns 1 (no splitting) when below the threshold.
  *
  * Scaling: starts at 4 agents at the threshold, grows to MAX at 2x the threshold.
+ *
+ * Distinct from {@link import("./resources.js").computeAgentsPerGroup} —
+ * resources.ts has a different formula clamped to the system resource ceiling
+ * and is used by the verbose CLI scaling log; this exploration-specific
+ * version drives orchestrator-internal partitioning.
  */
-export function computeAgentsPerGroup(totalFiles: number): number {
+export function computeExplorationAgentsPerGroup(totalFiles: number): number {
   if (totalFiles < LARGE_PROJECT_THRESHOLD) return 1;
 
   const ratio = totalFiles / LARGE_PROJECT_THRESHOLD;
@@ -530,7 +535,7 @@ export async function runExploration(
 
   // Compute total file count to determine if multi-agent exploration is needed
   const totalFiles = groups.reduce((sum, g) => sum + g.files.length, 0);
-  const agentsPerGroup = computeAgentsPerGroup(totalFiles);
+  const agentsPerGroup = computeExplorationAgentsPerGroup(totalFiles);
   const isMultiAgent = agentsPerGroup > 1;
 
   if (verbose && isMultiAgent) {
@@ -1125,7 +1130,7 @@ export async function generateDocumentation(
 
   // ── Multi-agent documentation detection ──────────────────────────
   const totalFiles = groups.reduce((sum, g) => sum + g.files.length, 0);
-  const docAgentsPerGroup = computeAgentsPerGroup(totalFiles);
+  const docAgentsPerGroup = computeExplorationAgentsPerGroup(totalFiles);
   const isMultiAgentDoc = docAgentsPerGroup > 1;
 
   if (verbose) {
