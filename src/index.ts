@@ -76,7 +76,13 @@ import { OrganizationAgent } from "./agents/organization-agent.js";
 import { CrossRefAgent } from "./agents/crossref-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import type { Provider } from "./providers/types.js";
-import { createProviderFromConfig } from "./providers/index.js";
+import {
+  BACKBONES,
+  backboneForProviderID,
+  createProviderFromConfig,
+  getBackboneAvailability,
+  type BackboneAvailability,
+} from "./providers/index.js";
 import { generateDocumentation, getExitCode } from "./orchestrator.js";
 import { SearchIndex } from "./search-index.js";
 import { computeMaxConcurrency, describeResourceLimits, LARGE_PROJECT_THRESHOLD, computeAgentsPerGroup } from "./resources.js";
@@ -166,6 +172,7 @@ export interface Dependencies {
   detectChangedDocs: typeof detectChangedDocs;
   writeChangelogEntry: typeof writeChangelogEntry;
   scopeToChangedFiles: typeof scopeToChangedFiles;
+  getBackboneAvailability: typeof getBackboneAvailability;
 }
 
 /**
@@ -181,6 +188,7 @@ export type AuthDeps = Pick<
   | "handleAuthLogin"
   | "handleAuthList"
   | "handleAuthLogout"
+  | "getBackboneAvailability"
 >;
 
 /** Subset of {@link Dependencies} actually needed by `handleConfig`. */
@@ -194,6 +202,7 @@ export type ConfigDeps = Pick<
   | "saveProjectConfig"
   | "renderAndWait"
   | "listProviderModels"
+  | "getBackboneAvailability"
 >;
 
 /** Subset of {@link Dependencies} needed by the internal selectProviderAndModel. */
@@ -236,6 +245,7 @@ export const defaultDeps: Dependencies = {
   detectChangedDocs,
   writeChangelogEntry,
   scopeToChangedFiles,
+  getBackboneAvailability,
 };
 
 // ── Search index helpers ────────────────────────────────────────────────
@@ -1182,6 +1192,12 @@ export async function handleGenerate(
 
 /**
  * Handle the `auth` subcommand.
+ *
+ * Gracefully degrades when the opencode CLI is missing: rather than
+ * crashing with `spawn opencode ENOENT`, prints a backbone-availability
+ * report so the user knows what to install. Login/logout require opencode
+ * today (the auth flows are opencode-managed); copilot uses GitHub
+ * authentication outside hem (`$GITHUB_TOKEN` or `gh auth login`).
  */
 export async function handleAuth(
   action: string | undefined,
@@ -1204,6 +1220,23 @@ export async function handleAuth(
     authTarget: target,
   };
 
+  const resolvedAction = cliOptions.authAction ?? "login";
+  const availability = deps.getBackboneAvailability();
+
+  // Without opencode, none of the SDK-driven auth flows can run. Surface a
+  // useful report instead of letting cross-spawn raise ENOENT.
+  if (!availability.opencode) {
+    if (resolvedAction === "list") {
+      printBackboneStatus(availability, (msg) => process.stdout.write(msg));
+    } else {
+      process.stderr.write(
+        formatOpencodeMissing(`\`hem auth ${resolvedAction}\``),
+      );
+      process.exitCode = 2;
+    }
+    return cliOptions;
+  }
+
   const { client, server } = await deps.startWithRetry(async () => {
     const port = await deps.findFreePort();
     return deps.createOpencode({ port });
@@ -1211,8 +1244,6 @@ export async function handleAuth(
   trackServer(() => server.close());
 
   try {
-    const resolvedAction = cliOptions.authAction ?? "login";
-
     switch (resolvedAction) {
       case "login":
         await deps.handleAuthLogin(client);
@@ -1242,12 +1273,22 @@ async function selectProviderAndModel(
   deps: SelectProviderDeps,
   client: OpencodeClient,
   providers: AuthState["connectedProviders"],
+  availability: BackboneAvailability,
 ): Promise<ModelSelection> {
-  const providerOptions: ConfigOption[] = providers.map((p) => ({
-    value: { providerID: p.id, modelID: "default" },
-    label: p.id === "opencode" ? "OpenCode" : p.name,
-    description: `(${p.authMethod})`,
-  }));
+  const providerOptions: ConfigOption[] = providers.map((p) => {
+    const backbone = backboneForProviderID(p.id);
+    const reachable = availability[backbone];
+    const baseLabel = p.id === "opencode" ? "OpenCode" : p.name;
+    const label = reachable ? baseLabel : `${baseLabel} \u2717 (not installed)`;
+    const description = reachable
+      ? `(${p.authMethod})`
+      : `(${p.authMethod}) — install: ${BACKBONES[backbone].installHint}`;
+    return {
+      value: { providerID: p.id, modelID: "default" },
+      label,
+      description,
+    };
+  });
 
   const providerSelection = await deps.renderAndWait<ModelSelection>(
     (resolve) =>
@@ -1299,10 +1340,64 @@ async function selectProviderAndModel(
 }
 
 /**
+ * Format a "no backbones available" error listing every supported
+ * backbone CLI and its install hint. Used when both `opencode` and
+ * `copilot` are missing — hem has nothing to fall back to.
+ */
+function formatNoBackbones(): string {
+  const lines = [
+    "No model backbone is available. Install at least one of:",
+    ...Object.entries(BACKBONES).map(
+      ([id, b]) => `  ${id}\t${b.installHint}`,
+    ),
+    "",
+  ];
+  return lines.join("\n") + "\n";
+}
+
+/**
+ * Format a "opencode CLI missing" error with an install hint. Optional
+ * `context` describes which subcommand needs opencode (e.g. "auth login").
+ */
+function formatOpencodeMissing(context?: string): string {
+  const intro = context
+    ? `${context} requires the opencode CLI, which was not found on PATH.\n`
+    : "The opencode CLI was not found on PATH.\n";
+  return (
+    `\n  \u2717 ${intro}` +
+    `    Install: ${BACKBONES.opencode.installHint}\n\n`
+  );
+}
+
+/**
+ * Print a backbone-availability report (one line per known backbone with a
+ * green \u2713 or red \u2717 indicator). Used by `hem auth list` and the
+ * config picker UI to make missing CLIs obvious.
+ */
+function printBackboneStatus(
+  availability: BackboneAvailability,
+  writeFn: (msg: string) => void,
+): void {
+  writeFn("\n  Backbones:\n");
+  for (const [id, meta] of Object.entries(BACKBONES)) {
+    const ok = availability[id as keyof BackboneAvailability];
+    const icon = ok ? "\u2713" : "\u2717";
+    const tag = ok ? "installed" : `not installed (${meta.installHint})`;
+    writeFn(`    ${icon} ${id}  ${tag}\n`);
+  }
+  writeFn("\n");
+}
+
+/**
  * Handle the `config` subcommand.
  *
  * Interactively prompts the user to select a provider/model and saves
  * the configuration to `{cwd}/.hem/config.json`.
+ *
+ * Gracefully degrades when the opencode CLI is missing: if copilot is
+ * available, saves a copilot-only config without spinning up the opencode
+ * server; if neither backbone is available, prints install hints for both
+ * and exits non-zero.
  */
 export async function handleConfig(
   deps: ConfigDeps = defaultDeps,
@@ -1311,6 +1406,27 @@ export async function handleConfig(
     command: "config",
     verbose: false,
   };
+
+  const availability = deps.getBackboneAvailability();
+
+  if (!availability.opencode && !availability.copilot) {
+    process.stderr.write(formatNoBackbones());
+    process.exitCode = 2;
+    return null;
+  }
+
+  // Copilot-only path — opencode isn't installed, so skip server startup
+  // entirely and save a static copilot config. The user can still bring up
+  // opencode later by installing it and re-running `hem config`.
+  if (!availability.opencode) {
+    process.stderr.write(formatOpencodeMissing("`hem config`"));
+    const model = { providerID: "github-copilot", modelID: "default" };
+    await deps.saveProjectConfig({ model });
+    console.log(`  \u2713 Configuration saved to .hem/config.json\n`);
+    console.log(`    Provider: ${model.providerID}`);
+    console.log(`    Model:    ${model.modelID} (copilot picks a default)\n`);
+    return cliOptions;
+  }
 
   const { client, server } = await deps.startWithRetry(async () => {
     const port = await deps.findFreePort();
@@ -1347,6 +1463,7 @@ export async function handleConfig(
       deps,
       client,
       authState.connectedProviders,
+      availability,
     );
     await deps.saveProjectConfig({ model });
     console.log(`\n  \u2713 Configuration saved to .hem/config.json\n`);

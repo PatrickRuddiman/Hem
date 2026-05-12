@@ -339,4 +339,86 @@ describe("CLI entry point — handleConfig", () => {
       expect(result!.command).toBe("config");
     });
   });
+
+  // ── Backbone availability ─────────────────────────────────────────
+
+  describe("backbone availability", () => {
+    it("errors with install hints when neither backbone CLI is available", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: false }),
+      });
+
+      const result = await handleConfig(deps);
+
+      expect(result).toBeNull();
+      expect(process.exitCode).toBe(2);
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+      const msg = stderrSpy.mock.calls.map((c) => c[0]).join("");
+      expect(msg).toContain("No model backbone is available");
+      expect(msg).toContain("opencode");
+      expect(msg).toContain("copilot");
+    });
+
+    it("saves a copilot-only config when only copilot is available", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: true }),
+      });
+
+      const result = await handleConfig(deps);
+
+      expect(result).not.toBeNull();
+      expect(result!.command).toBe("config");
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+      expect(deps.detectAuthState).not.toHaveBeenCalled();
+      expect(deps.saveProjectConfig).toHaveBeenCalledTimes(1);
+      expect(deps.saveProjectConfig).toHaveBeenCalledWith({
+        model: { providerID: "github-copilot", modelID: "default" },
+      });
+    });
+
+    it("starts the opencode server normally when opencode CLI is available", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
+        detectAuthState: vi.fn().mockResolvedValue(connectedState),
+      });
+
+      await handleConfig(deps);
+
+      expect(deps.createOpencode).toHaveBeenCalledTimes(1);
+      expect(deps.detectAuthState).toHaveBeenCalled();
+    });
+
+    it("annotates the picker with red \u2717 'not installed' for unreachable backbones", async () => {
+      const copilotState = {
+        hasCredentials: true,
+        connectedProviders: [
+          { id: "github-copilot", name: "GitHub Copilot", authMethod: "env-var" as const },
+          { id: "anthropic", name: "Anthropic", authMethod: "api-key" as const },
+        ],
+        activeModel: undefined,
+        isFirstRun: false,
+      };
+      let capturedOptions: Array<{ label: string; description: string }> = [];
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
+        detectAuthState: vi.fn().mockResolvedValue(copilotState),
+        renderAndWait: vi.fn().mockImplementationOnce(async (factory: any) => {
+          const element = factory(() => {});
+          capturedOptions = element.props.options.map((o: any) => ({
+            label: o.label,
+            description: o.description,
+          }));
+          return { providerID: "anthropic", modelID: "default" };
+        }),
+      });
+
+      await handleConfig(deps);
+
+      const copilotOpt = capturedOptions.find((o) => o.label.includes("GitHub Copilot"));
+      const anthropicOpt = capturedOptions.find((o) => o.label.includes("Anthropic"));
+      expect(copilotOpt?.label).toMatch(/\u2717 \(not installed\)/);
+      expect(copilotOpt?.description).toContain("@github/copilot");
+      expect(anthropicOpt?.label).not.toContain("\u2717");
+    });
+  });
 });

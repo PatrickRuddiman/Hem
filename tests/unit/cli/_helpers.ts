@@ -216,6 +216,10 @@ export function createMockDeps(overrides?: Partial<Dependencies>): Dependencies 
     scopeToChangedFiles: vi.fn().mockImplementation(
       (allFiles: any[]) => allFiles,
     ),
+    getBackboneAvailability: vi.fn().mockReturnValue({
+      opencode: true,
+      copilot: true,
+    }),
     ...overrides,
   };
 

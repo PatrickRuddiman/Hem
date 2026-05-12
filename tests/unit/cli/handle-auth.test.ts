@@ -191,4 +191,66 @@ describe("CLI entry point — handleAuth", () => {
       expect(result!.command).toBe("auth");
     });
   });
+
+  // ── Backbone availability ──────────────────────────────────────────
+
+  describe("backbone availability", () => {
+    it("`auth list` prints backbone status when opencode CLI is missing", async () => {
+      const stdoutSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      try {
+        const deps = createMockDeps({
+          getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: true }),
+        });
+
+        await handleAuth("list", undefined, deps);
+
+        expect(deps.createOpencode).not.toHaveBeenCalled();
+        expect(deps.handleAuthList).not.toHaveBeenCalled();
+        const out = stdoutSpy.mock.calls.map((c) => c[0]).join("");
+        expect(out).toContain("Backbones:");
+        expect(out).toMatch(/\u2717 opencode/);
+        expect(out).toMatch(/\u2713 copilot/);
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+    });
+
+    it("`auth login` errors with install hint when opencode CLI is missing", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: true }),
+      });
+
+      await handleAuth("login", undefined, deps);
+
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+      expect(deps.handleAuthLogin).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(2);
+      const msg = stderrSpy.mock.calls.map((c) => c[0]).join("");
+      expect(msg).toContain("opencode");
+      expect(msg).toContain("opencode-ai");
+    });
+
+    it("`auth logout` errors with install hint when opencode CLI is missing", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: false, copilot: true }),
+      });
+
+      await handleAuth("logout", undefined, deps);
+
+      expect(deps.createOpencode).not.toHaveBeenCalled();
+      expect(deps.handleAuthLogout).not.toHaveBeenCalled();
+      expect(process.exitCode).toBe(2);
+    });
+
+    it("starts the opencode server normally when opencode CLI is available", async () => {
+      const deps = createMockDeps({
+        getBackboneAvailability: vi.fn().mockReturnValue({ opencode: true, copilot: false }),
+      });
+
+      await handleAuth("list", undefined, deps);
+
+      expect(deps.createOpencode).toHaveBeenCalledTimes(1);
+      expect(deps.handleAuthList).toHaveBeenCalledTimes(1);
+    });
+  });
 });
