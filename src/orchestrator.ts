@@ -1,18 +1,19 @@
 /**
- * OpenCode server lifecycle management and documentation generation for Hem.
+ * Documentation-generation orchestration for Hem.
  *
- * Starts the OpenCode server via `createOpencode()` from `@opencode-ai/sdk`,
- * configures model and permission settings, provides a clean shutdown
- * mechanism, and orchestrates parallel documentation generation across all
- * file groups using `p-limit` for concurrency control.
+ * Runs the two-phase pipeline (parallel exploration + parallel
+ * documentation) across all file groups using `p-limit` for concurrency
+ * control, merges results, and emits progress to the UI layer.
+ *
+ * The OpenCode server lifecycle itself is owned by
+ * {@link ./providers/opencode.ts}; this module operates against an
+ * already-started provider.
  *
  * Architecture (v2):
  *   - Agents that produce documents write them directly via the edit tool.
  *   - Agents that return structured data return strict JSON only.
  *   - The doc agent has full autonomy over file naming, structure, and
  *     how many files to create per group.
- *   - Permissions are scoped: `edit: "allow"` + `external_directory`
- *     restricted to the destination directory for writing agents.
  *
  * Reference: FR-005, FR-006, FR-007.
  */
@@ -32,14 +33,10 @@ import type {
   GroupStatus,
   ExplorationFindings,
 } from "./types.js";
-import { createOpencode } from "@opencode-ai/sdk";
 import { DocumentationAgent } from "./agents/documentation-agent.js";
 import { ExplorationAgent } from "./agents/exploration-agent.js";
 import { AuthExpiredError } from "./auth.js";
-import { findFreePort } from "./server-utils.js";
 import { computeMaxConcurrency, describeResourceLimits } from "./resources.js";
-import { OpenCodeProvider } from "./providers/index.js";
-import type { Provider } from "./providers/index.js";
 import type { SearchIndex } from "./search-index.js";
 
 // Re-export permission constants from provider module for backward compatibility.
@@ -160,60 +157,6 @@ export function mergeExplorationFindings(
 }
 
 // ── Types ───────────────────────────────────────────────────────────────
-
-/** Options for creating the orchestrator. */
-export interface OrchestratorOptions {
-  /** Absolute path to the destination directory for generated docs. */
-  destinationPath: string;
-}
-
-/** The result of `createOrchestrator()`. */
-export interface OrchestratorResult {
-  /** The provider instance for creating sessions and sending prompts. */
-  client: Provider;
-  /** Cleanly stops the OpenCode server. */
-  shutdown: () => Promise<void>;
-}
-
-/** Overridable factory for `createOpencode`, used for testing. */
-export type CreateOpencodeFn = typeof createOpencode;
-
-// ── Main ────────────────────────────────────────────────────────────────
-
-/**
- * Starts the OpenCode server and returns a client with a shutdown function.
- *
- * Delegates to {@link OpenCodeProvider} for server lifecycle management,
- * permission configuration, and MCP tool setup.
- *
- * @param model   - The resolved model selection (provider + model ID).
- * @param options - Orchestrator options including the destination path.
- * @param factory - Optional `createOpencode` override for testing.
- * @param findPort - Optional port finder override for testing.
- * @returns An object with `client` and `shutdown`.
- * @throws If the OpenCode server fails to start.
- * @throws If `destinationPath` is empty or blank.
- */
-export async function createOrchestrator(
-  model: ModelSelection,
-  options: OrchestratorOptions,
-  factory: CreateOpencodeFn = createOpencode,
-  findPort: () => Promise<number> = findFreePort,
-): Promise<OrchestratorResult> {
-  const provider = await OpenCodeProvider.create(
-    {
-      model,
-      destinationPath: options.destinationPath,
-    },
-    factory,
-    findPort,
-  );
-
-  return {
-    client: provider,
-    shutdown: () => provider.cleanup(),
-  };
-}
 
 // ── Existing Docs Detection ────────────────────────────────────────────
 

@@ -1,19 +1,11 @@
 import { vi } from "vitest";
 import type { CreateOpencodeFn } from "../../../src/providers/opencode.js";
-import type { OrchestratorOptions } from "../../../src/orchestrator.js";
 import type { ModelSelection } from "../../../src/types.js";
 
 export function makeModel(overrides?: Partial<ModelSelection>): ModelSelection {
   return {
     providerID: "anthropic",
     modelID: "claude-sonnet-4",
-    ...overrides,
-  };
-}
-
-export function makeOptions(overrides?: Partial<OrchestratorOptions>): OrchestratorOptions {
-  return {
-    destinationPath: "/project/docs",
     ...overrides,
   };
 }

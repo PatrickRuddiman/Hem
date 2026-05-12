@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { createOrchestrator } from "../../../src/orchestrator.js";
+import { OpenCodeProvider } from "../../../src/providers/index.js";
 import { READ_ONLY_BASH, ORG_AGENT_BASH, WRITING_AGENT_BASH } from "../../../src/providers/opencode.js";
-import { makeModel, makeOptions, makeMockFactory, mockFindPort } from "./_helpers.js";
+import { makeModel, makeMockFactory, mockFindPort } from "./_helpers.js";
 
 /*
  * Tests for per-agent permission profiles via OpenCodeProvider (T007)
  *
  * Verifies that:
- *   - createOrchestrator configures per-agent permission overrides
+ *   - OpenCodeProvider configures per-agent permission overrides
  *   - The global baseline remains deny-all (edit, bash, webfetch)
  *   - Each agent has the correct permission profile:
  *     hem-explore: edit deny,  bash READ_ONLY_BASH,     webfetch allow
@@ -42,7 +42,7 @@ describe("orchestrator", () => {
   describe("per-agent permission profiles (T007)", () => {
     it("passes an agent config object to createOpencode", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent).toBeDefined();
@@ -51,7 +51,7 @@ describe("orchestrator", () => {
 
     it("configures exactly 7 agent profiles", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const agentNames = Object.keys(config.agent);
@@ -60,7 +60,7 @@ describe("orchestrator", () => {
 
     it("configures the correct 7 agent names", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const agentNames = Object.keys(config.agent).sort();
@@ -79,7 +79,7 @@ describe("orchestrator", () => {
 
     it("keeps global permission.edit as 'deny'", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.permission.edit).toBe("deny");
@@ -87,7 +87,7 @@ describe("orchestrator", () => {
 
     it("keeps global permission.bash as 'deny'", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.permission.bash).toBe("deny");
@@ -95,7 +95,7 @@ describe("orchestrator", () => {
 
     it("keeps global permission.webfetch as 'deny'", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.permission.webfetch).toBe("deny");
@@ -105,7 +105,7 @@ describe("orchestrator", () => {
 
     it("hem-explore: edit is deny", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-explore"].permission.edit).toBe("deny");
@@ -113,7 +113,7 @@ describe("orchestrator", () => {
 
     it("hem-explore: bash is READ_ONLY_BASH", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-explore"].permission.bash).toEqual(READ_ONLY_BASH);
@@ -121,7 +121,7 @@ describe("orchestrator", () => {
 
     it("hem-explore: webfetch is allow", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-explore"].permission.webfetch).toBe("allow");
@@ -131,7 +131,7 @@ describe("orchestrator", () => {
 
     it("hem-doc: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-doc"].permission.edit).toBe("allow");
@@ -139,7 +139,7 @@ describe("orchestrator", () => {
 
     it("hem-doc: bash is WRITING_AGENT_BASH", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-doc"].permission.bash).toEqual(WRITING_AGENT_BASH);
@@ -147,7 +147,7 @@ describe("orchestrator", () => {
 
     it("hem-doc: webfetch is allow", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-doc"].permission.webfetch).toBe("allow");
@@ -155,7 +155,7 @@ describe("orchestrator", () => {
 
     it("hem-doc: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-doc"].permission.external_directory).toBe("allow");
@@ -165,7 +165,7 @@ describe("orchestrator", () => {
 
     it("hem-arch: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-arch"].permission.edit).toBe("allow");
@@ -173,7 +173,7 @@ describe("orchestrator", () => {
 
     it("hem-arch: bash is WRITING_AGENT_BASH", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-arch"].permission.bash).toEqual(WRITING_AGENT_BASH);
@@ -181,7 +181,7 @@ describe("orchestrator", () => {
 
     it("hem-arch: webfetch is allow", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-arch"].permission.webfetch).toBe("allow");
@@ -189,7 +189,7 @@ describe("orchestrator", () => {
 
     it("hem-arch: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-arch"].permission.external_directory).toBe("allow");
@@ -199,7 +199,7 @@ describe("orchestrator", () => {
 
     it("hem-org: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-org"].permission.edit).toBe("allow");
@@ -207,7 +207,7 @@ describe("orchestrator", () => {
 
     it("hem-org: bash is ORG_AGENT_BASH (READ_ONLY_BASH + rm)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-org"].permission.bash).toEqual(ORG_AGENT_BASH);
@@ -215,7 +215,7 @@ describe("orchestrator", () => {
 
     it("hem-org: webfetch is allow", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-org"].permission.webfetch).toBe("allow");
@@ -223,7 +223,7 @@ describe("orchestrator", () => {
 
     it("hem-org: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-org"].permission.external_directory).toBe("allow");
@@ -233,7 +233,7 @@ describe("orchestrator", () => {
 
     it("hem-xref: edit is allow (writing agent)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-xref"].permission.edit).toBe("allow");
@@ -241,7 +241,7 @@ describe("orchestrator", () => {
 
     it("hem-xref: external_directory is allow (flat string)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-xref"].permission.external_directory).toBe("allow");
@@ -251,7 +251,7 @@ describe("orchestrator", () => {
 
     it("hem-group: edit is deny", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-group"].permission.edit).toBe("deny");
@@ -259,7 +259,7 @@ describe("orchestrator", () => {
 
     it("hem-group: bash is READ_ONLY_BASH", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-group"].permission.bash).toEqual(READ_ONLY_BASH);
@@ -267,7 +267,7 @@ describe("orchestrator", () => {
 
     it("hem-group: webfetch is deny", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       expect(config.agent["hem-group"].permission.webfetch).toBe("deny");
@@ -277,7 +277,7 @@ describe("orchestrator", () => {
 
     it("writing agents (doc, arch, org, xref) have edit: allow", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const writingAgents = ["hem-doc", "hem-arch", "hem-org", "hem-xref"];
@@ -291,7 +291,7 @@ describe("orchestrator", () => {
 
     it("read-only agents (explore, group) have edit: deny", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const readOnlyAgents = ["hem-explore", "hem-group"];
@@ -305,7 +305,7 @@ describe("orchestrator", () => {
 
     it("agents with webfetch: allow are exactly explore, doc, arch, org, xref", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const webfetchAllowed = Object.entries(config.agent)
@@ -328,7 +328,7 @@ describe("orchestrator", () => {
 
     it("each agent class has the right bash profile", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       // Read-only agents: hem-explore (read-only analysis) + hem-group (grouping).
@@ -348,7 +348,7 @@ describe("orchestrator", () => {
 
     it("hem-org has ORG_AGENT_BASH for bash (READ_ONLY_BASH + rm)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const orgBash = config.agent["hem-org"].permission.bash;
@@ -362,7 +362,7 @@ describe("orchestrator", () => {
 
     it("writing agents have external_directory: allow (flat string)", async () => {
       const factory = makeMockFactory();
-      await createOrchestrator(makeModel(), makeOptions(), factory, mockFindPort);
+      await OpenCodeProvider.create({ model: makeModel(), destinationPath: "/project/docs" }, factory, mockFindPort);
 
       const config = getFactoryConfig(factory);
       const writingAgents = ["hem-doc", "hem-arch", "hem-org", "hem-xref"];
