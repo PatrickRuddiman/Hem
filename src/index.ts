@@ -1248,10 +1248,18 @@ export async function handleAuth(
   // useful report instead of letting cross-spawn raise ENOENT.
   if (!availability.opencode) {
     if (resolvedAction === "list") {
-      printBackboneStatus(availability, (msg) => process.stdout.write(msg));
+      process.stdout.write("\n  Backbones:\n");
+      for (const [id, meta] of Object.entries(BACKBONES)) {
+        const ok = availability[id as keyof BackboneAvailability];
+        const icon = ok ? "\u2713" : "\u2717";
+        const tag = ok ? "installed" : `not installed (${meta.installHint})`;
+        process.stdout.write(`    ${icon} ${id}  ${tag}\n`);
+      }
+      process.stdout.write("\n");
     } else {
       process.stderr.write(
-        formatOpencodeMissing(`\`hem auth ${resolvedAction}\``),
+        `\n  \u2717 \`hem auth ${resolvedAction}\` requires the opencode CLI, which was not found on PATH.\n` +
+        `    Install: ${BACKBONES.opencode.installHint}\n\n`,
       );
       process.exitCode = 2;
     }
@@ -1361,95 +1369,6 @@ async function selectProviderAndModel(
 }
 
 /**
- * Format a "no backbones available" error listing every supported
- * backbone CLI and its install hint. Used when both `opencode` and
- * `copilot` are missing — hem has nothing to fall back to.
- */
-function formatNoBackbones(): string {
-  const lines = [
-    "No model backbone is available. Install at least one of:",
-    ...Object.entries(BACKBONES).map(
-      ([id, b]) => `  ${id}\t${b.installHint}`,
-    ),
-    "",
-  ];
-  return lines.join("\n") + "\n";
-}
-
-/**
- * Format a "opencode CLI missing" error with an install hint. Optional
- * `context` describes which subcommand needs opencode (e.g. "auth login").
- */
-function formatOpencodeMissing(context?: string): string {
-  const intro = context
-    ? `${context} requires the opencode CLI, which was not found on PATH.\n`
-    : "The opencode CLI was not found on PATH.\n";
-  return (
-    `\n  \u2717 ${intro}` +
-    `    Install: ${BACKBONES.opencode.installHint}\n\n`
-  );
-}
-
-/**
- * Print a backbone-availability report (one line per known backbone with a
- * green \u2713 or red \u2717 indicator). Used by `hem auth list` and the
- * config picker UI to make missing CLIs obvious.
- */
-function printBackboneStatus(
-  availability: BackboneAvailability,
-  writeFn: (msg: string) => void,
-): void {
-  writeFn("\n  Backbones:\n");
-  for (const [id, meta] of Object.entries(BACKBONES)) {
-    const ok = availability[id as keyof BackboneAvailability];
-    const icon = ok ? "\u2713" : "\u2717";
-    const tag = ok ? "installed" : `not installed (${meta.installHint})`;
-    writeFn(`    ${icon} ${id}  ${tag}\n`);
-  }
-  writeFn("\n");
-}
-
-/**
- * Build the top-level backbone picker shown by `hem config`.
- *
- * Always lists every supported backbone with a green \u2713 / red \u2717
- * indicator so the user sees the full set of options and which ones are
- * installed. Disabled (uninstalled) entries are not selectable — Enter
- * skips them — and the description carries the install hint.
- *
- * Each option's `value.providerID` is the canonical opencode-side
- * identifier the rest of hem expects (e.g. `github-copilot`, not the
- * backbone slug `copilot`).
- */
-function buildBackbonePickerOptions(
-  availability: BackboneAvailability,
-): ConfigOption[] {
-  const PROVIDER_FOR_BACKBONE: Record<keyof BackboneAvailability, string> = {
-    opencode: "opencode",
-    copilot: "github-copilot",
-  };
-  const LABEL_FOR_BACKBONE: Record<keyof BackboneAvailability, string> = {
-    opencode: "OpenCode",
-    copilot: "GitHub Copilot",
-  };
-  return (Object.keys(BACKBONES) as Array<keyof BackboneAvailability>).map((id) => {
-    const meta = BACKBONES[id];
-    const installed = availability[id];
-    const icon = installed ? "\u2713" : "\u2717";
-    const label = `${icon} ${LABEL_FOR_BACKBONE[id]} (${id})`;
-    const description = installed
-      ? "installed"
-      : `not installed — install with: ${meta.installHint}`;
-    return {
-      value: { providerID: PROVIDER_FOR_BACKBONE[id], modelID: "default" },
-      label,
-      description,
-      disabled: !installed,
-    };
-  });
-}
-
-/**
  * Handle the `config` subcommand.
  *
  * Always opens with a backbone picker that lists every supported
@@ -1476,17 +1395,52 @@ export async function handleConfig(
   const availability = deps.getBackboneAvailability();
 
   if (!availability.opencode && !availability.copilot) {
-    process.stderr.write(formatNoBackbones());
+    const lines = [
+      "No model backbone is available. Install at least one of:",
+      ...Object.entries(BACKBONES).map(
+        ([id, b]) => `  ${id}\t${b.installHint}`,
+      ),
+      "",
+    ];
+    process.stderr.write(lines.join("\n") + "\n");
     process.exitCode = 2;
     return null;
   }
 
   // Step 1 — top-level backbone picker. Always shows every supported
   // backbone with an availability indicator so the user can see what's
-  // installed without having to inspect their PATH.
+  // installed without having to inspect their PATH. Each option's
+  // value.providerID is the canonical opencode-side identifier
+  // (e.g. `github-copilot`, not the backbone slug `copilot`).
+  const PROVIDER_FOR_BACKBONE: Record<keyof BackboneAvailability, string> = {
+    opencode: "opencode",
+    copilot: "github-copilot",
+  };
+  const LABEL_FOR_BACKBONE: Record<keyof BackboneAvailability, string> = {
+    opencode: "OpenCode",
+    copilot: "GitHub Copilot",
+  };
+  const backbonePickerOptions: ConfigOption[] = (
+    Object.keys(BACKBONES) as Array<keyof BackboneAvailability>
+  ).map((id) => {
+    const meta = BACKBONES[id];
+    const installed = availability[id];
+    const icon = installed ? "\u2713" : "\u2717";
+    const label = `${icon} ${LABEL_FOR_BACKBONE[id]} (${id})`;
+    const description = installed
+      ? "installed"
+      : `not installed — install with: ${meta.installHint}`;
+    return {
+      value: { providerID: PROVIDER_FOR_BACKBONE[id], modelID: "default" },
+      label,
+      description,
+      disabled: !installed,
+    };
+  });
+
   const backboneSelection = await deps.renderAndWait<ModelSelection>((resolve) =>
     React.createElement(ConfigPrompt, {
-      options: buildBackbonePickerOptions(availability),
+      options: backbonePickerOptions,
       onSelect: resolve,
       title: "Select a provider backbone:",
     }),

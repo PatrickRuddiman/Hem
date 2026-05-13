@@ -267,7 +267,7 @@ export class CopilotProvider implements Provider {
     this._config = config;
     this._factory = factory ?? (async (token?: string) => {
       const { CopilotClient } = await import("@github/copilot-sdk");
-      const copilot = new CopilotClient(token ? { githubToken: token } : {});
+      const copilot = new CopilotClient(token ? { gitHubToken: token } : {});
       await copilot.start();
       return {
         client: copilot as unknown as CopilotClientLike,

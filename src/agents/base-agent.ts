@@ -16,7 +16,7 @@
  */
 
 import type { Provider } from "../providers/types.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { wrapAuthError } from "../auth.js";
 
 // ── Base Agent ──────────────────────────────────────────────────────────
 
@@ -46,13 +46,6 @@ export abstract class BaseAgent {
    * @throws {Error} If creation fails for any other reason.
    */
   protected async createSession(_title?: string): Promise<string> {
-    try {
-      return await this.provider.createSession();
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
+    return wrapAuthError(() => this.provider.createSession());
   }
 }

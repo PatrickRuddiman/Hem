@@ -23,7 +23,7 @@
  */
 
 import type { Provider } from "../providers/types.js";
-import { isAuthExpired, AuthExpiredError } from "../auth.js";
+import { wrapAuthError } from "../auth.js";
 import { BaseAgent } from "./base-agent.js";
 import type { WorkerAssignment } from "./organization-agent.js";
 
@@ -88,20 +88,15 @@ export abstract class BaseArbiter<
       verbose(`[${this.tag}] session ${sessionId}`);
     }
 
-    try {
-      await this.provider.session.promptAsync({
+    await wrapAuthError(() =>
+      this.provider.session.promptAsync({
         path: { id: sessionId },
         body: {
           parts: [{ type: "text" as const, text: prompt }],
           agent: this.agentField,
         },
-      });
-    } catch (err: unknown) {
-      if (isAuthExpired(err)) {
-        throw new AuthExpiredError("the configured provider", err);
-      }
-      throw err;
-    }
+      }),
+    );
 
     if (verbose) {
       verbose(`[${this.tag}] initial prompt sent (listening for broadcasts)`);

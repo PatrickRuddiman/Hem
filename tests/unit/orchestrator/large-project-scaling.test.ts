@@ -29,7 +29,7 @@ import { freemem, cpus } from "node:os";
 
 // ── Imports: orchestrator.ts ───────────────────────────────────────────
 import {
-  computeAgentsPerGroup as orchComputeAgentsPerGroup,
+  computeExplorationAgentsPerGroup as orchComputeAgentsPerGroup,
   partitionGroupFiles,
   mergeExplorationFindings,
   runExploration,

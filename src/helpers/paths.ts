@@ -62,26 +62,3 @@ export function resolveOutputPath(
   return resolved;
 }
 
-/**
- * Validates the relationship between destination and source paths.
- *
- * When the destination directory is inside the source directory, logs
- * a note that destination files will be excluded from scanning.
- *
- * @param destinationPath - Path to the destination directory.
- * @param sourcePath - Path to the source directory.
- */
-export function validateDestinationPath(
-  destinationPath: string,
-  sourcePath: string,
-): void {
-  const absoluteDestination = resolve(destinationPath);
-  const absoluteSource = resolve(sourcePath);
-
-  if (isPathWithin(absoluteDestination, absoluteSource)) {
-    console.log(
-      `Note: Destination "${absoluteDestination}" is inside source "${absoluteSource}". ` +
-        `Destination files will be excluded from scanning.`,
-    );
-  }
-}

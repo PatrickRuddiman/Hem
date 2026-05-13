@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   runExploration,
-  computeAgentsPerGroup,
+  computeExplorationAgentsPerGroup,
   partitionGroupFiles,
   mergeExplorationFindings,
   LARGE_PROJECT_THRESHOLD,
@@ -33,28 +33,28 @@ describe("multi-agent exploration", () => {
     onProgress = (state) => progressUpdates.push(state);
   });
 
-  // ── computeAgentsPerGroup ──────────────────────────────────────────
+  // ── computeExplorationAgentsPerGroup ───────────────────────────────
 
-  describe("computeAgentsPerGroup", () => {
+  describe("computeExplorationAgentsPerGroup", () => {
     it("returns 1 below threshold", () => {
-      expect(computeAgentsPerGroup(0)).toBe(1);
-      expect(computeAgentsPerGroup(50)).toBe(1);
-      expect(computeAgentsPerGroup(199)).toBe(1);
+      expect(computeExplorationAgentsPerGroup(0)).toBe(1);
+      expect(computeExplorationAgentsPerGroup(50)).toBe(1);
+      expect(computeExplorationAgentsPerGroup(199)).toBe(1);
     });
 
     it("returns 4 at threshold", () => {
-      expect(computeAgentsPerGroup(LARGE_PROJECT_THRESHOLD)).toBe(4);
+      expect(computeExplorationAgentsPerGroup(LARGE_PROJECT_THRESHOLD)).toBe(4);
     });
 
     it("scales between 4 and MAX for intermediate values", () => {
       // ratio = 300/200 = 1.5, round(4 * 1.5) = 6
-      expect(computeAgentsPerGroup(300)).toBe(6);
+      expect(computeExplorationAgentsPerGroup(300)).toBe(6);
     });
 
     it("caps at MAX_EXPLORATION_AGENTS_PER_GROUP", () => {
-      expect(computeAgentsPerGroup(400)).toBe(MAX_EXPLORATION_AGENTS_PER_GROUP);
-      expect(computeAgentsPerGroup(1000)).toBe(MAX_EXPLORATION_AGENTS_PER_GROUP);
-      expect(computeAgentsPerGroup(5000)).toBe(MAX_EXPLORATION_AGENTS_PER_GROUP);
+      expect(computeExplorationAgentsPerGroup(400)).toBe(MAX_EXPLORATION_AGENTS_PER_GROUP);
+      expect(computeExplorationAgentsPerGroup(1000)).toBe(MAX_EXPLORATION_AGENTS_PER_GROUP);
+      expect(computeExplorationAgentsPerGroup(5000)).toBe(MAX_EXPLORATION_AGENTS_PER_GROUP);
     });
   });
 

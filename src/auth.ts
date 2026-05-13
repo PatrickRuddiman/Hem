@@ -562,6 +562,24 @@ export class AuthExpiredError extends Error {
 }
 
 /**
+ * Run an async operation, converting auth-expiry failures into
+ * {@link AuthExpiredError}. Other errors propagate unchanged.
+ *
+ * Used by call sites that perform a single provider API call and want
+ * uniform auth-error handling.
+ */
+export async function wrapAuthError<T>(op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (err: unknown) {
+    if (isAuthExpired(err)) {
+      throw new AuthExpiredError("the configured provider", err);
+    }
+    throw err;
+  }
+}
+
+/**
  * Determine whether an error indicates expired or invalid authentication.
  *
  * Checks for HTTP 401 (Unauthorized) and 403 (Forbidden) status codes

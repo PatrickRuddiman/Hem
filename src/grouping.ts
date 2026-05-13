@@ -109,7 +109,11 @@ export function matchDocFolder(
   if (priors.length === 0) return null;
 
   const segments = filePath.split("/").map((s) => s.toLowerCase());
-  const fileStem = extractStem(segments[segments.length - 1] ?? "");
+  const lastSegment = segments[segments.length - 1] ?? "";
+  const dotIndex = lastSegment.indexOf(".");
+  const fileStem = (
+    dotIndex === -1 ? lastSegment : lastSegment.substring(0, dotIndex)
+  ).toLowerCase();
 
   // Prefer the prior with the longest key match to avoid `auth` stealing
   // files that should go to `authentication`.
@@ -136,11 +140,6 @@ export function normalizeFolderKey(name: string): string {
     .replace(/[\s_]+/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
-}
-
-function extractStem(basename: string): string {
-  const dotIndex = basename.indexOf(".");
-  return (dotIndex === -1 ? basename : basename.substring(0, dotIndex)).toLowerCase();
 }
 
 /**
@@ -301,25 +300,15 @@ export function commonDirectory(files: FileInfo[]): string {
 }
 
 /**
- * Returns the "name" portion of the file without known layer suffixes
- * and without the actual file extension.
- * E.g. `user.controller.ts` → the layer suffix is `.controller` → stem `user`.
- * `helpers.ts` → no layer suffix → stem `helpers`.
- */
-function fileNameWithoutExtension(relativePath: string): string {
-  const base = relativePath.split("/").pop() ?? "";
-  const lastDot = base.lastIndexOf(".");
-  return lastDot === -1 ? base : base.substring(0, lastDot);
-}
-
-/**
  * Detects the architectural layer for a file by checking its name
  * against known suffixes.
  *
  * @returns The layer label (e.g., "Controllers") or `undefined`.
  */
 function detectLayer(relativePath: string): string | undefined {
-  const nameNoExt = fileNameWithoutExtension(relativePath).toLowerCase();
+  const base = relativePath.split("/").pop() ?? "";
+  const lastDot = base.lastIndexOf(".");
+  const nameNoExt = (lastDot === -1 ? base : base.substring(0, lastDot)).toLowerCase();
 
   for (const { suffix, label } of LAYER_SUFFIXES) {
     if (nameNoExt.endsWith(suffix)) {
