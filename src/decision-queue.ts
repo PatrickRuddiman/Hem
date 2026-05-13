@@ -31,7 +31,7 @@
  */
 
 import { watch, type FSWatcher } from "node:fs";
-import { resolve, relative } from "node:path";
+import { resolve } from "node:path";
 
 // ── Constants ───────────────────────────────────────────────────────────
 
