@@ -167,6 +167,8 @@ export interface CopilotClientLike {
         ctx: { sessionId: string },
       ) => Promise<{ permissionDecision?: string } | void> | void;
     };
+    /** Disable persistent infinite-session workspace; hem sessions are single-shot. */
+    infiniteSessions?: { enabled: boolean };
   }): Promise<CopilotSessionLike>;
   deleteSession(sessionId: string): Promise<void>;
   on(eventType: string, handler: (...args: unknown[]) => void): () => void;
@@ -515,6 +517,15 @@ export class CopilotProvider implements Provider {
     return {
       ...(modelId ? { model: modelId } : {}),
       workingDirectory: this._config.destinationPath,
+      // Disable infinite-session persistence: hem sessions are single-shot
+      // doc-generation runs, not resumable chats. With the SDK default
+      // (enabled: true) every tool-use event gets written to a workspace
+      // log on disk; the on-disk schema requires `ephemeral: true` on
+      // certain event types (e.g. `session.idle`), and any mismatch leaves
+      // a "Session file is corrupted" file in VS Code's Copilot session
+      // picker. Disabling also avoids the persist round-trip on every
+      // tool call, which is dead weight for our use case.
+      infiniteSessions: { enabled: false },
       mcpServers: {
         "hem-broadcast": {
           type: "local",
