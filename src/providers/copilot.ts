@@ -91,12 +91,29 @@ const WRITING_AGENTS: ReadonlySet<string> = new Set([
 // ── Copilot SDK Interfaces ──────────────────────────────────────────────
 
 /** Permission request kind from the Copilot SDK. */
-type PermissionKind = "shell" | "write" | "mcp" | "read" | "url" | "custom-tool";
+type PermissionKind =
+  | "shell"
+  | "write"
+  | "mcp"
+  | "read"
+  | "url"
+  | "custom-tool"
+  | "memory"
+  | "hook";
 
-/** Minimal permission request shape. */
+/**
+ * Minimal permission request shape.
+ *
+ * Mirrors the discriminated union from `@github/copilot-sdk` (defined in
+ * `generated/session-events.d.ts` as `PermissionRequest*`). The 0.3.0 SDK
+ * carries the shell command text in `fullCommandText` (not `command`); the
+ * old singular `command` field never existed in the published types, so
+ * agents were silently rejected for every `mkdir`/`touch` they tried.
+ */
 interface PermissionRequest {
   kind: PermissionKind;
-  command?: string; // present for "shell" requests
+  /** Present on `kind: "shell"` — the full shell command text. */
+  fullCommandText?: string;
   [key: string]: unknown;
 }
 
@@ -150,6 +167,8 @@ export interface CopilotClientLike {
         ctx: { sessionId: string },
       ) => Promise<{ permissionDecision?: string } | void> | void;
     };
+    /** Disable persistent infinite-session workspace; hem sessions are single-shot. */
+    infiniteSessions?: { enabled: boolean };
   }): Promise<CopilotSessionLike>;
   deleteSession(sessionId: string): Promise<void>;
   on(eventType: string, handler: (...args: unknown[]) => void): () => void;
@@ -448,11 +467,19 @@ export class CopilotProvider implements Provider {
             : { kind: "reject" };
 
         case "shell": {
-          const cmd = (request.command as string | undefined) ?? "";
+          const cmd = (request.fullCommandText as string | undefined) ?? "";
           return agentAllowsShell(agent, cmd)
             ? { kind: "approve-once" }
             : { kind: "reject" };
         }
+
+        case "memory":
+        case "hook":
+          // Both are SDK-internal mechanisms (agent self-memory and
+          // pre/post-tool-use hook permissions). Approve so the agent can
+          // run its own lifecycle plumbing — the per-tool permissions
+          // above are what gate user-visible side effects.
+          return { kind: "approve-once" };
 
         case "url":
           return agentAllowsWebfetch(agent)
@@ -490,6 +517,15 @@ export class CopilotProvider implements Provider {
     return {
       ...(modelId ? { model: modelId } : {}),
       workingDirectory: this._config.destinationPath,
+      // Disable infinite-session persistence: hem sessions are single-shot
+      // doc-generation runs, not resumable chats. With the SDK default
+      // (enabled: true) every tool-use event gets written to a workspace
+      // log on disk; the on-disk schema requires `ephemeral: true` on
+      // certain event types (e.g. `session.idle`), and any mismatch leaves
+      // a "Session file is corrupted" file in VS Code's Copilot session
+      // picker. Disabling also avoids the persist round-trip on every
+      // tool call, which is dead weight for our use case.
+      infiniteSessions: { enabled: false },
       mcpServers: {
         "hem-broadcast": {
           type: "local",
