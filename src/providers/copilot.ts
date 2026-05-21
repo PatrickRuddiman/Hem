@@ -100,10 +100,18 @@ interface PermissionRequest {
   [key: string]: unknown;
 }
 
-/** Minimal permission result returned to the SDK. */
-interface PermissionResult {
-  kind: "approved" | "denied-by-rules";
-}
+/**
+ * Minimal permission result returned to the SDK.
+ *
+ * Mirrors the subset of `PermissionDecision` from `@github/copilot-sdk`
+ * we actually emit: a one-shot approval or a reject. The SDK changed
+ * these literals in 0.3.0 (`approved` → `approve-once`,
+ * `denied-by-rules` → `reject`); anything else round-trips as
+ * `no-result`, which silently blocks tool calls.
+ */
+type PermissionResult =
+  | { kind: "approve-once" }
+  | { kind: "reject"; feedback?: string };
 
 /**
  * Minimal interface for a Copilot session, matching the subset of
@@ -430,35 +438,35 @@ export class CopilotProvider implements Provider {
 
       // No agent context yet — default to approve-all.
       if (!agent) {
-        return { kind: "approved" };
+        return { kind: "approve-once" };
       }
 
       switch (request.kind) {
         case "write":
           return agentAllowsEdit(agent)
-            ? { kind: "approved" }
-            : { kind: "denied-by-rules" };
+            ? { kind: "approve-once" }
+            : { kind: "reject" };
 
         case "shell": {
           const cmd = (request.command as string | undefined) ?? "";
           return agentAllowsShell(agent, cmd)
-            ? { kind: "approved" }
-            : { kind: "denied-by-rules" };
+            ? { kind: "approve-once" }
+            : { kind: "reject" };
         }
 
         case "url":
           return agentAllowsWebfetch(agent)
-            ? { kind: "approved" }
-            : { kind: "denied-by-rules" };
+            ? { kind: "approve-once" }
+            : { kind: "reject" };
 
         case "mcp":
         case "read":
         case "custom-tool":
           // Always allow MCP (broadcast), read-only access, and custom tools.
-          return { kind: "approved" };
+          return { kind: "approve-once" };
 
         default:
-          return { kind: "denied-by-rules" };
+          return { kind: "reject" };
       }
     };
   }
