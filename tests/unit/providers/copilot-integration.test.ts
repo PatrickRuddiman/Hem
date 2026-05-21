@@ -277,9 +277,9 @@ describe("CopilotProvider integration", () => {
       mockSession._dispatchEvent({ type: "session.idle" });
       await promptPromise;
 
-      expect(getPermHandler()({ kind: "shell", command: "cat src/index.ts" }, { sessionId }).kind).toBe("approve-once");
-      expect(getPermHandler()({ kind: "shell", command: "grep pattern src/" }, { sessionId }).kind).toBe("approve-once");
-      expect(getPermHandler()({ kind: "shell", command: "rm -rf /tmp" }, { sessionId }).kind).toBe("reject");
+      expect(getPermHandler()({ kind: "shell", fullCommandText: "cat src/index.ts" }, { sessionId }).kind).toBe("approve-once");
+      expect(getPermHandler()({ kind: "shell", fullCommandText: "grep pattern src/" }, { sessionId }).kind).toBe("approve-once");
+      expect(getPermHandler()({ kind: "shell", fullCommandText: "rm -rf /tmp" }, { sessionId }).kind).toBe("reject");
     });
 
     it("allows rm for hem-org agent (ORG_AGENT_BASH)", async () => {
@@ -291,8 +291,8 @@ describe("CopilotProvider integration", () => {
       mockSession._dispatchEvent({ type: "session.idle" });
       await promptPromise;
 
-      expect(getPermHandler()({ kind: "shell", command: "rm old-file.md" }, { sessionId }).kind).toBe("approve-once");
-      expect(getPermHandler()({ kind: "shell", command: "cat file.ts" }, { sessionId }).kind).toBe("approve-once");
+      expect(getPermHandler()({ kind: "shell", fullCommandText: "rm old-file.md" }, { sessionId }).kind).toBe("approve-once");
+      expect(getPermHandler()({ kind: "shell", fullCommandText: "cat file.ts" }, { sessionId }).kind).toBe("approve-once");
     });
 
     it("denies url (webfetch) for hem-group agent", async () => {

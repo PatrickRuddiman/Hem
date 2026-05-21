@@ -91,12 +91,29 @@ const WRITING_AGENTS: ReadonlySet<string> = new Set([
 // ── Copilot SDK Interfaces ──────────────────────────────────────────────
 
 /** Permission request kind from the Copilot SDK. */
-type PermissionKind = "shell" | "write" | "mcp" | "read" | "url" | "custom-tool";
+type PermissionKind =
+  | "shell"
+  | "write"
+  | "mcp"
+  | "read"
+  | "url"
+  | "custom-tool"
+  | "memory"
+  | "hook";
 
-/** Minimal permission request shape. */
+/**
+ * Minimal permission request shape.
+ *
+ * Mirrors the discriminated union from `@github/copilot-sdk` (defined in
+ * `generated/session-events.d.ts` as `PermissionRequest*`). The 0.3.0 SDK
+ * carries the shell command text in `fullCommandText` (not `command`); the
+ * old singular `command` field never existed in the published types, so
+ * agents were silently rejected for every `mkdir`/`touch` they tried.
+ */
 interface PermissionRequest {
   kind: PermissionKind;
-  command?: string; // present for "shell" requests
+  /** Present on `kind: "shell"` — the full shell command text. */
+  fullCommandText?: string;
   [key: string]: unknown;
 }
 
@@ -448,11 +465,19 @@ export class CopilotProvider implements Provider {
             : { kind: "reject" };
 
         case "shell": {
-          const cmd = (request.command as string | undefined) ?? "";
+          const cmd = (request.fullCommandText as string | undefined) ?? "";
           return agentAllowsShell(agent, cmd)
             ? { kind: "approve-once" }
             : { kind: "reject" };
         }
+
+        case "memory":
+        case "hook":
+          // Both are SDK-internal mechanisms (agent self-memory and
+          // pre/post-tool-use hook permissions). Approve so the agent can
+          // run its own lifecycle plumbing — the per-tool permissions
+          // above are what gate user-visible side effects.
+          return { kind: "approve-once" };
 
         case "url":
           return agentAllowsWebfetch(agent)
